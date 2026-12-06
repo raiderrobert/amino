@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["amino-core"]
+members = ["amino-core", "amino-wasm", "amino-py"]
 default-members = ["amino-core"]
 
 [workspace.package]

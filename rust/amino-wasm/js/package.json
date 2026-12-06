@@ -1,0 +1,19 @@
+{
+  "name": "@raiderrobert/amino-wasm",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A thin TypeScript wrapper over amino-core compiled to WebAssembly. Not published; the npm package moves onto it in a later phase",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.1",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.9.3"
+  }
+}
