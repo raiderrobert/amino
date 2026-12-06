@@ -46,7 +46,7 @@ score_customer(id, tier)
 
 ## Operators
 
-The parser is a Pratt parser. Every operator has a binding power (higher binds tighter), an associativity, and a type signature. Built-in operators and their binding powers:
+Every operator has a binding power (higher binds tighter), an associativity, and a type signature. [SPEC.md §6.3](../spec/SPEC.md#63-standard-operator-set) has the normative table. Built-in operators and their binding powers:
 
 | Operator | Kind | Binding power | Signature |
 |---|---|---|---|
@@ -57,8 +57,9 @@ The parser is a Pratt parser. Every operator has a binding power (higher binds t
 | `=`, `!=` | infix | 40 | `(T, T) -> Bool` |
 | `>`, `<`, `>=`, `<=` | infix | 40 | `(T, T) -> Bool` |
 | `contains` | infix | 40 | `(Str, Str) -> Bool` |
+| `is missing`, `is not missing` | postfix | 40 | `(T) -> Bool` |
 
-All comparison and membership operators share binding power 40 and are left-associative, so `a = b = c` parses as `(a = b) = c`. Write parentheses when in doubt. SQL targets emit parentheses around every binary node so precedence never depends on the database.
+Comparison and membership operators share binding power 40 and do not chain: `a = b = c` and `1 < score < 10` are syntax errors. Write `1 < score and score < 10`, or `(a = b) = c` if that is really what you mean. The hosts still accept chains today; the corpus marks it. SQL targets emit parentheses around every binary node so precedence never depends on the database.
 
 `and`, `or`, `not`, parentheses, literals, field references, and function calls are the irreducible minimum. They are present in every operator preset and cannot be removed.
 
@@ -117,7 +118,17 @@ What the Python parser does **not** reject today, and should:
 
 ## Result types
 
-An expression usually has type `Bool`. Expressions of type `Int` or `Float` are valid and are used by the Python target's `score` match mode, where `Bool` results coerce to `1` and `0`. SQL targets accept only `Bool` roots since they produce a `WHERE` predicate.
+An expression usually has type `Bool`. Expressions of type `Int` or `Float` are valid and are used by the Python target's `score` match mode, where `Bool` results coerce to `1` and `0`. Only a `Bool` expression can match a record; the hosts still treat other values as true or false today. SQL targets accept only `Bool` roots since they produce a `WHERE` predicate.
+
+## Missing values and errors
+
+A comparison with a missing field is neither true nor false but unknown, as in SQL, and an expression matches a record only when it is true. So `not (score > 5)` does not match a record with no `score`, and neither does `score > 5`. Use `score is missing` or `score is not missing` to ask about the field itself:
+
+```
+status != 'closed' or status is missing
+```
+
+When a function fails, the expression's outcome is an error, never a match, and the evaluator reports it. [SPEC.md §9](../spec/SPEC.md#9-evaluation) has the full rules. The hosts do not implement these rules or the presence test yet; the corpus marks each case they fail.
 
 ## What is deliberately absent
 
@@ -126,7 +137,7 @@ These are not missing features. Leaving them out is what keeps the language smal
 - No assignment, variables, or `let`.
 - No loops or recursion.
 - No user-defined functions inside the language. Functions are declared in the schema and implemented by the developer.
-- No string escaping or interpolation.
+- No interpolation. (String escapes are missing too, but that is an open issue, not a decision: [SPEC.md §15](../spec/SPEC.md#15-open-issues).)
 - No statements. One expression is the whole program.
 - No projection, ordering, or aggregation. The expression says which records qualify, not what to return.
 

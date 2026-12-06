@@ -107,7 +107,11 @@ Not on PyPI yet:
 pip install "git+https://github.com/raiderrobert/amino.git#subdirectory=python"
 ```
 
-Python 3.10 or newer. Database drivers are optional extras, `amino[postgres]` and `amino[clickhouse]`, and are only needed to execute what a backend produces. The language is defined by [spec/SPEC.md](spec/SPEC.md), its grammars, and its conformance corpus, not by any host. Python is the reference implementation, and it is held to the spec like the Go and TypeScript hosts; where a host falls short, the corpus marks the case as an expected failure for that host. See [ADR 007](docs/adr/007-the-specification-is-normative.md) and [ADR 006](docs/adr/006-repository-layout-for-multiple-hosts.md).
+Python 3.10 or newer. Database drivers are optional extras, `amino[postgres]` and `amino[clickhouse]`, and are only needed to execute what a backend produces.
+
+## Specification
+
+The language is defined by [spec/SPEC.md](spec/SPEC.md), its grammars, and its conformance corpus, not by any host. Python is the reference implementation, and it is held to the spec like the Go and TypeScript hosts; where a host falls short, the corpus marks the case as an expected failure for that host. See [ADR 007](docs/adr/007-the-specification-is-normative.md) and [ADR 006](docs/adr/006-repository-layout-for-multiple-hosts.md).
 
 ## Learn more
 

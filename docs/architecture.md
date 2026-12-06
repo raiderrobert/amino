@@ -71,7 +71,7 @@ Expressions are stored and transmitted as text. There is no serialised AST or bi
 
 This is [ADR 002](adr/002-dsl-interchange-format-and-multi-language.md). Its consequences:
 
-- Every host needs a parser and a type checker, and they must accept and reject the same inputs. A shared conformance corpus will enforce this.
+- Every host needs a parser and a type checker, and they must accept and reject the same inputs. The conformance corpus in `spec/conformance/` checks this for every host.
 - `engine.export_schema()` returns the schema in `.amn` text. A JSON form carrying operator signatures is planned so a host can validate a custom operator it cannot execute.
 - The TypeScript host parses, validates, and evaluates, and is the way to compose expressions in the browser with feedback as the user types. The server re-parses regardless; browser validation is a convenience, not a boundary.
 

@@ -48,7 +48,7 @@ just check-spec         # the corpus against the PEG grammars, with a pinned PEG
 just test               # check-spec, then every host's tests; integration tests skip without databases
 just tidy
 just db-up              # postgres:16 on :55432, clickhouse:24.8 on :18123, via Docker
-just test-integration   # SQL parity suites against live databases
+just test-integration   # SQL parity suites and the eval corpus through each SQL target, against live databases
 just db-down
 just python::tidy       # one host's recipe, run from the root
 ```
@@ -61,7 +61,7 @@ Ports are non-default to avoid a local Postgres on 5432. Override with `AMINO_PG
 
 1. Change `spec/SPEC.md`. New language features start from the open issues in SPEC.md §15.
 2. Change `spec/grammar/` if the syntax changed.
-3. Add cases to `spec/conformance/` that fail on the old behaviour. Mark cases decided outside the grammar `"semantic": true`. Run `just check-spec`.
+3. Add cases to `spec/conformance/` that fail on the old behaviour. Give every reject case a `grammar` field saying whether its text is well formed. Run `just check-spec`.
 4. Run every host's conformance tests. Add the host and a reason to the `xfail` map of each case a host fails.
 5. Fix hosts, and remove their `xfail` entries as each passes.
 6. Update the guides in `docs/`.
@@ -77,4 +77,4 @@ When a host and the spec disagree, the host has a bug or the spec has a gap. Clo
 
 ## Releases
 
-No host is published yet. Each host will version independently on its own registry once it has a first release; the language itself is versioned by the corpus.
+No host is published yet. Each host will version independently on its own registry once it has a first release; the language itself is versioned by [`spec/SPEC.md`](spec/SPEC.md), currently 0.1.

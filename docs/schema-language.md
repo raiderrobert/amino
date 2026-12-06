@@ -30,7 +30,7 @@ One per line, `name: Type`. Comments start with `#`.
 
 ## Lists
 
-`List[T]`. Used with `in` and `not in` in expressions, and validated for element type and count on the Python target.
+`List[T]`. An expression cannot test membership in a list field yet: the right side of `in` and `not in` is always a list literal, and membership in a list field is an open issue ([SPEC.md §15](../spec/SPEC.md#15-open-issues)). A list field can be passed to a function or tested with `is missing`. Records are validated for element type and count.
 
 ```
 tags: List[Str]
@@ -69,8 +69,8 @@ Implemented constraint keys:
 | `exclusiveMin`, `exclusiveMax` | `Int`, `Float` | exclusive bounds |
 | `minLength`, `maxLength`, `exactLength` | `Str` | character count |
 | `pattern` | `Str` | an I-Regexp (RFC 9485) the whole value must match |
-| `oneOf` | any | value is one of the listed literals |
-| `const` | any | value equals this literal |
+| `oneOf` | any primitive or custom type | value is one of the listed literals |
+| `const` | any primitive or custom type | value equals this literal |
 | `minItems`, `maxItems` | `List` | element count |
 | `unique` | `List` | elements are distinct |
 
@@ -118,7 +118,7 @@ engine.register_type("ipv4", base="Str", validator=is_valid_ipv4)
 source_ip: ipv4
 ```
 
-Built in: `ipv4`, `ipv6`, `cidr`, `email`, `uuid`, all with base `Str`. The validator runs during record validation on the Python target. The base type is what SQL targets use to choose a parameter type, and what operators fall back to when no overload is registered for the custom type itself.
+Built in: `ipv4`, `ipv6`, `cidr`, `email`, `uuid`, all with base `Str`. The validator runs during record validation ([SPEC.md §8](../spec/SPEC.md#8-records)); the Python host does not run it yet. The base type is what SQL targets use to choose a parameter type, and what operators fall back to when no overload is registered for the custom type itself.
 
 ## Type enforcement modes
 
