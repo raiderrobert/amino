@@ -1,7 +1,9 @@
 # ADR 002: DSL as Interchange Format and Multi-Language Strategy
 
 **Date**: 2026-02-18
-**Status**: Accepted. Reaffirmed in full by ADR 005 (2026-09-05).
+**Status**: Accepted. Reaffirmed in full by ADR 005 (2026-09-05). Decision 3 superseded by ADR 007 (2026-12-06).
+
+> Decision 3 and the consequence "Python correctness is the specification for all other implementations" are superseded by [ADR 007](007-the-specification-is-normative.md): `spec/` is normative, and a reference implementation conforms to it without deciding behavior.
 
 ## Context
 

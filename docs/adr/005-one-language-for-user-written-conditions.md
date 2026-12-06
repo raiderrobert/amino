@@ -4,6 +4,8 @@
 **Status**: Accepted
 **Supersedes**: the framing in ADR 001 ("schema-first classification rules engine"). Reaffirms ADR 002 decisions 1 through 5.
 
+> Amended by [ADR 007](007-the-specification-is-normative.md) (2026-12-06): `spec/SPEC.md`, the grammars, and the corpus are the specification, and Python, as reference implementation, conforms to them rather than deciding behavior. The open question on optional fields is answered in SPEC.md §9 (three-valued logic), as a choice for review.
+
 ## Context
 
 Amino has been described three ways since 2021: "a framework to build custom domain specific languages" (first commit), "a toolkit and DSL for custom rules engines" (2022), and "a schema-first classification rules engine" (2026 rewrite). None of those is wrong, but none says what the thing is *for*, and a README written against the third one demonstrated a little of each with mixed results.
