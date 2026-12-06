@@ -32,9 +32,46 @@ SCHEMA = "\n".join(
 )
 
 TOKENS = [
-    "score", "ratio", "name", "active", "internal", "tags", "contact", "meta.tier", "nick", "lower(name)", "f(1)",
-    "and", "or", "not", "in", "not in", "contains", "true", "false", "=", "!=", "<", ">", "<=", ">=", "(", ")",
-    "[", "]", ",", "'x'", "''", "'\U0001f600'", "1", "-1", "2.5", "9223372036854775808", "1e3", "\U0001f600", "\t",
+    "score",
+    "ratio",
+    "name",
+    "active",
+    "internal",
+    "tags",
+    "contact",
+    "meta.tier",
+    "nick",
+    "lower(name)",
+    "f(1)",
+    "and",
+    "or",
+    "not",
+    "in",
+    "not in",
+    "contains",
+    "true",
+    "false",
+    "=",
+    "!=",
+    "<",
+    ">",
+    "<=",
+    ">=",
+    "(",
+    ")",
+    "[",
+    "]",
+    ",",
+    "'x'",
+    "''",
+    "'\U0001f600'",
+    "1",
+    "-1",
+    "2.5",
+    "9223372036854775808",
+    "1e3",
+    "\U0001f600",
+    "\t",
 ]
 
 BOUNDARY = [
@@ -88,7 +125,7 @@ def records(rng: random.Random, n: int) -> list[dict]:
             r["score"] = rng.choice([0, 1, 5, 42, 100, -7, 2**53 + 1, 5.0, 2.5, "5", True, None])
         if rng.random() > 0.05:
             r["ratio"] = rng.choice([0.0, 0.5, 1, 2.5, -0.0, 1e308, "x", None])
-        r["name"] = rng.choice(names + [None, 3])
+        r["name"] = rng.choice([*names, None, 3])
         r["active"] = rng.choice([True, False, None, 1])
         r["internal"] = rng.choice([True, False])
         r["tags"] = rng.choice([[], ["a"], ["a", "b"], ["a", 1], None])

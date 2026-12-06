@@ -117,6 +117,13 @@ for (const [name, impl] of Object.entries(impls)) {
   const bigRule = impl.compile(impl.engine(evalDocs[0].schema), "score > 40 and active = true or name contains 'ob'");
   const bigMs = timeLoop(() => impl.filter(bigRule, big));
 
+  const extra = {};
+  if (name === "rust-wasm") {
+    const bigEngine = impl.engine(evalDocs[0].schema);
+    const loaded = bigEngine.load(big);
+    extra.eval1200LoadedMs = timeLoop(() => bigRule.filter(loaded));
+    extra.load1200Ms = timeLoop(() => bigEngine.load(big));
+  }
   results.implementations[name] = {
     keystrokes: prefixes.length,
     keystrokeMeanUs: (sweepMs * 1000) / prefixes.length,
@@ -129,6 +136,7 @@ for (const [name, impl] of Object.entries(impls)) {
     engineConstructUs: constructUs,
     evalCorpusUsPerRecordExpression: (evalMs * 1000) / evalPairs,
     eval1200RecordsMs: bigMs,
+    ...extra,
   };
 }
 

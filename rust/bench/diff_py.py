@@ -31,8 +31,8 @@ def main() -> None:
             loaded_flags = rule.filter(loaded)
             result = {
                 "ok": True,
-                "matches": [r["id"] for r, m in zip(doc["records"], flags) if m],
-                "matchesLoaded": [r["id"] for r, m in zip(doc["records"], loaded_flags) if m],
+                "matches": [r["id"] for r, m in zip(doc["records"], flags, strict=True) if m],
+                "matchesLoaded": [r["id"] for r, m in zip(doc["records"], loaded_flags, strict=True) if m],
             }
         except AminoError as e:
             result = {"ok": False, "code": e.code, "message": e.message, "offset": e.offset}

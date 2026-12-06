@@ -1,0 +1,34 @@
+{
+  "python": "3.15.2",
+  "machine": "arm64",
+  "implementations": {
+    "python-host": {
+      "keystrokes": 1806,
+      "keystrokeMeanUs": 8.191920689206084,
+      "keystrokeP50Us": 5.875,
+      "keystrokeP99Us": 63.417,
+      "keystrokeMaxUs": 275.333,
+      "wholeExpressionMeanUs": 11.023388764145844,
+      "long10000Us": 11.225826586741283,
+      "deep100Us": 208.89955764384163,
+      "engineConstructUs": 45.8572466067249,
+      "evalCorpusUsPerRecordExpression": 2.3400800368513277,
+      "eval1200RecordsMs": 3.590239285715922
+    },
+    "rust-pyo3": {
+      "keystrokes": 1806,
+      "keystrokeMeanUs": 0.7269405492192109,
+      "keystrokeP50Us": 0.625,
+      "keystrokeP99Us": 1.458,
+      "keystrokeMaxUs": 16.75,
+      "wholeExpressionMeanUs": 0.793157518952367,
+      "long10000Us": 5.500137503166297,
+      "deep100Us": 12.262851326826972,
+      "engineConstructUs": 4.344940778775185,
+      "evalCorpusUsPerRecordExpression": 0.9775134782787278,
+      "eval1200RecordsMs": 1.303357096356687,
+      "eval1200LoadedMs": 0.07220876649826292,
+      "load1200Ms": 1.3318292340432465
+    }
+  }
+}

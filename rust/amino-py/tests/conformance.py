@@ -45,7 +45,10 @@ def run() -> list[dict]:
                         result = {"ok": True}
                     except AminoError as e:
                         result = error_result(e)
-                    ok = result["ok"] if case["expect"] == "accept" else not result["ok"] and result["code"] == case["error"]
+                    if case["expect"] == "accept":
+                        ok = result["ok"]
+                    else:
+                        ok = not result["ok"] and result["code"] == case["error"]
                     outcomes.append({"file": file, "case": case["name"], "result": result, "pass": ok})
                 elif kind == "parse":
                     v = engine.validate(expand(case["expression"]))
@@ -62,7 +65,7 @@ def run() -> list[dict]:
                     try:
                         rule = engine.compile(case["expression"])
                         flags = rule.filter(doc["records"])
-                        matches = sorted(r["id"] for r, f in zip(doc["records"], flags) if f)
+                        matches = sorted(r["id"] for r, f in zip(doc["records"], flags, strict=True) if f)
                         result = {"ok": True, "matches": matches}
                     except AminoError as e:
                         result = error_result(e)

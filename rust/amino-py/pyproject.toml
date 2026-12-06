@@ -13,3 +13,5 @@ requires-python = ">=3.10"
 python-source = "python"
 module-name = "amino_rs._native"
 features = ["pyo3/extension-module"]
+[tool.ruff]
+line-length = 120

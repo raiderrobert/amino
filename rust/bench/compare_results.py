@@ -30,7 +30,7 @@ def main() -> int:
             differences += 1
             if differences <= 20:
                 print(f"DIFF {key}:")
-                for p, v in zip(paths, values):
+                for p, v in zip(paths, values, strict=True):
                     print(f"  {p}: {json.dumps(v, ensure_ascii=False)}")
     print(f"{len(keys)} cases compared across {len(paths)} runs: {differences} differences")
     return 1 if differences else 0
