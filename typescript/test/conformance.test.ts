@@ -17,6 +17,7 @@ const CORPUS = join(__dirname, "..", "..", "spec", "conformance");
 interface ParseCase {
   name: string;
   expression: string;
+  expression_text?: { utf16?: number[]; utf8?: string };
   expect: "accept" | "reject";
   type?: string;
   error?: string;
@@ -55,6 +56,7 @@ interface EvalFile {
   schema: string;
   functions?: Record<string, "fail" | "is_null">;
   records: Record<string, unknown>[];
+  record_text?: { id: number; field: string; utf16?: number[] }[];
   cases: EvalCase[];
 }
 
@@ -139,9 +141,12 @@ describe("conformance: parse", () => {
     const engine = loadSchema(f.schema, operatorOptions(f.operators));
     describe(path.split("/").pop() as string, () => {
       for (const c of f.cases) {
+        if (c.expression_text !== undefined && c.expression_text.utf16 === undefined) continue;
+        const text =
+          c.expression_text?.utf16 !== undefined ? String.fromCharCode(...c.expression_text.utf16) : expandMacro(c.expression);
         it(c.name, () => {
           guarded(c.xfail, () => {
-            const result = engine.validate(expandMacro(c.expression));
+            const result = engine.validate(text);
             if (c.expect === "accept") {
               if (!result.ok) throw new Error(`expected accept, got ${result.error.message}`);
               expect(result.type).toBe(c.type);
@@ -163,6 +168,11 @@ describe("conformance: eval", () => {
   for (const path of paths) {
     const f = load<EvalFile>(path);
     const functions = Object.fromEntries(Object.entries(f.functions ?? {}).map(([name, impl]) => [name, TEST_FUNCTIONS[impl]]));
+    const records = f.records.map((r) => ({ ...r }));
+    for (const rt of f.record_text ?? []) {
+      const r = records.find((x) => x.id === rt.id);
+      if (r !== undefined && rt.utf16 !== undefined) r[rt.field] = String.fromCharCode(...rt.utf16);
+    }
     describe(path.split("/").pop() as string, () => {
       for (const c of f.cases) {
         it(c.expression, () => {
@@ -171,7 +181,7 @@ describe("conformance: eval", () => {
             if (c.reject !== undefined) {
               let error: unknown;
               try {
-                engine.compile([{ id: "q", expr: c.expression }]).eval(f.records);
+                engine.compile([{ id: "q", expr: c.expression }]).eval(records);
               } catch (e) {
                 error = e;
               }
@@ -181,7 +191,7 @@ describe("conformance: eval", () => {
             }
             const compiled = engine.compile([{ id: "q", expr: c.expression }]);
             const got = compiled
-              .eval(f.records)
+              .eval(records)
               .filter((r) => r.matched.length === 1)
               .map((r) => r.id as number)
               .sort((a, b) => a - b);

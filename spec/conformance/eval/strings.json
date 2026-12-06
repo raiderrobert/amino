@@ -5,17 +5,14 @@
     {"id": 2, "name": "B", "code": "b"},
     {"id": 3, "name": "�", "code": "�"},
     {"id": 4, "name": "😀", "code": "😀"},
-    {"id": 5, "name": "é", "code": "é"},
-    {"id": 6, "name": "a\ud800", "code": "a"}
+    {"id": 5, "name": "é", "code": "é"}
   ],
   "cases": [
-    {"expression": "name < 'a'", "matches": [2], "unknown": [6]},
-    {"expression": "name > 'z'", "matches": [3, 4, 5], "unknown": [6]},
-    {"expression": "name > '�'", "matches": [4], "unknown": [6], "xfail": {"typescript": "compares strings by UTF-16 code unit, not by code point"}},
-    {"expression": "name < '😀'", "matches": [1, 2, 3, 5], "unknown": [6], "xfail": {"python": "accepts a record string that is not a sequence of Unicode scalar values", "go": "its JSON decoder turns the lone surrogate into U+FFFD, so the field is kept", "typescript": "compares strings by UTF-16 code unit, not by code point"}},
+    {"expression": "name < 'a'", "matches": [2]},
+    {"expression": "name > 'z'", "matches": [3, 4, 5]},
+    {"expression": "name > '�'", "matches": [4], "xfail": {"typescript": "compares strings by UTF-16 code unit, not by code point"}},
+    {"expression": "name < '😀'", "matches": [1, 2, 3, 5], "xfail": {"typescript": "compares strings by UTF-16 code unit, not by code point"}},
     {"expression": "code = '😀'", "matches": [4]},
-    {"expression": "name contains '😀'", "matches": [4], "unknown": [6]},
-    {"expression": "name contains ''", "matches": [1, 2, 3, 4, 5], "unknown": [6], "xfail": {"python": "accepts a record string that is not a sequence of Unicode scalar values", "go": "its JSON decoder turns the lone surrogate into U+FFFD, so the field is kept", "typescript": "accepts a record string that is not a sequence of Unicode scalar values"}}
-  ],
-  "nonconforming": [6]
+    {"expression": "name contains '😀'", "matches": [4]}
+  ]
 }

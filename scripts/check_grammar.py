@@ -106,6 +106,29 @@ def expand(expression: str) -> str:
     raise ValueError(f"unknown macro {expression!r}")
 
 
+def built_text(form: dict) -> str | None:
+    """Build the text of an ``expression_text`` or ``record_text`` entry.
+
+    The UTF-16 form gives a string that may hold unpaired surrogates, as a
+    host with UTF-16 strings would receive it. Without it, the UTF-8 form is
+    decoded, and bytes that are not valid UTF-8 give None: no text.
+    """
+    if "utf16" in form:
+        raw = b"".join(unit.to_bytes(2, "little") for unit in form["utf16"])
+        return raw.decode("utf-16-le", "surrogatepass")
+    try:
+        return bytes.fromhex(form["utf8"]).decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def case_text(case: dict) -> str | None:
+    """The expression text of a parse case, from ``expression`` or ``expression_text``."""
+    if "expression_text" in case:
+        return built_text(case["expression_text"])
+    return expand(case["expression"])
+
+
 def normalise(body: str) -> str:
     """Collapse whitespace in a PEG definition outside literals and classes."""
     out: list[str] = []
@@ -244,9 +267,9 @@ def compile_grammar(text: str) -> pe.Parser:
     return pe.compile(text, parser="machine", ignore=None, flags=pe.NONE)
 
 
-def parses(parser: pe.Parser, text: str) -> bool:
+def parses(parser: pe.Parser, text: str | None) -> bool:
     """Whether the whole text is well formed; non-scalar text never is."""
-    if any(0xD800 <= ord(ch) <= 0xDFFF for ch in text):
+    if text is None or any(0xD800 <= ord(ch) <= 0xDFFF for ch in text):
         return False
     return parser.match(text, flags=pe.NONE) is not None
 
@@ -270,7 +293,11 @@ class Report:
 def check_fields(report: Report, label: str, case: dict, codes: set[str], text_key: str) -> bool:
     """Validate one parse or schema case's fields; return whether it is usable."""
     problems = []
-    if not isinstance(case.get(text_key), str):
+    form = case.get(f"{text_key}_text")
+    if form is not None:
+        if not isinstance(form, dict) or not ({"utf16", "utf8"} & set(form)) or set(form) - {"utf16", "utf8"}:
+            problems.append(f"{text_key}_text needs a utf16 list, a utf8 hex string, or both")
+    elif not isinstance(case.get(text_key), str):
         problems.append(f"missing {text_key}")
     expect = case.get("expect")
     if expect == "accept":
@@ -356,7 +383,7 @@ def check_parse_files(report: Report, base: str, standard: pe.Parser, schema: pe
         for case in cases:
             case_label = f"{label}::{case.get('name')}"
             if check_fields(report, case_label, case, EXPRESSION_CODES, "expression"):
-                check_case(report, parser, case_label, expand(case["expression"]), case)
+                check_case(report, parser, case_label, case_text(case), case)
 
 
 def check_eval_files(report: Report, rules: pe.Parser, schema: pe.Parser) -> None:
@@ -386,12 +413,20 @@ def check_eval_files(report: Report, rules: pe.Parser, schema: pe.Parser) -> Non
         report.check(
             set(doc.get("nonconforming", [])) <= set(ids), f"{label}::nonconforming", "nonconforming lists unknown ids"
         )
+        texts = doc.get("record_text", [])
+        report.check(
+            all(e.get("id") in ids and isinstance(e.get("field"), str) and ({"utf16", "utf8"} & set(e)) for e in texts),
+            f"{label}::record_text",
+            "record_text entries need a record id, a field, and a utf16 or utf8 form",
+        )
         cases = doc.get("cases", [])
         report.check(bool(cases), label, "no cases")
         for case in cases:
             case_label = f"{label}::{case.get('expression')}"
             problems: list[str] = []
             check_xfail(problems, case)
+            if case.get("sql", "unsupported") != "unsupported":
+                problems.append('sql, when present, is "unsupported"')
             if "reject" in case:
                 if case["reject"] != "type_mismatch" or any(k in case for k in ("matches", "unknown", "error")):
                     problems.append("a reject eval case has reject type_mismatch and no outcome lists")

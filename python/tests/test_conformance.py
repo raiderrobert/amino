@@ -50,6 +50,11 @@ def _expand(expression: str) -> str:
     raise ValueError(f"unknown macro {expression!r}")
 
 
+def _utf16(units: list[int]) -> str:
+    """Build a string from UTF-16 code units, keeping unpaired surrogates."""
+    return b"".join(u.to_bytes(2, "little") for u in units).decode("utf-16-le", "surrogatepass")
+
+
 def _fail(*_args):
     raise RuntimeError("corpus test function fail")
 
@@ -105,7 +110,12 @@ def _engine(doc: dict) -> amino.Engine:
 )
 def test_parse(doc, case):
     engine = _engine(doc)
-    text = _expand(case["expression"])
+    if "expression_text" in case:
+        if "utf16" not in case["expression_text"]:
+            pytest.skip("applies to hosts whose strings are bytes")
+        text = _utf16(case["expression_text"]["utf16"])
+    else:
+        text = _expand(case["expression"])
     if case["expect"] == "accept":
         expr = engine.parse(text)
         assert expr.ast.return_type == case["type"]
@@ -117,19 +127,30 @@ def test_parse(doc, case):
     assert isinstance(info.value, allowed), f"{case['error']} should raise one of {allowed}, got {type(info.value)}"
 
 
+def _records(doc: dict) -> list[dict]:
+    """The file's records, with any ``record_text`` values built from UTF-16 code units."""
+    records = [dict(r) for r in doc["records"]]
+    for entry in doc.get("record_text", []):
+        for r in records:
+            if r["id"] == entry["id"]:
+                r[entry["field"]] = _utf16(entry["utf16"])
+    return records
+
+
 @pytest.mark.parametrize(
     "doc, case",
     [_param(f, d, c, c["expression"]) for f, d, c in _load("eval")],
 )
 def test_eval(doc, case):
     engine = _engine(doc)
+    records = _records(doc)
     if "reject" in case:
         with pytest.raises(AminoError) as info:
-            engine.compile([{"id": "q", "rule": case["expression"]}]).eval(doc["records"])
+            engine.compile([{"id": "q", "rule": case["expression"]}]).eval(records)
         assert isinstance(info.value, ERROR_CLASSES[case["reject"]])
         return
     compiled = engine.compile([{"id": "q", "rule": case["expression"]}])
-    matched = sorted(r.id for r in compiled.eval(doc["records"]) if "q" in r.matched)
+    matched = sorted(r.id for r in compiled.eval(records) if "q" in r.matched)
     assert matched == case["matches"]
 
 

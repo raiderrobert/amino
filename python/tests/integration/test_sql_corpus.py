@@ -5,10 +5,11 @@ expression matches. This loads each eval file's conforming records into
 Postgres and ClickHouse, with missing values as NULL and struct fields
 flattened into ``outer_inner`` columns, compiles every case, and compares the
 selected ids with the corpus. Records a file lists as ``nonconforming`` are
-left out, as section 10.1 allows. A case whose ``xfail`` map has a
-``python/postgres`` or ``python/clickhouse`` entry is an expected failure for
-that target. Files that declare test functions are skipped, because the
-databases have no implementations of them.
+left out, as section 10.1 allows. A case marked ``"sql": "unsupported"``, or
+with a ``reject`` field, must instead fail to compile with
+UnsupportedExpressionError (section 10.5); those checks need no database. A
+case whose ``xfail`` map has a ``python/postgres`` or ``python/clickhouse``
+entry is an expected failure for that target.
 """
 
 import json
@@ -20,7 +21,7 @@ import pytest
 import amino
 from amino.backends.clickhouse import ClickHouseBackend
 from amino.backends.postgres import PostgresBackend
-from amino.errors import AminoError
+from amino.errors import AminoError, UnsupportedExpressionError
 from amino.schema.ast import SchemaType
 from amino.schema.parser import parse_schema
 
@@ -73,8 +74,6 @@ def _cases() -> list:
     for path in sorted(CORPUS.glob("*.json")):
         doc = json.loads(path.read_text())
         for case in doc["cases"]:
-            if "reject" in case:
-                continue
             for target in ("postgres", "clickhouse"):
                 marks = []
                 reason = case.get("xfail", {}).get(f"python/{target}")
@@ -95,7 +94,7 @@ def _load(stem: str, doc: dict, target: str, conn: Any) -> list[tuple[str, str, 
     columns = _columns(doc["schema"])
     if (stem, target) in _LOADED:
         return columns
-    table = f"amino_corpus_{stem}"
+    table = f"amino_corpus_{stem.replace('-', '_')}"
     skip = set(doc.get("nonconforming", []))
     rows = [[_value(r, p, b) for p, _, b in columns] for r in doc["records"] if r["id"] not in skip]
     names = [c for _, c, _ in columns]
@@ -117,18 +116,20 @@ def _load(stem: str, doc: dict, target: str, conn: Any) -> list[tuple[str, str, 
 
 @pytest.mark.parametrize("stem, doc, case, target", _cases())
 def test_sql_target_matches_corpus(stem, doc, case, target, request):
-    if doc.get("functions"):
-        pytest.skip("the databases have no implementations of the corpus test functions")
     try:
         engine = amino.load_schema(doc["schema"])
     except AminoError as exc:
-        pytest.skip(f"this host cannot load the schema: {exc}")
-    conn = request.getfixturevalue("pg_conn" if target == "postgres" else "ch_client")
-    columns = _load(stem, doc, target, conn)
-    mapping = {p: c for p, c, _ in columns if "." in p}
+        pytest.fail(f"this host cannot load the schema: {exc}")
+    mapping = {p: c for p, c, _ in _columns(doc["schema"]) if "." in p}
     backend = PostgresBackend(columns=mapping) if target == "postgres" else ClickHouseBackend(columns=mapping)
+    if case.get("sql") == "unsupported" or "reject" in case:
+        with pytest.raises(UnsupportedExpressionError):
+            backend.compile(engine.parse(case["expression"]))
+        return
+    conn = request.getfixturevalue("pg_conn" if target == "postgres" else "ch_client")
+    _load(stem, doc, target, conn)
     query = backend.compile(engine.parse(case["expression"]))
-    table = f"amino_corpus_{stem}"
+    table = f"amino_corpus_{stem.replace('-', '_')}"
     if target == "postgres":
         with conn.transaction(), conn.cursor() as cur:
             cur.execute(f"SELECT id FROM {table} WHERE {query.sql}", query.params)

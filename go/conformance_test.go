@@ -2,6 +2,7 @@ package amino_test
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -42,6 +43,7 @@ type operatorDef struct {
 type parseCase struct {
 	Name       string            `json:"name"`
 	Expression string            `json:"expression"`
+	Text       *encodedText      `json:"expression_text"`
 	Expect     string            `json:"expect"`
 	Type       string            `json:"type"`
 	Error      string            `json:"error"`
@@ -61,10 +63,32 @@ type schemaCase struct {
 }
 
 type evalFile struct {
-	Schema    string            `json:"schema"`
-	Functions map[string]string `json:"functions"`
-	Records   []map[string]any  `json:"records"`
-	Cases     []evalCase        `json:"cases"`
+	Schema     string            `json:"schema"`
+	Functions  map[string]string `json:"functions"`
+	Records    []map[string]any  `json:"records"`
+	RecordText []recordText      `json:"record_text"`
+	Cases      []evalCase        `json:"cases"`
+}
+
+// encodedText carries text that JSON cannot: this host, whose strings are
+// bytes, builds it from the UTF-8 form, which may be invalid UTF-8.
+type encodedText struct {
+	UTF8 string `json:"utf8"`
+}
+
+type recordText struct {
+	ID    int64  `json:"id"`
+	Field string `json:"field"`
+	UTF8  string `json:"utf8"`
+}
+
+func fromHex(t *testing.T, s string) string {
+	t.Helper()
+	b, err := hex.DecodeString(s)
+	if err != nil {
+		t.Fatalf("bad utf8 hex %q: %v", s, err)
+	}
+	return string(b)
 }
 
 type evalCase struct {
@@ -212,7 +236,11 @@ func TestConformanceParse(t *testing.T) {
 		for _, c := range f.Cases {
 			c := c
 			t.Run(filepath.Base(path)+"/"+c.Name, func(t *testing.T) {
-				expr, err := engine.Parse(expandMacro(c.Expression))
+				text := expandMacro(c.Expression)
+				if c.Text != nil {
+					text = fromHex(t, c.Text.UTF8)
+				}
+				expr, err := engine.Parse(text)
 				var failure string
 				switch c.Expect {
 				case "accept":
@@ -263,6 +291,11 @@ func TestConformanceEval(t *testing.T) {
 		records := make([]map[string]any, len(f.Records))
 		for i, r := range f.Records {
 			records[i] = normalize(r).(map[string]any)
+			for _, rt := range f.RecordText {
+				if records[i]["id"] == rt.ID {
+					records[i][rt.Field] = fromHex(t, rt.UTF8)
+				}
+			}
 		}
 		for _, c := range f.Cases {
 			c := c

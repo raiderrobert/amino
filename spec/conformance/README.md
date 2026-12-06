@@ -60,6 +60,7 @@ Each file is self-contained, so a host can run one file in isolation.
 - `expect` is `accept` or `reject`.
 - `type` on an accept is the result type (SPEC.md §7.6).
 - `error` on a reject is an expression error code from SPEC.md §11. The Python host's errors have no code yet, so its runner maps each code to an error class; that mapping is a stopgap, not a conforming way to report errors.
+- `expression_text` replaces `expression` for text that JSON cannot carry, such as an unpaired surrogate or bytes that are not UTF-8. It has a `utf16` form, a list of UTF-16 code units, and a `utf8` form, the bytes as a hexadecimal string, which may be invalid UTF-8. A host whose strings are UTF-16 or code points (TypeScript, Python) builds the text from `utf16`; a host whose strings are bytes (Go, Rust) builds it from `utf8`. A case without the form a host needs does not apply to that host. These cases live in `parse/non-scalar.json`, so every other file loads with any standard JSON library.
 - `expression` may be a macro, for inputs too long to write out. The host expands it before parsing:
   - `@deep:N` is `N` opening parentheses, `score > 1`, and `N` closing parentheses. Its nesting depth is `N` (SPEC.md §6.6). `@deep:N:TEXT` puts `TEXT` in place of `score > 1`.
   - `@open:N:TEXT` is `N` opening parentheses followed by `TEXT`, with no closing parentheses.
@@ -88,12 +89,15 @@ Each file is self-contained, so a host can run one file in isolation.
 - Every record has an integer `id`.
 - `matches` is the sorted list of ids whose outcome is true (SPEC.md §9.8). `unknown` and `error`, when present, list the ids whose outcome is unknown or error; every other id's outcome is false. Every host checks `matches`. A host that reports outcomes (SPEC.md §9.7) also checks `unknown` and `error`; no host does yet.
 - `reject`, instead of the outcome lists, means that asking whether the expression matches must be rejected with that code (SPEC.md §9.8).
+- `sql: "unsupported"` means a SQL target must refuse to compile the expression (SPEC.md §10.4, §10.5). In a corpus run each leaf field path of primitive or custom type maps to a column named with its segments joined by `_`, struct and list fields have no column of their own, and no function is configured for SQL. A SQL target also refuses every `reject` case.
 - `functions` maps schema-declared functions to corpus test functions, which every runner implements:
   - `fail` fails on every call.
   - `is_null` takes one argument and returns true when it is null, and false otherwise.
 - `nonconforming` lists the ids of records that do not conform to the schema. They test record validation. A SQL target leaves them out (SPEC.md §10.1).
 - Records are validated in loose mode (SPEC.md §8.5).
 - Records may omit optional fields or set them to null; both are missing (SPEC.md §9.2).
+- `record_text`, at file level, sets record fields to text that JSON cannot carry, with the same `utf16` and `utf8` forms as `expression_text`: each entry names a record `id` and a `field`. Only `eval/non-scalar.json` uses it.
+- A runner reads record numbers without loss: `9007199254740993` and `9223372036854775807` reach the host as written, and `1e400` reaches it as a number too large for binary64. Go's runner uses `json.Decoder.UseNumber`; a Rust runner needs `serde_json` with `arbitrary_precision`. The TypeScript runner cannot, which is one reason for its expected failures in `eval/numbers.json`.
 
 ## Grammar check
 
@@ -104,7 +108,8 @@ Each file is self-contained, so a host can run one file in isolation.
 - Python: `cd python && uv run pytest tests/test_conformance.py`
 - Go: `cd go && go test -run Conformance ./...`
 - TypeScript: `cd typescript && pnpm test`
-- Python's SQL targets: `just db-up`, then `cd python && uv run pytest tests/integration/test_sql_corpus.py`. This runs the eval cases through Postgres and ClickHouse over each file's conforming records, and skips files that declare test functions, since the databases have no implementations of them.
+- Python's SQL targets: `just db-up`, then `cd python && uv run pytest tests/integration/test_sql_corpus.py`. This runs the eval cases through Postgres and ClickHouse over each file's conforming records, and checks that every `sql: "unsupported"` and `reject` case fails to compile; those compile checks run without a database.
+- Go's SQL targets: `cd go && go test -run TestCorpusUnsupported ./backend/` checks the compile half only: every `sql: "unsupported"` and `reject` case must fail to compile. Comparing selected rows needs a database driver, which the Go module does not depend on yet.
 
 Each runner reads this directory directly; the corpus is never copied.
 
