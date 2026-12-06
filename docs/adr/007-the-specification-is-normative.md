@@ -128,6 +128,6 @@ These are not among the choices Robert signed off on. They close gaps the review
 
 ## Open Questions
 
-- The Rust implementation: its scope, how the other hosts relate to it, and when it becomes the reference. To be recorded in its own ADR.
+- The Rust implementation: its scope, how the other hosts relate to it, and when it becomes the reference. Answered by [ADR 008](008-the-rust-core-is-the-reference-implementation.md).
 - Whether rule sets and match modes enter the specification (SPEC.md §15.2).
 - Aggregates, which ADR 005 lists as a non-goal (SPEC.md §15.3).

@@ -1,6 +1,6 @@
 # amino for Python
 
-The reference implementation: a complete host kept current as a working example. It conforms to [`../spec/SPEC.md`](../spec/SPEC.md) like every other host and does not decide what the language means ([ADR 007](../docs/adr/007-the-specification-is-normative.md)); where it falls short, the conformance corpus marks the case as an expected failure for Python.
+The Python host. It conforms to [`../spec/SPEC.md`](../spec/SPEC.md) like every other host and does not decide what the language means ([ADR 007](../docs/adr/007-the-specification-is-normative.md)); where it falls short, the conformance corpus marks the case as an expected failure for Python. The reference implementation is now the Rust core in [`../rust/`](../rust/README.md), and a later change moves this package's internals onto it, keeping its API ([ADR 008](../docs/adr/008-the-rust-core-is-the-reference-implementation.md)).
 
 ## Install
 
