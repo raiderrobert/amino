@@ -16,7 +16,7 @@ So the answer to "what does this expression mean?" was, in the end, whatever Pyt
 
 Robert's direction, 2026-12-06: the spec is the target, outside any programming language, with compliance checked against the grammar. A PEG grammar is acceptable; ABNF is not required. Rust should become the reference implementation, and the specification outranks it.
 
-The first draft of the specification was reviewed by three models on 2026-12-06: Astra (portability and precision), Fable (language design), and Neon (readability and decision readiness). Their recommendations are shown beside each choice below.
+The first draft of the specification was reviewed by three models on 2026-12-06: Astra (portability and precision), Fable (language design), and Neon (readability and decision readiness). Their recommendations are shown beside each choice below. A Rust core spike (draft PR #28) implemented the draft and listed the places it found ambiguous; the ones the reviews had not covered are rules R18 and R19.
 
 ## Decisions
 
@@ -89,7 +89,7 @@ Writing a complete specification meant deciding questions the old documents left
 
 ## Rules added in response to the reviews
 
-These are not among the choices Robert signed off on. They close gaps the reviewers found, and are proposed with the rest of the review fixes.
+These are not among the choices Robert signed off on. They close gaps the reviewers and the Rust spike found, and are proposed with the rest of the review fixes.
 
 | # | Rule | Asked by | Status |
 |---|---|---|---|
@@ -110,6 +110,8 @@ These are not among the choices Robert signed off on. They close gaps the review
 | R15 | The default record validation mode is loose, as every host has it today; a loose-mode warning carries `record_validation` (§8.5). Fable suggested strict as the default instead. | Fable P1-8 | Proposed |
 | R16 | SQL targets emit a function only when the developer has configured it for SQL, which asserts stated equivalence conditions; string equality and containment also compare by scalar value; `Str` fields map to text columns; each target runs the eval corpus (§10). | Astra P1-7, P1-8; Fable P2-4, P2-5 | Proposed |
 | R17 | A schema is validated against a fixed set of custom types, and is not reported valid before that set is fixed (§5.7). | Neon P0-2; Astra P2 | Proposed |
+| R18 | A group, list literal, or argument list covers only the text between its brackets, so `f()` adds no depth; the right operand of `in` may be a parenthesized list literal (§6.6, §7.3). | Rust spike (PR #28) | Proposed |
+| R19 | Implementation limits: at least 32 levels of nested `List[...]` types and list literals in schema text, I-Regexp quantifier bounds up to 1,000, and a host may refuse configured limits above 1,000 levels or 1,000,000 octets (§5.11, §6.6). | Rust spike (PR #28) | Proposed |
 
 ## Consequences
 

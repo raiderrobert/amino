@@ -1,5 +1,5 @@
 {
-  "schema": "score: Int\nratio: Float\nname: Str\nactive: Bool\ninternal: Bool\ntags: List[Str]\ncontact: email\nstruct Meta { tier: Int }\nmeta: Meta\nlower: (s: Str) -> Str",
+  "schema": "score: Int\nratio: Float\nname: Str\nactive: Bool\ninternal: Bool\ntags: List[Str]\ncontact: email\nstruct Meta { tier: Int }\nmeta: Meta\nlower: (s: Str) -> Str\nnow_text: () -> Str",
   "cases": [
     {"name": "int equality", "expression": "score = 5", "expect": "accept", "type": "Bool"},
     {"name": "int inequality", "expression": "score != 5", "expect": "accept", "type": "Bool"},
@@ -102,6 +102,10 @@
     {"name": "malformed text at the length limit", "expression": "@long:10000:@", "expect": "reject", "error": "syntax", "grammar": "reject"},
     {"name": "unclosed groups over the depth limit", "expression": "@open:101:1 @", "expect": "reject", "error": "depth_exceeded", "grammar": "reject", "xfail": {"go": "tokenizes the whole text before parsing, so the bad character is reported before the depth limit", "typescript": "tokenizes the whole text before parsing, so the bad character is reported before the depth limit"}},
     {"name": "unclosed groups at the depth limit", "expression": "@open:100:1 @", "expect": "reject", "error": "syntax", "grammar": "reject"},
-    {"name": "syntax error before deep nesting", "expression": "score > 1 1(((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((score > 1)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))", "expect": "reject", "error": "syntax", "grammar": "reject"}
+    {"name": "syntax error before deep nesting", "expression": "score > 1 1(((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((score > 1)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))", "expect": "reject", "error": "syntax", "grammar": "reject"},
+    {"name": "depth counts a call's argument list", "expression": "@deep:99:lower(name) = 'x'", "expect": "accept", "type": "Bool", "xfail": {"go": "counts parser recursion, not the nesting depth SPEC.md defines, so it rejects this text", "typescript": "counts parser recursion, not the nesting depth SPEC.md defines, so it rejects this text"}},
+    {"name": "depth over the limit inside a call", "expression": "@deep:100:lower(name) = 'x'", "expect": "reject", "error": "depth_exceeded", "grammar": "accept", "xfail": {"python": "no depth limit; ADR 005 consequence 2"}},
+    {"name": "an empty call adds no depth", "expression": "@deep:100:now_text() = 'x'", "expect": "accept", "type": "Bool", "xfail": {"go": "counts parser recursion, not the nesting depth SPEC.md defines, so it rejects this text", "typescript": "counts parser recursion, not the nesting depth SPEC.md defines, so it rejects this text"}},
+    {"name": "parenthesized list after in", "expression": "score in ([1, 2])", "expect": "accept", "type": "Bool"}
   ]
 }

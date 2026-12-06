@@ -363,6 +363,12 @@ Note: §5.8 rule 5 makes the set of field paths finite.
 
 An implementation that exports a schema MUST produce schema text that matches `schema` and denotes a schema with the same fields, structs, types, constraints, and functions. The order of declarations in the export MAY differ from the input.
 
+### 5.11 Implementation limits
+
+A schema processor MAY bound how deeply `List[...]` types nest, and how deeply list literals nest in constraint values, but MUST accept at least 32 levels of each; beyond its bound it MUST reject the schema with `schema_parse`. It MAY bound the numbers in an I-Regexp range quantifier such as `a{1,1000}`, but MUST accept bounds up to 1,000; beyond its bound it MUST reject the schema with `schema_validation`.
+
+Rationale: a recursive parser and a regular expression engine both need a bound on their input's structure. Stating a minimum keeps the bound from deciding which schemas are portable.
+
 ## 6. Expression language
 
 This section is normative.
@@ -500,15 +506,16 @@ An engine's operator set, custom types, schema, and functions MUST NOT change af
 
 The **length** of an expression text is the number of octets in its UTF-8 encoding.
 
-The **nesting depth** at a position in an expression text is the number of constructs that are open at that position: groups, list literals, function call argument lists, and prefix operator applications that began before the position and have not ended before it. In a text that is cut short, a construct that never ends is open at every position after its start. The nesting depth of a text is the greatest nesting depth at any position in it.
+The **nesting depth** at a position in an expression text is the number of constructs that are open at that position: groups, list literals, function call argument lists, and prefix operator applications that began before the position and have not ended before it. A group or list literal covers the text between its brackets, an argument list covers the text between a call's parentheses, and a prefix operator application covers its operand. So an empty call `f()` covers no position and adds no depth. In a text that is cut short, a construct that never ends is open at every position after its start. The nesting depth of a text is the greatest nesting depth at any position in it.
 
-An expression validator MUST reject with `length_exceeded` an expression text longer than its maximum length, and with `depth_exceeded` one whose nesting depth exceeds its maximum depth, in the order §7.7 gives. The default maximum length is 10,000 octets and the default maximum depth is 100. A host MAY let the deployer configure either limit to another positive value, and MUST NOT offer a way to remove them.
+An expression validator MUST reject with `length_exceeded` an expression text longer than its maximum length, and with `depth_exceeded` one whose nesting depth exceeds its maximum depth, in the order §7.7 gives. The default maximum length is 10,000 octets and the default maximum depth is 100. A host MAY let the deployer configure either limit to another positive value, and MUST NOT offer a way to remove them. A host MAY refuse a configured maximum depth above 1,000 or a configured maximum length above 1,000,000 octets, with a host-defined code (§11).
 
 ```
 ((((score > 1))))            # nesting depth 4
 not not active               # nesting depth 2
 f(a, [1, 2])                 # nesting depth 2 at 1 and 2
 (((1 @                       # nesting depth 3 at 1: three groups are open
+f() = 'x'                    # nesting depth 0: the empty argument list covers nothing
 ```
 
 Rationale: the limits bound the cost of parsing untrusted text (§12). The depth is defined on the text, not on a particular parser's recursion, so that every host accepts and rejects the same texts.
@@ -562,7 +569,7 @@ Assignability to a custom type checks only the base type. Whether a value passes
 | `not` | the operand has base type `Bool` | `Bool` |
 | `=`, `!=` | the operands are comparable | `Bool` |
 | `<`, `>`, `<=`, `>=` | the operands are comparable, and their base types are not `Bool` | `Bool` |
-| `in`, `not in` | the left operand has a primitive base type; the right operand is a list literal; every element is comparable with the left operand | `Bool` |
+| `in`, `not in` | the left operand has a primitive base type; the right operand is a list literal, alone or in parentheses; every element is comparable with the left operand | `Bool` |
 | `contains` | both operands have base type `Str` | `Bool` |
 | `is missing`, `is not missing` | the operand is a field reference or a function call | `Bool` |
 
@@ -598,6 +605,8 @@ When an expression text breaks more than one rule, an expression validator MUST 
 1. **Text.** If the text is bytes that are not valid UTF-8, or a host string that is not a sequence of scalar values (§4.1), `syntax`.
 2. **Length.** If the text is longer than the maximum length, `length_exceeded`.
 3. **Depth and syntax.** Read the text from the start, and stop at the first character after which no continuation could make the text well formed. If, in the part read before that point, the nesting depth exceeds the maximum depth, `depth_exceeded`. Otherwise, if the text is not well formed, `syntax`.
+
+   Note: every prefix of a well-formed text under `rules.peg` or a derived grammar can be completed, so a parser that reads tokens left to right, checks the depth as it opens each construct, and stops at the first token it cannot use, makes this step's decision without computing anything about the language as a whole.
 4. **Literals.** If a literal is out of range (§4.4), `syntax`.
 5. **Names and types.** Visit the parse tree in post-order, left to right: operands before the operator applied to them, arguments before the call, earlier arguments first. Report the first of `unknown_field`, `unknown_function`, `unknown_operator`, or `type_mismatch` that a visited node breaks.
 6. **Result.** If the result type is a list or a struct, `type_mismatch`.
@@ -815,8 +824,8 @@ This section is normative. Every error an implementation reports for schema text
 
 | Code | Reported by | When | Section |
 |---|---|---|---|
-| `schema_parse` | schema processor | Schema text does not match `schema`, is not a sequence of scalar values, or holds an out-of-range literal | §4, §5 |
-| `schema_validation` | schema processor | A parsed schema breaks a rule of §5.8 | §5.6–§5.8 |
+| `schema_parse` | schema processor | Schema text does not match `schema`, is not a sequence of scalar values, holds an out-of-range literal, or nests deeper than the processor's bound | §4, §5, §5.11 |
+| `schema_validation` | schema processor | A parsed schema breaks a rule of §5.8, or a `pattern` quantifier exceeds the processor's bound | §5.6–§5.8, §5.11 |
 | `syntax` | expression validator | Expression text does not match the grammar, is not a sequence of scalar values, or holds an out-of-range literal | §4, §6.1, §7.7 |
 | `length_exceeded` | expression validator | The text is longer than the maximum length | §6.6 |
 | `depth_exceeded` | expression validator | The nesting depth exceeds the maximum depth | §6.6 |
