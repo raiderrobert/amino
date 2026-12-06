@@ -25,8 +25,16 @@ fn config_error(message: impl Into<String>) -> PyErr {
 
 const ILL_FORMED: &str = "text contains a lone surrogate, which is not a Unicode scalar value";
 
-/// Converts a Python value to the JSON data model (SPEC.md §8.1). A bool is never a number.
+/// The deepest nesting of dicts, lists, and tuples a record may have.
+const MAX_RECORD_DEPTH: usize = 128;
+
+/// Converts a Python value to the JSON data model (SPEC.md §8.1). A bool is never a number. Nesting is bounded and a
+/// container that contains itself is refused, so a hostile record raises an error instead of exhausting the stack.
 fn to_json(obj: &Bound<'_, PyAny>) -> PyResult<Json> {
+    to_json_at(obj, &mut Vec::new())
+}
+
+fn to_json_at(obj: &Bound<'_, PyAny>, path: &mut Vec<usize>) -> PyResult<Json> {
     if obj.is_none() {
         return Ok(Json::Null);
     }
@@ -48,22 +56,71 @@ fn to_json(obj: &Bound<'_, PyAny>) -> PyResult<Json> {
     if let Ok(s) = obj.cast::<PyString>() {
         return Ok(s.to_str().map_or(Json::NotScalar, |s| Json::Str(s.to_owned())));
     }
-    if let Ok(d) = obj.cast::<PyDict>() {
+    let id = obj.as_ptr() as usize;
+    if path.contains(&id) {
+        return Err(config_error("a record contains itself"));
+    }
+    if path.len() >= MAX_RECORD_DEPTH {
+        return Err(config_error(format!("a record is nested more than {MAX_RECORD_DEPTH} deep")));
+    }
+    path.push(id);
+    let result = if let Ok(d) = obj.cast::<PyDict>() {
         let mut entries = Vec::with_capacity(d.len());
         for (k, v) in d.iter() {
             let key = k.cast::<PyString>().map_err(|_| config_error("record keys must be strings"))?;
             let key = key.to_str().map_err(|_| config_error(ILL_FORMED))?;
-            entries.push((key.to_owned(), to_json(&v)?));
+            entries.push((key.to_owned(), to_json_at(&v, path)?));
         }
-        return Ok(Json::Object(entries));
+        Ok(Json::Object(entries))
+    } else if let Ok(l) = obj.cast::<PyList>() {
+        l.iter().map(|v| to_json_at(&v, path)).collect::<PyResult<Vec<_>>>().map(Json::Array)
+    } else if let Ok(t) = obj.cast::<PyTuple>() {
+        t.iter().map(|v| to_json_at(&v, path)).collect::<PyResult<Vec<_>>>().map(Json::Array)
+    } else {
+        Err(config_error(format!("unsupported record value of type {}", obj.get_type().name()?)))
+    };
+    path.pop();
+    result
+}
+
+fn records_of(records: &Bound<'_, PyAny>) -> PyResult<Vec<Json>> {
+    records.try_iter()?.map(|r| to_json(&r?)).collect()
+}
+
+/// What validation reported for one record: `(warnings, None)`, or `(None, (code, message))` for a record strict
+/// mode rejected.
+type Report = (Option<Vec<String>>, Option<(String, String)>);
+
+fn report(r: &amino_core::Result<Vec<String>>) -> Report {
+    match r {
+        Ok(w) => (Some(w.clone()), None),
+        Err(e) => (None, Some((e.code.as_str().to_owned(), e.message.clone()))),
     }
-    if let Ok(l) = obj.cast::<PyList>() {
-        return l.iter().map(|v| to_json(&v)).collect::<PyResult<Vec<_>>>().map(Json::Array);
-    }
-    if let Ok(t) = obj.cast::<PyTuple>() {
-        return t.iter().map(|v| to_json(&v)).collect::<PyResult<Vec<_>>>().map(Json::Array);
-    }
-    Err(config_error(format!("unsupported record value of type {}", obj.get_type().name()?)))
+}
+
+/// One outcome as `(kind, value, message)`: kind is `value`, `unknown`, `error` (code `evaluation`), or `rejected`
+/// (code `record_validation`).
+type OutcomeTuple = (&'static str, Py<PyAny>, Option<String>);
+
+fn outcome_tuple(py: Python<'_>, o: &amino_core::Result<Outcome>) -> PyResult<OutcomeTuple> {
+    Ok(match o {
+        Ok(Outcome::Value(v)) => ("value", value_object(py, v)?, None),
+        Ok(Outcome::Unknown) => ("unknown", py.None(), None),
+        Ok(Outcome::Error(m)) => ("error", py.None(), Some(m.clone())),
+        Err(e) => ("rejected", py.None(), Some(e.message.clone())),
+    })
+}
+
+fn value_object(py: Python<'_>, v: &Value) -> PyResult<Py<PyAny>> {
+    Ok(match v {
+        Value::Bool(b) => PyBool::new(py, *b).to_owned().into_any().unbind(),
+        Value::Int(i) => i.into_pyobject(py)?.into_any().unbind(),
+        Value::Float(f) => PyFloat::new(py, *f).into_any().unbind(),
+        Value::Str(s) => PyString::new(py, s).into_any().unbind(),
+        Value::List(_) | Value::Struct(_) | Value::Incomplete(_) => {
+            unreachable!("SPEC.md §7.6 rejects list and struct results")
+        }
+    })
 }
 
 /// An engine: one schema with its operator preset, limits, and record validation mode.
@@ -110,10 +167,14 @@ impl Engine {
         }
     }
 
-    /// Validates records once, for evaluation by many rules.
+    /// Validates records once, for evaluation by many rules of this engine.
     fn load(&self, records: &Bound<'_, PyAny>) -> PyResult<Records> {
-        let records: Vec<Json> = records.try_iter()?.map(|r| to_json(&r?)).collect::<PyResult<_>>()?;
-        Ok(Records { inner: self.inner.load(&records) })
+        Ok(Records { inner: self.inner.load(&records_of(records)?) })
+    }
+
+    /// Validates one record in the engine's mode (SPEC.md §8.5).
+    fn validate_record(&self, record: &Bound<'_, PyAny>) -> PyResult<Report> {
+        Ok(report(&self.inner.validate_record(&to_json(record)?).map(|(_, w)| w)))
     }
 
     /// Compiles an expression for evaluation.
@@ -136,57 +197,44 @@ impl Rule {
         self.inner.type_name()
     }
 
-    /// Validates each record in the engine's mode and reports whether the expression matches it. Raises
-    /// `type_mismatch` for an expression whose type is not `Bool`.
+    /// Validates each record in the engine's mode, or takes records from `Engine.load`, and reports whether the
+    /// expression matches it. Raises `type_mismatch` for an expression whose type is not `Bool`, and `config` for
+    /// records another engine loaded.
     fn filter(&self, records: &Bound<'_, PyAny>) -> PyResult<Vec<bool>> {
         let flags = if let Ok(loaded) = records.cast::<Records>() {
             self.inner.filter_loaded(&loaded.get().inner)
         } else {
-            let records: Vec<Json> = records.try_iter()?.map(|r| to_json(&r?)).collect::<PyResult<_>>()?;
-            self.inner.filter(&records)
+            self.inner.filter(&records_of(records)?)
         };
         flags.map_err(|e| native_error(&e, ""))
     }
 
-    /// The outcome for each record (SPEC.md §9.7): `true`, `false`, `unknown`, `error`, or `rejected` for a record
-    /// that strict validation rejected. Raises `type_mismatch` for an expression whose type is not `Bool`.
-    fn outcomes(&self, records: &Bound<'_, PyAny>) -> PyResult<Vec<&'static str>> {
-        if !self.inner.is_condition() {
-            return Err(NativeError::new_err((
-                "type_mismatch",
-                format!("an expression of type {} cannot match", self.inner.type_name()),
-                None::<usize>,
-            )));
-        }
-        let outcomes: Vec<Option<Outcome>> = if let Ok(loaded) = records.cast::<Records>() {
-            self.inner.outcomes_loaded(&loaded.get().inner)
+    /// Each record's outcome (SPEC.md §9.7), for an expression of any type, as `(kind, value, message)`.
+    fn outcomes(&self, py: Python<'_>, records: &Bound<'_, PyAny>) -> PyResult<Vec<OutcomeTuple>> {
+        let outcomes = if let Ok(loaded) = records.cast::<Records>() {
+            self.inner.outcomes_loaded(&loaded.get().inner).map_err(|e| native_error(&e, ""))?
         } else {
-            let records: Vec<Json> = records.try_iter()?.map(|r| to_json(&r?)).collect::<PyResult<_>>()?;
-            self.inner.outcomes(&records).into_iter().map(Result::ok).collect()
+            self.inner.outcomes(&records_of(records)?)
         };
-        Ok(outcomes
-            .into_iter()
-            .map(|o| match o {
-                Some(Outcome::Value(Value::Bool(true))) => "true",
-                Some(Outcome::Value(_)) => "false",
-                Some(Outcome::Unknown) => "unknown",
-                Some(Outcome::Error(_)) => "error",
-                None => "rejected",
-            })
-            .collect())
+        outcomes.iter().map(|o| outcome_tuple(py, o)).collect()
     }
 }
 
-/// Records validated by `Engine.load`.
+/// Records validated by `Engine.load`, bound to that engine.
 #[pyclass(frozen, module = "amino_rs._native")]
 struct Records {
-    inner: Vec<Option<amino_core::record::Record>>,
+    inner: amino_core::Loaded,
 }
 
 #[pymethods]
 impl Records {
     fn __len__(&self) -> usize {
         self.inner.len()
+    }
+
+    /// What validation reported for each record.
+    fn reports(&self) -> Vec<Report> {
+        self.inner.reports().iter().map(report).collect()
     }
 }
 

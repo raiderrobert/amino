@@ -3,8 +3,10 @@
  * writes each case's result as JSON lines, in the format amino-core's conformance test writes. The validator entry
  * point runs the schema and parse cases only.
  *
- * The wrapper cannot register custom operators or functions yet, so files that need them are skipped. Record
- * numbers keep their exact digits through `JSON.rawJSON`; a case with only a UTF-8 form of its text does not apply.
+ * The wrapper cannot register custom operators or functions yet, so files that need them are skipped. Records are
+ * passed as JavaScript values, as an application would, with integers outside the safe range read as `bigint`, so
+ * their exact values reach the core through the wrapper's serializer. A case with only a UTF-8 form of its text does
+ * not apply.
  *
  * Usage: node test/conformance.mjs index|browser|validator [results.jsonl]
  */
@@ -37,7 +39,9 @@ function expand(expr) {
 }
 
 const exact = (key, value, context) =>
-  typeof value === "number" && !Number.isSafeInteger(value) ? JSON.rawJSON(context.source) : value;
+  typeof value === "number" && !Number.isSafeInteger(value) && /^-?[0-9]+$/.test(context.source)
+    ? BigInt(context.source)
+    : value;
 
 function errorResult(e) {
   if (!(e instanceof AminoError)) throw e;
@@ -61,7 +65,7 @@ for (const kind of entry === "validator" ? ["schema", "parse"] : ["schema", "par
     const engine = kind === "schema" ? null : new Engine(doc.schema, { operators: doc.operators ?? "standard" });
     if (kind === "eval") {
       for (const t of doc.record_text ?? []) {
-        doc.records.find((r) => r.id === t.id)[t.field] = String.fromCharCode(...t.utf16);
+        doc.records.find((r) => Number(r.id) === t.id)[t.field] = String.fromCharCode(...t.utf16);
       }
     }
     for (const c of doc.cases) {
@@ -86,9 +90,11 @@ for (const kind of entry === "validator" ? ["schema", "parse"] : ["schema", "par
         pass = c.expect === "accept" ? result.ok && result.type === c.type : !result.ok && result.code === c.error;
         outcomes.push({ file, case: c.name, result, pass });
       } else {
-        const ids = doc.records.map((r) => r.id);
+        const ids = doc.records.map((r) => Number(r.id));
         try {
-          const got = engine.compile(c.expression).outcomes(doc.records);
+          const rule = engine.compile(c.expression);
+          rule.filter(doc.records);
+          const got = rule.outcomes(doc.records).map((o) => (o.kind === "value" ? (o.value === true ? "true" : "false") : o.kind));
           const pick = (o) => ids.filter((_, i) => got[i] === o).sort((a, b) => a - b);
           result = { ok: true, matches: pick("true"), unknown: pick("unknown"), error: pick("error") };
         } catch (e) {

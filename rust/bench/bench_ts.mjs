@@ -162,8 +162,9 @@ for (const [name, impl] of Object.entries(impls)) {
   const extra = {};
   if (name.startsWith("rust-wasm")) {
     const bigEngine = impl.engine(evalDocs[0].schema);
+    const loadedRule = impl.compile(bigEngine, "score > 40 and active = true or name contains 'ob'");
     const loaded = bigEngine.load(big);
-    extra.eval1200LoadedMs = timeLoop(() => bigRule.filter(loaded));
+    extra.eval1200LoadedMs = timeLoop(() => loadedRule.filter(loaded));
     extra.load1200Ms = timeLoop(() => bigEngine.load(big));
     const patternEngine = impl.engine("id: Int\ncode: Str? {pattern: '[A-Z]{2}[0-9]+'}\nword: Str? {pattern: '\\p{Lu}\\p{Ll}*'}");
     const values = ["AB12", "ab12", "Zebra", "zebra", "\u00c9t\u00e9", "Q", "XY0000000"];

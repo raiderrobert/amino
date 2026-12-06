@@ -12,10 +12,18 @@ from typing import Any, Literal, NamedTuple
 
 from . import _native
 
-__all__ = ["LANGUAGE_VERSION", "AminoError", "Engine", "Records", "Rule", "Validation"]
+__all__ = [
+    "LANGUAGE_VERSION",
+    "AminoError",
+    "Engine",
+    "Outcome",
+    "RecordReport",
+    "Records",
+    "Rule",
+    "Validation",
+]
 
 LANGUAGE_VERSION: str = _native.LANGUAGE_VERSION
-Records = _native.Records
 
 
 class AminoError(Exception):
@@ -38,6 +46,65 @@ class Validation(NamedTuple):
     offset: int | None
 
 
+class RecordReport(NamedTuple):
+    """What record validation reported (SPEC.md section 8.5).
+
+    In loose mode, `warnings` lists the field paths made missing, each a warning with the code
+    `record_validation`. In strict mode, a record that does not conform has `ok` false, that code, and a message.
+    """
+
+    ok: bool
+    warnings: list[str]
+    code: str | None
+    message: str | None
+
+
+class Outcome(NamedTuple):
+    """An expression's outcome for one record (SPEC.md section 9.7).
+
+    `kind` is "value" (with `value`), "unknown", "error" (code "evaluation"), or "rejected" (code
+    "record_validation", for a record strict mode rejected).
+    """
+
+    kind: Literal["value", "unknown", "error", "rejected"]
+    value: bool | int | float | str | None
+    code: str | None
+    message: str | None
+
+
+_CODES = {"error": "evaluation", "rejected": "record_validation"}
+
+
+def _report(raw: tuple[list[str] | None, tuple[str, str] | None]) -> RecordReport:
+    warnings, error = raw
+    if error is None:
+        return RecordReport(True, warnings or [], None, None)
+    return RecordReport(False, [], error[0], error[1])
+
+
+def _call(fn: Any, *args: Any) -> Any:
+    try:
+        return fn(*args)
+    except _native.NativeError as e:
+        raise AminoError(*e.args) from None
+
+
+class Records:
+    """Records validated once by Engine.load, bound to that engine."""
+
+    __slots__ = ("_native",)
+
+    def __init__(self, native: Any) -> None:
+        self._native = native
+
+    def __len__(self) -> int:
+        return len(self._native)
+
+    def reports(self) -> list[RecordReport]:
+        """What validation reported for each record."""
+        return [_report(r) for r in self._native.reports()]
+
+
 class Engine:
     """One schema with its operator preset, limits, and record validation mode."""
 
@@ -53,10 +120,7 @@ class Engine:
         mode: Literal["loose", "strict"] = "loose",
     ) -> None:
         ops = operators if isinstance(operators, str) else list(operators)
-        try:
-            self._native = _native.Engine(schema, ops, max_length, max_depth, mode == "strict")
-        except _native.NativeError as e:
-            raise AminoError(*e.args) from None
+        self._native = _call(_native.Engine, schema, ops, max_length, max_depth, mode == "strict")
 
     def validate(self, text: str) -> Validation:
         """Parse and type-check an expression without raising."""
@@ -65,19 +129,21 @@ class Engine:
             return Validation(True, first, None, None, None)
         return Validation(False, None, first, message, offset)
 
+    def validate_record(self, record: Mapping[str, Any]) -> RecordReport:
+        """Validate one record in the engine's mode."""
+        return _report(_call(self._native.validate_record, record))
+
     def load(self, records: Iterable[Mapping[str, Any]]) -> Records:
-        """Validate records once, for evaluation by many rules with Rule.filter."""
-        try:
-            return self._native.load(records)
-        except _native.NativeError as e:
-            raise AminoError(*e.args) from None
+        """Validate records once, for evaluation by many rules with Rule.filter and Rule.outcomes."""
+        return Records(_call(self._native.load, records))
 
     def compile(self, text: str) -> Rule:
         """Compile an expression for evaluation. Raises AminoError."""
-        try:
-            return Rule(self._native.compile(text))
-        except _native.NativeError as e:
-            raise AminoError(*e.args) from None
+        return Rule(_call(self._native.compile, text))
+
+
+def _records(records: Iterable[Mapping[str, Any]] | Records) -> Any:
+    return records._native if isinstance(records, Records) else records
 
 
 class Rule:
@@ -93,18 +159,17 @@ class Rule:
         return self._native.result_type
 
     def filter(self, records: Iterable[Mapping[str, Any]] | Records) -> list[bool]:
-        """Validate each record, or take records from Engine.load, and report whether the expression matches it."""
-        try:
-            return self._native.filter(records)
-        except _native.NativeError as e:
-            raise AminoError(*e.args) from None
+        """Validate each record, or take records from Engine.load, and report whether the expression matches it.
 
-    def outcomes(self, records: Iterable[Mapping[str, Any]] | Records) -> list[str]:
-        """Each record's outcome: "true", "false", "unknown", "error", or "rejected" by strict validation."""
-        try:
-            return self._native.outcomes(records)
-        except _native.NativeError as e:
-            raise AminoError(*e.args) from None
+        Raises AminoError "type_mismatch" for an expression whose type is not Bool, and "config" for records
+        another engine loaded.
+        """
+        return _call(self._native.filter, _records(records))
+
+    def outcomes(self, records: Iterable[Mapping[str, Any]] | Records) -> list[Outcome]:
+        """Each record's outcome, for an expression of any type."""
+        raw = _call(self._native.outcomes, _records(records))
+        return [Outcome(kind, value, _CODES.get(kind), message) for kind, value, message in raw]
 
     def matches(self, record: Mapping[str, Any]) -> bool:
         return self.filter((record,))[0]

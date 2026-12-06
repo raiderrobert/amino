@@ -1,8 +1,9 @@
 //! WebAssembly bindings for amino-core.
 //!
-//! The TypeScript wrapper in `js/` is the public API. These exports pass results as tab-separated strings,
-//! `ok\t<type>` or `err\t<code>\t<offset>\t<message>`, which keeps the generated glue small and needs no
-//! JavaScript object construction on the Rust side. Offsets count Unicode scalar values.
+//! The TypeScript wrapper in `js/` is the public API. Validation results pass as tab-separated strings,
+//! `ok\t<type>` or `err\t<code>\t<offset>\t<message>`, and evaluation results as small JSON texts, which keeps the
+//! generated glue small and needs no JavaScript object construction on the Rust side. Offsets count Unicode scalar
+//! values.
 //!
 //! Three builds come from the features: `full` (default: evaluation, with the `regex` crate for `pattern`),
 //! `browser` (`eval` without `regex`: `pattern` is matched by the host's `RegExp`), and `validator` (no features).
@@ -16,21 +17,42 @@ static TALC: talc::wasm::WasmDynamicTalc = talc::wasm::new_wasm_dynamic_allocato
 
 #[cfg(all(feature = "eval", not(feature = "regex")))]
 #[wasm_bindgen(inline_js = "const cache = new Map();
-export function pattern_test(source, value) {
+function compiled(source) {
   let re = cache.get(source);
   if (re === undefined) {
+    if (cache.size >= 256) cache.clear();
     re = new RegExp(source, 'u');
     cache.set(source, re);
   }
-  return re.test(value);
+  return re;
+}
+export function pattern_test(source, value) {
+  try {
+    return compiled(source).test(value);
+  } catch {
+    return false;
+  }
+}
+export function pattern_check(source) {
+  try {
+    compiled(source);
+    return true;
+  } catch {
+    return false;
+  }
 }")]
 extern "C" {
     fn pattern_test(source: &str, value: &str) -> bool;
+    fn pattern_check(source: &str) -> bool;
 }
 
 fn encode_error(e: &Error, text: &str) -> String {
     let offset = e.char_offset(text).map(|o| o.to_string()).unwrap_or_default();
     format!("err\t{}\t{}\t{}", e.code.as_str(), offset, e.message)
+}
+
+fn throw(e: &Error, text: &str) -> JsValue {
+    JsValue::from_str(&encode_error(e, text))
 }
 
 fn preset(operators: &str) -> Result<Preset, Error> {
@@ -72,9 +94,19 @@ impl Engine {
                 .mode(if strict { Mode::Strict } else { Mode::Loose });
             #[cfg(all(feature = "eval", not(feature = "regex")))]
             let builder = builder.pattern_matcher(amino_core::types::PatternMatcher(std::sync::Arc::new(pattern_test)));
-            builder.build()
+            let engine = builder.build()?;
+            #[cfg(all(feature = "eval", not(feature = "regex")))]
+            for p in engine.schema().patterns() {
+                if !pattern_check(p.ecma_source()) {
+                    return Err(Error::new(
+                        amino_core::Code::SchemaValidation,
+                        format!("this browser's RegExp cannot compile the pattern '{}'", p.source),
+                    ));
+                }
+            }
+            Ok(engine)
         };
-        build().map(|inner| Engine { inner }).map_err(|e| JsValue::from_str(&encode_error(&e, schema)))
+        build().map(|inner| Engine { inner }).map_err(|e| throw(&e, schema))
     }
 
     /// Parses and type-checks an expression: `ok\t<type>` or `err\t<code>\t<offset>\t<message>`.
@@ -85,7 +117,16 @@ impl Engine {
         }
     }
 
-    /// Validates a JSON array of records once, for evaluation by many rules. Throws an encoded error string.
+    /// Validates one record given as JSON text (SPEC.md §8.5). Returns `{"warnings":[paths]}`, or
+    /// `{"code":"record_validation","message":…}` for a record strict mode rejects.
+    #[cfg(feature = "eval")]
+    pub fn validate_record(&self, record_json: &str) -> Result<String, JsValue> {
+        let record = amino_core::record::Json::parse(record_json).map_err(|e| config(&e))?;
+        Ok(report_json(&self.inner.validate_record(&record).map(|(_, w)| w)))
+    }
+
+    /// Validates a JSON array of records once, for evaluation by many rules of this engine. Throws an encoded
+    /// error string.
     #[cfg(feature = "eval")]
     pub fn load(&self, records_json: &str) -> Result<Records, JsValue> {
         Ok(Records { inner: self.inner.load(&parse_records(records_json)?) })
@@ -94,7 +135,7 @@ impl Engine {
     /// Compiles an expression for evaluation. Throws an encoded error string.
     #[cfg(feature = "eval")]
     pub fn compile(&self, text: &str) -> Result<Rule, JsValue> {
-        self.inner.compile(text).map(|inner| Rule { inner }).map_err(|e| JsValue::from_str(&encode_error(&e, text)))
+        self.inner.compile(text).map(|inner| Rule { inner }).map_err(|e| throw(&e, text))
     }
 }
 
@@ -116,60 +157,32 @@ impl Rule {
     /// Validates each record of a JSON array and returns 1 where the expression matches, 0 elsewhere. Throws
     /// `type_mismatch` for an expression whose type is not `Bool`.
     pub fn filter(&self, records_json: &str) -> Result<Vec<u8>, JsValue> {
-        let flags =
-            self.inner.filter(&parse_records(records_json)?).map_err(|e| JsValue::from_str(&encode_error(&e, "")))?;
+        let flags = self.inner.filter(&parse_records(records_json)?).map_err(|e| throw(&e, ""))?;
         Ok(flags.into_iter().map(u8::from).collect())
     }
 
-    /// Like `filter`, for records validated once by `Engine.load`.
+    /// Like `filter`, for records this rule's engine validated with `Engine.load`.
     pub fn filter_loaded(&self, records: &Records) -> Result<Vec<u8>, JsValue> {
-        let flags = self.inner.filter_loaded(&records.inner).map_err(|e| JsValue::from_str(&encode_error(&e, "")))?;
+        let flags = self.inner.filter_loaded(&records.inner).map_err(|e| throw(&e, ""))?;
         Ok(flags.into_iter().map(u8::from).collect())
     }
 
-    /// The outcome for each record of a JSON array (SPEC.md §9.7): 0 false, 1 true, 2 unknown, 3 error, and 4 for a
-    /// record that strict validation rejected. Throws `type_mismatch` for an expression whose type is not `Bool`.
-    pub fn outcomes(&self, records_json: &str) -> Result<Vec<u8>, JsValue> {
-        self.require_condition()?;
-        let records = parse_records(records_json)?;
-        Ok(self.inner.outcomes(&records).into_iter().map(|o| o.map_or(4, |o| outcome_code(&o))).collect())
+    /// Each record's outcome (SPEC.md §9.7), for an expression of any type, as a JSON array.
+    pub fn outcomes(&self, records_json: &str) -> Result<String, JsValue> {
+        Ok(outcomes_json(&self.inner.outcomes(&parse_records(records_json)?)))
     }
 
-    /// Like `outcomes`, for records validated once by `Engine.load`.
-    pub fn outcomes_loaded(&self, records: &Records) -> Result<Vec<u8>, JsValue> {
-        self.require_condition()?;
-        Ok(self.inner.outcomes_loaded(&records.inner).into_iter().map(|o| o.map_or(4, |o| outcome_code(&o))).collect())
-    }
-
-    fn require_condition(&self) -> Result<(), JsValue> {
-        if self.inner.is_condition() {
-            Ok(())
-        } else {
-            Err(JsValue::from_str(&format!(
-                "err\ttype_mismatch\t\tan expression of type {} cannot match",
-                self.inner.type_name()
-            )))
-        }
+    /// Like `outcomes`, for records this rule's engine validated with `Engine.load`.
+    pub fn outcomes_loaded(&self, records: &Records) -> Result<String, JsValue> {
+        Ok(outcomes_json(&self.inner.outcomes_loaded(&records.inner).map_err(|e| throw(&e, ""))?))
     }
 }
 
-#[cfg(feature = "eval")]
-fn outcome_code(o: &amino_core::Outcome) -> u8 {
-    use amino_core::Outcome;
-    use amino_core::value::Value;
-    match o {
-        Outcome::Value(Value::Bool(true)) => 1,
-        Outcome::Value(_) => 0,
-        Outcome::Unknown => 2,
-        Outcome::Error(_) => 3,
-    }
-}
-
-/// Records validated by `Engine.load`.
+/// Records validated by `Engine.load`, bound to that engine.
 #[cfg(feature = "eval")]
 #[wasm_bindgen]
 pub struct Records {
-    inner: Vec<Option<amino_core::record::Record>>,
+    inner: amino_core::Loaded,
 }
 
 #[cfg(feature = "eval")]
@@ -179,6 +192,17 @@ impl Records {
     pub fn length(&self) -> usize {
         self.inner.len()
     }
+
+    /// What validation reported for each record, as a JSON array of the objects `Engine.validate_record` returns.
+    pub fn reports(&self) -> String {
+        let items: Vec<String> = self.inner.reports().iter().map(report_json).collect();
+        format!("[{}]", items.join(","))
+    }
+}
+
+#[cfg(feature = "eval")]
+fn config(msg: &str) -> JsValue {
+    JsValue::from_str(&format!("err\tconfig\t\t{msg}"))
 }
 
 #[cfg(feature = "eval")]
@@ -186,7 +210,56 @@ fn parse_records(records_json: &str) -> Result<Vec<amino_core::record::Json>, Js
     use amino_core::record::Json;
     match Json::parse(records_json) {
         Ok(Json::Array(records)) => Ok(records),
-        Ok(_) => Err(JsValue::from_str("err\tconfig\t\trecords must be a JSON array")),
-        Err(e) => Err(JsValue::from_str(&format!("err\tconfig\t\t{e}"))),
+        Ok(_) => Err(config("records must be a JSON array")),
+        Err(e) => Err(config(&e)),
     }
+}
+
+#[cfg(feature = "eval")]
+fn json_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+#[cfg(feature = "eval")]
+fn report_json(r: &amino_core::Result<Vec<String>>) -> String {
+    match r {
+        Ok(warnings) => {
+            let paths: Vec<String> = warnings.iter().map(|w| json_string(w)).collect();
+            format!("{{\"warnings\":[{}]}}", paths.join(","))
+        }
+        Err(e) => format!("{{\"code\":{},\"message\":{}}}", json_string(e.code.as_str()), json_string(&e.message)),
+    }
+}
+
+/// One outcome as JSON: `{"value":…}` with an `Int` written as a string of digits under `"int"`, `{"unknown":true}`,
+/// `{"error":message}` (code `evaluation`), or `{"rejected":message}` (code `record_validation`).
+#[cfg(feature = "eval")]
+fn outcomes_json(outcomes: &[amino_core::Result<amino_core::Outcome>]) -> String {
+    use amino_core::Outcome;
+    use amino_core::value::Value;
+    let items: Vec<String> = outcomes
+        .iter()
+        .map(|o| match o {
+            Ok(Outcome::Value(Value::Bool(b))) => format!("{{\"value\":{b}}}"),
+            Ok(Outcome::Value(Value::Int(i))) => format!("{{\"int\":\"{i}\"}}"),
+            Ok(Outcome::Value(Value::Float(f))) => format!("{{\"value\":{f}}}"),
+            Ok(Outcome::Value(Value::Str(s))) => format!("{{\"value\":{}}}", json_string(s)),
+            Ok(Outcome::Value(_)) => unreachable!("SPEC.md §7.6 rejects list and struct results"),
+            Ok(Outcome::Unknown) => "{\"unknown\":true}".to_owned(),
+            Ok(Outcome::Error(m)) => format!("{{\"error\":{}}}", json_string(m)),
+            Err(e) => format!("{{\"rejected\":{}}}", json_string(&e.message)),
+        })
+        .collect();
+    format!("[{}]", items.join(","))
 }

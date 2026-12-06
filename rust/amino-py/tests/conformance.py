@@ -13,7 +13,7 @@ import json
 import sys
 from pathlib import Path
 
-from amino_rs import AminoError, Engine
+from amino_rs import AminoError, Engine, Outcome
 
 CORPUS = Path(__file__).resolve().parents[3] / "spec" / "conformance"
 
@@ -48,6 +48,12 @@ OUTCOME_KEYS = {"matches": "true", "unknown": "unknown", "error": "error"}
 
 def ids_with(ids: list[int], outcomes: list[str], outcome: str) -> list[int]:
     return sorted(i for i, o in zip(ids, outcomes, strict=True) if o == outcome)
+
+
+def outcome_class(o: Outcome) -> str:
+    if o.kind == "value":
+        return "true" if o.value is True else "false"
+    return o.kind
 
 
 def needs_registration(doc: dict) -> bool:
@@ -101,7 +107,9 @@ def run() -> tuple[list[dict], list[str]]:
                 else:
                     ids = [r["id"] for r in doc["records"]]
                     try:
-                        got = engine.compile(case["expression"]).outcomes(doc["records"])
+                        rule = engine.compile(case["expression"])
+                        rule.filter(doc["records"])
+                        got = [outcome_class(o) for o in rule.outcomes(doc["records"])]
                         result = {"ok": True, **{k: ids_with(ids, got, o) for k, o in OUTCOME_KEYS.items()}}
                     except AminoError as e:
                         result = error_result(e)
