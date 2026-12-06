@@ -1,0 +1,74 @@
+# Rust core: amino-core, its Python and WebAssembly bindings, and the bench. Recipes run from this directory
+# whether invoked here or as `just rust::<recipe>` from the root.
+#
+# The WebAssembly builds use the pinned nightly toolchain below, with rust-src and the wasm32-unknown-unknown
+# target (ADR 008). Everything else builds on stable. On a Mac whose default rustup toolchain is x86_64, set
+# RUSTUP_TOOLCHAIN=stable-aarch64-apple-darwin and AMINO_WASM_TOOLCHAIN=nightly-2026-12-06-aarch64-apple-darwin
+# so the Python extension matches the interpreter.
+
+wasm_toolchain := env("AMINO_WASM_TOOLCHAIN", "nightly-2026-12-06")
+wasm_build_std := "-Zbuild-std=std,panic_abort"
+wasm_rustflags := "-Zunstable-options -Cpanic=immediate-abort"
+wasm_features := "--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue"
+
+# List the available recipes.
+default:
+    @just --list
+
+# Format check, lint, and every test of the core: unit tests, the conformance corpus, and the grammar oracle.
+test: tidy
+    cargo test --release -p amino-core
+
+# Check formatting and lint every crate, warnings as errors.
+tidy:
+    cargo fmt --check
+    cargo clippy --workspace --all-targets -- -D warnings
+
+# Run the conformance corpus against the core and print the pass count per file.
+conformance:
+    cargo test --release -p amino-core --test conformance -- --nocapture
+
+# Check the hand-written parsers against spec/grammar/*.peg and the grammars SPEC.md §6.5 derives.
+oracle:
+    cargo test --release -p amino-core --test grammar_oracle -- --nocapture
+
+# Build the three WebAssembly variants into amino-wasm/js/pkg/ and compile the TypeScript wrapper.
+build-wasm:
+    just _wasm full ""
+    just _wasm browser "--no-default-features --features eval"
+    just _wasm validator --no-default-features
+    cd amino-wasm/js && pnpm install --frozen-lockfile && pnpm build
+
+_wasm variant flags:
+    RUSTUP_TOOLCHAIN={{wasm_toolchain}} RUSTFLAGS="{{wasm_rustflags}}" cargo build -p amino-wasm --target wasm32-unknown-unknown --profile wasm --target-dir target/{{variant}} {{wasm_build_std}} {{flags}}
+    rm -rf amino-wasm/js/pkg/{{variant}}
+    wasm-bindgen --target web --out-dir amino-wasm/js/pkg/{{variant}} target/{{variant}}/wasm32-unknown-unknown/wasm/amino_wasm.wasm
+    wasm-opt -Oz --converge --strip-debug --strip-producers {{wasm_features}} -o amino-wasm/js/pkg/{{variant}}/amino_wasm_bg.wasm amino-wasm/js/pkg/{{variant}}/amino_wasm_bg.wasm
+
+# Build the Python wheel and install it into bench/.venv.
+build-py:
+    cd amino-py && uvx --from 'maturin>=1.9,<2' maturin build --release
+    test -d bench/.venv || uv venv bench/.venv --python 3.12
+    uv pip install --python bench/.venv/bin/python --reinstall target/wheels/amino_rs-0.1.0-cp310-abi3-*.whl
+
+# Run the corpus through both wrappers and check that they and the core give identical answers, on the corpus and on generated inputs.
+wrappers: build-wasm build-py
+    mkdir -p bench/.build
+    AMINO_RESULTS_OUT=$PWD/bench/.build/rust.jsonl cargo test --release -p amino-core --test conformance
+    node amino-wasm/js/test/conformance.mjs index bench/.build/wasm.jsonl
+    node amino-wasm/js/test/conformance.mjs browser bench/.build/browser.jsonl
+    node amino-wasm/js/test/conformance.mjs validator bench/.build/validator.jsonl
+    bench/.venv/bin/python -I amino-py/tests/conformance.py bench/.build/py.jsonl
+    python3 -I bench/compare_results.py --subset --codes-only parse/non-scalar bench/.build/rust.jsonl bench/.build/wasm.jsonl bench/.build/browser.jsonl bench/.build/py.jsonl
+    python3 -I bench/compare_results.py --subset --codes-only parse/non-scalar bench/.build/rust.jsonl bench/.build/validator.jsonl
+    python3 -I bench/gen_cases.py bench/.build/cases.json
+    node bench/diff_wasm.mjs index bench/.build/cases.json bench/.build/diff-wasm.jsonl
+    node bench/diff_wasm.mjs browser bench/.build/cases.json bench/.build/diff-browser.jsonl
+    bench/.venv/bin/python -I bench/diff_py.py bench/.build/cases.json bench/.build/diff-py.jsonl
+    python3 -I bench/compare_results.py bench/.build/diff-wasm.jsonl bench/.build/diff-browser.jsonl bench/.build/diff-py.jsonl
+
+# Measure sizes, and speed against the TypeScript and Python hosts; writes bench/results/.
+bench: build-wasm build-py
+    bash bench/sizes.sh
+    node bench/bench_ts.mjs
+    PYTHONPATH=$PWD/../python bench/.venv/bin/python bench/bench_py.py

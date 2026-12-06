@@ -1,0 +1,66 @@
+{
+  "node": "v26.8.1",
+  "wasmInitMs": {
+    "full": 11.494125000000004,
+    "browser": 0.7967499999999959,
+    "validator": 0.40379099999999823
+  },
+  "implementations": {
+    "ts-host": {
+      "keystrokes": 2334,
+      "keystrokeMeanUs": 6.794013656812338,
+      "keystrokeP50Us": 8.084,
+      "keystrokeP99Us": 26.458,
+      "keystrokeMaxUs": 185.083,
+      "wholeExpressionMeanUs": 3.635335663234403,
+      "long10000Us": 6.033612706648968,
+      "deep100Us": 93.28715796019888,
+      "engineConstructUs": 6.2906025245853545,
+      "evalCorpusUsPerRecordExpression": 1.4896169431467254,
+      "eval1200RecordsMs": 1.006867030201342
+    },
+    "rust-wasm": {
+      "keystrokes": 2334,
+      "keystrokeMeanUs": 0.9693997012489002,
+      "keystrokeP50Us": 0.917,
+      "keystrokeP99Us": 2.292,
+      "keystrokeMaxUs": 17.708,
+      "wholeExpressionMeanUs": 1.0759474914828748,
+      "long10000Us": 23.19676820782434,
+      "deep100Us": 14.718910509272863,
+      "engineConstructUs": 11.499326037793688,
+      "evalCorpusUsPerRecordExpression": 2.041328007544301,
+      "eval1200RecordsMs": 2.85401100943396,
+      "eval1200LoadedMs": 0.11195231679104477,
+      "load1200Ms": 3.056344696969697,
+      "patternLoad1200Ms": 1.481314655172413
+    },
+    "rust-wasm-browser": {
+      "keystrokes": 2334,
+      "keystrokeMeanUs": 0.994568672126161,
+      "keystrokeP50Us": 1,
+      "keystrokeP99Us": 2.542,
+      "keystrokeMaxUs": 110.833,
+      "wholeExpressionMeanUs": 1.152655631936708,
+      "long10000Us": 28.14367964352713,
+      "deep100Us": 14.881102921482105,
+      "engineConstructUs": 11.483661487831013,
+      "evalCorpusUsPerRecordExpression": 2.0559791318521814,
+      "eval1200RecordsMs": 2.828721177570081,
+      "eval1200LoadedMs": 0.11156905204460968,
+      "load1200Ms": 3.061674316326519,
+      "patternLoad1200Ms": 1.724492333333331
+    },
+    "rust-wasm-validator": {
+      "keystrokes": 2334,
+      "keystrokeMeanUs": 1.0066404156156585,
+      "keystrokeP50Us": 1.041,
+      "keystrokeP99Us": 2.542,
+      "keystrokeMaxUs": 23.375,
+      "wholeExpressionMeanUs": 1.1704029489779995,
+      "long10000Us": 26.95481437556145,
+      "deep100Us": 15.068089753892489,
+      "engineConstructUs": 11.553198906304198
+    }
+  }
+}

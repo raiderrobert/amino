@@ -44,9 +44,9 @@ The move happens in phases, one pull request each: this one (the core, the bindi
 
 ### 4. The WebAssembly builds use a pinned nightly toolchain, and nothing else does
 
-The core, the Python extension, and every test build on stable Rust (1.88 or newer). The WebAssembly builds use one pinned nightly toolchain, `nightly-2026-12-06` in `rust/justfile` and `.github/workflows/ci.yml`, with `rust-src`, so that they can rebuild the standard library with `-Zbuild-std` and `-Cpanic=immediate-abort`. That removes panic messages and the formatting they pull in, which is about 5 KB gzipped of the validator. A panic, which would be a bug, traps without a message, and calls are about 20% slower because the standard library is built for size too.
+The core, the Python extension, and every test build on stable Rust (1.88 or newer). The WebAssembly builds use one pinned nightly toolchain, `nightly-2026-12-06` in `rust/justfile` and `.github/workflows/ci.yml`, with `rust-src`, so that they can rebuild the standard library with `-Zbuild-std` and `-Cpanic=immediate-abort`. That removes panic messages and the formatting they pull in, about 7 KB gzipped of the validator. A panic, which would be a bug, traps without a message, and calls are about 20% slower because the standard library is built for size too.
 
-The pin moves deliberately: change it in `rust/justfile` and `.github/workflows/ci.yml` together, in a pull request where the wrapper conformance passes. If a nightly breaks the build, `just wasm_toolchain=stable wasm_build_std= wasm_rustflags= build-wasm` builds the same bindings on stable, about 5 KB gzipped larger.
+The pin moves deliberately: change it in `rust/justfile` and `.github/workflows/ci.yml` together, in a pull request where the wrapper conformance passes. If a nightly breaks the build, `just wasm_toolchain=stable wasm_build_std= wasm_rustflags= build-wasm` builds the same bindings on stable, about 7 KB gzipped larger.
 
 ### 5. Which WebAssembly build goes where
 
