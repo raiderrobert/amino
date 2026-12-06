@@ -1,0 +1,309 @@
+//! Runs every case in spec/conformance against amino-core and prints the pass count per file.
+//!
+//! Every case must pass, except those whose `xfail` map names `rust`. Eval cases check the full outcome of each
+//! record (true, false, unknown, or error), since amino-core reports outcomes (SPEC.md §9.7). Set
+//! `AMINO_RESULTS_OUT` to a path to also write each case's result as JSON lines, in the format the WebAssembly and
+//! Python wrappers write, so the three can be compared.
+
+#![cfg(all(feature = "json", feature = "regex"))]
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use amino_core::eval::FunctionImpl;
+use amino_core::record::Json;
+use amino_core::value::Value;
+use amino_core::{Engine, EngineBuilder, Error, Fixity, OperatorDef, Outcome, Preset};
+use serde_json::{Value as J, json};
+
+const HOST: &str = "rust";
+
+fn corpus() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/conformance")
+}
+
+fn files(kind: &str) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = fs::read_dir(corpus().join(kind))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .collect();
+    out.sort();
+    out
+}
+
+fn load(path: &Path) -> J {
+    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// Expands the macros of spec/conformance/README.md.
+pub fn expand(expr: &str) -> String {
+    let parts: Vec<&str> = expr.splitn(3, ':').collect();
+    let n = |s: &str| s.parse::<usize>().unwrap();
+    match parts.as_slice() {
+        ["@deep", count] => format!("{}score > 1{}", "(".repeat(n(count)), ")".repeat(n(count))),
+        ["@deep", count, text] => format!("{}{text}{}", "(".repeat(n(count)), ")".repeat(n(count))),
+        ["@open", count, text] => format!("{}{text}", "(".repeat(n(count))),
+        ["@long", count] => format!("score > 1{}", " ".repeat(n(count) - "score > 1".len())),
+        ["@long", count, text] => format!("score > 1{}{text}", " ".repeat(n(count) - "score > 1".len() - text.len())),
+        _ => expr.to_owned(),
+    }
+}
+
+fn hex_bytes(hex: &str) -> Vec<u8> {
+    (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
+}
+
+fn error_json(e: &Error, offset: Option<usize>) -> J {
+    json!({"ok": false, "code": e.code.as_str(), "message": e.message, "offset": offset})
+}
+
+fn fixity(def: &J) -> Fixity {
+    match (def["fixity"].as_str().unwrap(), def.get("associativity").and_then(J::as_str)) {
+        ("prefix", _) => Fixity::Prefix,
+        (_, Some("left")) => Fixity::InfixLeft,
+        (_, Some("right")) => Fixity::InfixRight,
+        _ => Fixity::InfixNone,
+    }
+}
+
+fn builder(doc: &J) -> Result<EngineBuilder, Error> {
+    let mut b = Engine::builder(doc["schema"].as_str().unwrap());
+    match doc.get("operators") {
+        None => {}
+        Some(J::String(name)) => b = b.preset(Preset::named(name)?),
+        Some(J::Array(tokens)) => {
+            b = b.preset(Preset::list(&tokens.iter().map(|t| t.as_str().unwrap()).collect::<Vec<_>>())?)
+        }
+        Some(J::Object(o)) => {
+            b = b.preset(Preset::named(o["preset"].as_str().unwrap_or("standard"))?);
+            for def in o.get("custom").and_then(J::as_array).into_iter().flatten() {
+                b = b.operator(OperatorDef {
+                    token: def["token"].as_str().unwrap().to_owned(),
+                    fixity: fixity(def),
+                    binding_power: def["binding_power"].as_u64().unwrap() as u32,
+                    input_types: def["input_types"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|t| t.as_str().unwrap().into())
+                        .collect(),
+                    result_type: def["result_type"].as_str().unwrap().to_owned(),
+                })?;
+            }
+        }
+        Some(other) => panic!("unknown operators field {other}"),
+    }
+    if let Some(J::Object(fns)) = doc.get("functions") {
+        for (name, kind) in fns {
+            let f: FunctionImpl = match kind.as_str().unwrap() {
+                "fail" => Arc::new(|_| Err("the test function fails on every call".into())),
+                "is_null" => Arc::new(|args| Ok(Some(Value::Bool(args[0].is_none())))),
+                other => panic!("unknown test function {other}"),
+            };
+            b = b.function(name, f);
+        }
+    }
+    Ok(b)
+}
+
+pub struct Outcome2 {
+    pub file: String,
+    pub case: String,
+    pub result: J,
+    pub pass: bool,
+    pub expected: String,
+    pub xfail: Option<String>,
+}
+
+fn rel(path: &Path) -> String {
+    path.strip_prefix(corpus()).unwrap().to_string_lossy().into_owned()
+}
+
+fn xfail(case: &J) -> Option<String> {
+    case.get("xfail").and_then(|x| x.get(HOST)).and_then(J::as_str).map(str::to_owned)
+}
+
+fn run_schema(path: &Path, out: &mut Vec<Outcome2>) {
+    let doc = load(path);
+    for case in doc["cases"].as_array().unwrap() {
+        let text = case["schema"].as_str().unwrap();
+        let result = match Engine::new(text) {
+            Ok(_) => json!({"ok": true}),
+            Err(e) => error_json(&e, e.char_offset(text)),
+        };
+        let pass = if case["expect"] == "accept" {
+            result["ok"] == true
+        } else {
+            result["ok"] == false && result["code"] == case["error"]
+        };
+        let expected =
+            if case["expect"] == "accept" { "accept".to_owned() } else { format!("reject {}", case["error"]) };
+        out.push(Outcome2 {
+            file: rel(path),
+            case: case["name"].as_str().unwrap().to_owned(),
+            result,
+            pass,
+            expected,
+            xfail: xfail(case),
+        });
+    }
+}
+
+fn run_parse(path: &Path, out: &mut Vec<Outcome2>) {
+    let doc = load(path);
+    let engine = builder(&doc).and_then(EngineBuilder::build).expect("parse file schema loads");
+    for case in doc["cases"].as_array().unwrap() {
+        let result = if let Some(text) = case.get("expression").and_then(J::as_str) {
+            let text = expand(text);
+            match engine.check(&text) {
+                Ok(c) => json!({"ok": true, "type": c.type_name}),
+                Err(e) => error_json(&e, e.char_offset(&text)),
+            }
+        } else {
+            let bytes = hex_bytes(case["expression_text"]["utf8"].as_str().unwrap());
+            match engine.check_bytes(&bytes) {
+                Ok(c) => json!({"ok": true, "type": c.type_name}),
+                Err(e) => error_json(&e, None),
+            }
+        };
+        let pass = if case["expect"] == "accept" {
+            result["ok"] == true && result["type"] == case["type"]
+        } else {
+            result["ok"] == false && result["code"] == case["error"]
+        };
+        let expected = if case["expect"] == "accept" {
+            format!("accept {}", case["type"])
+        } else {
+            format!("reject {}", case["error"])
+        };
+        out.push(Outcome2 {
+            file: rel(path),
+            case: case["name"].as_str().unwrap().to_owned(),
+            result,
+            pass,
+            expected,
+            xfail: xfail(case),
+        });
+    }
+}
+
+fn records(doc: &J) -> (Vec<Json>, Vec<i64>) {
+    let Json::Array(mut raw) = Json::parse(&doc["records"].to_string()).unwrap() else { panic!("records") };
+    let ids: Vec<i64> = doc["records"].as_array().unwrap().iter().map(|r| r["id"].as_i64().unwrap()).collect();
+    for entry in doc.get("record_text").and_then(J::as_array).into_iter().flatten() {
+        let at = ids.iter().position(|&id| id == entry["id"].as_i64().unwrap()).unwrap();
+        let value = match String::from_utf8(hex_bytes(entry["utf8"].as_str().unwrap())) {
+            Ok(s) => Json::Str(s),
+            Err(_) => Json::NotScalar,
+        };
+        if let Json::Object(fields) = &mut raw[at] {
+            let field = entry["field"].as_str().unwrap();
+            fields.retain(|(k, _)| k != field);
+            fields.push((field.to_owned(), value));
+        }
+    }
+    (raw, ids)
+}
+
+fn ids_of(case: &J, key: &str) -> Vec<i64> {
+    let mut v: Vec<i64> =
+        case.get(key).and_then(J::as_array).into_iter().flatten().map(|x| x.as_i64().unwrap()).collect();
+    v.sort_unstable();
+    v
+}
+
+fn run_eval(path: &Path, out: &mut Vec<Outcome2>) {
+    let doc = load(path);
+    let engine = builder(&doc).and_then(EngineBuilder::build).expect("eval file schema loads");
+    let (recs, ids) = records(&doc);
+    for case in doc["cases"].as_array().unwrap() {
+        let text = case["expression"].as_str().unwrap();
+        let result = match engine.compile(text).and_then(|rule| {
+            rule.filter(&recs)?;
+            Ok(rule)
+        }) {
+            Ok(rule) => {
+                let mut classes: BTreeMap<&str, Vec<i64>> = BTreeMap::new();
+                for (id, o) in ids.iter().zip(rule.outcomes(&recs)) {
+                    let class = match o {
+                        Ok(o) if o.is_true() => "matches",
+                        Ok(Outcome::Unknown) => "unknown",
+                        Ok(Outcome::Error(_)) => "error",
+                        _ => "false",
+                    };
+                    classes.entry(class).or_default().push(*id);
+                }
+                let get = |k: &str| classes.get(k).cloned().unwrap_or_default();
+                json!({"ok": true, "matches": get("matches"), "unknown": get("unknown"), "error": get("error")})
+            }
+            Err(e) => error_json(&e, e.char_offset(text)),
+        };
+        let (pass, expected) = match case.get("reject").and_then(J::as_str) {
+            Some(code) => (result["ok"] == false && result["code"] == code, format!("reject {code}")),
+            None => {
+                let want = json!({"matches": ids_of(case, "matches"), "unknown": ids_of(case, "unknown"), "error": ids_of(case, "error")});
+                let got = json!({"matches": result["matches"], "unknown": result["unknown"], "error": result["error"]});
+                (result["ok"] == true && want == got, want.to_string())
+            }
+        };
+        out.push(Outcome2 { file: rel(path), case: text.to_owned(), result, pass, expected, xfail: xfail(case) });
+    }
+}
+
+#[test]
+fn conformance_corpus() {
+    let mut outcomes = Vec::new();
+    for p in files("schema") {
+        run_schema(&p, &mut outcomes);
+    }
+    for p in files("parse") {
+        run_parse(&p, &mut outcomes);
+    }
+    for p in files("eval") {
+        run_eval(&p, &mut outcomes);
+    }
+
+    let mut report = String::new();
+    let mut files_seen: Vec<String> = outcomes.iter().map(|o| o.file.clone()).collect();
+    files_seen.dedup();
+    let mut total = (0, 0);
+    for f in &files_seen {
+        let cases: Vec<&Outcome2> = outcomes.iter().filter(|o| &o.file == f).collect();
+        let passed = cases.iter().filter(|o| o.pass).count();
+        total.0 += passed;
+        total.1 += cases.len();
+        writeln!(report, "{f:32} {passed:>3}/{:<3}", cases.len()).unwrap();
+    }
+    writeln!(report, "{:32} {:>3}/{:<3}", "total", total.0, total.1).unwrap();
+    let mut unexpected = 0;
+    for o in &outcomes {
+        match (&o.xfail, o.pass) {
+            (None, false) => {
+                unexpected += 1;
+                writeln!(report, "FAIL {} :: {} — expected {}, got {}", o.file, o.case, o.expected, o.result).unwrap();
+            }
+            (Some(reason), true) => {
+                unexpected += 1;
+                writeln!(report, "XPASS {} :: {} — remove the xfail: {reason}", o.file, o.case).unwrap();
+            }
+            (Some(reason), false) => writeln!(report, "xfail {} :: {} — {reason}", o.file, o.case).unwrap(),
+            (None, true) => {}
+        }
+    }
+    println!("{report}");
+
+    if let Ok(path) = std::env::var("AMINO_RESULTS_OUT") {
+        let mut lines = String::new();
+        for o in &outcomes {
+            lines.push_str(&json!({"file": o.file, "case": o.case, "result": o.result}).to_string());
+            lines.push('\n');
+        }
+        fs::write(path, lines).unwrap();
+    }
+
+    assert_eq!(unexpected, 0, "conformance failures:\n{report}");
+}

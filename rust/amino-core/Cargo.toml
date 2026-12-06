@@ -1,0 +1,23 @@
+[package]
+name = "amino-core"
+description = "Parser, type checker, and evaluator for the Amino expression language, following spec/SPEC.md"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["eval", "regex", "json"]
+eval = []
+regex = ["eval", "dep:regex"]
+json = ["eval"]
+
+[dependencies]
+regex = { version = "1.13", optional = true, default-features = false, features = ["std", "unicode-gencat"] }
+
+[dev-dependencies]
+serde_json = { version = "1.0", features = ["arbitrary_precision"] }
+pest = "2.9"
+pest_meta = "2.9"
+pest_vm = "2.9"
