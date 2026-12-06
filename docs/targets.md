@@ -143,7 +143,7 @@ Backends never degrade silently. `UnsupportedExpressionError` is raised for:
 
 ### Divergence from the Python evaluator
 
-These are defects to close, per [security.md](security.md) guarantee 6, and are listed so a deployer can avoid them today.
+These are defects to close, per [security.md](security.md) guarantee 6, and are listed so a deployer can avoid them today. [SPEC.md](../spec/SPEC.md) decides both: §9 gives every target SQL's three-valued logic for missing values, and §9.4 and §10.3 order strings by code point everywhere. The hosts do not do either yet.
 
 - **NULL.** SQL uses three-valued logic. `score > 5` on a NULL `score` is unknown, and `NOT` of unknown is still unknown, so the row is excluded either way. The Python evaluator makes a rule referencing a missing field false, which for `not` gives the opposite answer. Prefer `NOT NULL` columns for fields the DSL filters on.
 - **String comparison.** Postgres follows the column's collation. ClickHouse compares bytes. Python compares code points. ASCII data behaves identically everywhere.

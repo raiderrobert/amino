@@ -1,5 +1,7 @@
 # Expression Language Reference
 
+This guide explains the expression language with examples. The normative definition is [spec/SPEC.md](../spec/SPEC.md): §6 for syntax and operators, §7 for typing, §9 for evaluation. Where this guide and the spec disagree, the spec governs.
+
 An amino expression is a single, side-effect-free condition over one record, written against a schema. It is the language under features like rules engines and query boxes, so it is one fixed grammar: a developer supplies vocabulary through the schema (fields, types, functions, custom operators) but not syntax. A fixed grammar is what lets features share the language, lets it be implemented in more than one host, and lets it be safe to accept from untrusted users. See [ADR 005](adr/005-one-language-for-user-written-conditions.md).
 
 The same expression can be evaluated in-process or compiled to SQL. Which happens is a property of the target, not the expression. See [targets.md](targets.md).
@@ -99,12 +101,14 @@ A custom operator has a Python implementation, so only the Python target can exe
 
 Parsing resolves every node's type from the schema and annotates the AST. The root's type is the expression's result type: `Bool` for a predicate, `Int` or `Float` for a scoring expression.
 
-What the parser rejects today:
+[SPEC.md §7](../spec/SPEC.md#7-typing) defines the rules every host must apply. The Go and TypeScript hosts apply most of them. The rest of this section describes the Python host.
+
+What the Python parser rejects today:
 
 - A field reference not in the schema.
 - An operator with no registration for the operand types when more than one registration exists for that token. This is how a domain can give `=` a different implementation for `cidr` operands.
 
-What the parser does **not** reject today, and should:
+What the Python parser does **not** reject today, and should:
 
 - A built-in comparison between mismatched types. `name = 5` on a `Str` field parses, and evaluates false on every target. `score contains 'x'` on an `Int` field parses. This is because built-in operators are registered with wildcard signatures, and a single registration is always accepted regardless of operand types.
 - A function call to a function not declared in the schema. It is given type `Any`. On the Python target it fails at evaluation. On SQL targets it is emitted verbatim, which is a security defect. See [security.md](security.md#implementation-status).
@@ -128,4 +132,6 @@ These are not missing features. Leaving them out is what keeps the language smal
 
 ## Grammar
 
-The formal grammar of the irreducible minimum is [spec/grammar/rules.peg](../spec/grammar/rules.peg). With the [conformance corpus](../spec/conformance/README.md), it is the specification that every host implementation must match. Operator-level parsing is driven by the Pratt table and is described by the binding-power table above.
+[spec/grammar/rules.peg](../spec/grammar/rules.peg) is the complete, normative grammar for the standard operator set, with one rule per row of the binding-power table above. [SPEC.md §6.4 and §6.5](../spec/SPEC.md#6-expression-language) say how presets and custom operators relate to it. `just check-spec` checks the [conformance corpus](../spec/conformance/README.md) against it.
+
+The grammar is a little stricter than the hosts' tokenizers today: it rejects a space between a function name and `(`, spaces around the `.` of a field path, list elements without commas, and `not` as the operand of a comparison (`active = not done`; write `active = (not done)`).

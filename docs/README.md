@@ -14,18 +14,21 @@ The documents below are ordered so that reading them top to bottom is a sensible
 
 ## Language reference
 
+[`spec/SPEC.md`](../spec/SPEC.md) is the normative definition of the language. The guides below explain it with examples; where a guide and the spec disagree, the spec governs.
+
 | Document | Covers |
 |---|---|
+| [../spec/SPEC.md](../spec/SPEC.md) | The specification: lexical rules, both languages, operator presets, typing, record validation, evaluation including missing values, SQL equivalence, error codes, and open issues. |
 | [schema-language.md](schema-language.md) | Fields, primitives, lists, optional fields, constraints, structs, functions, custom types, export. |
 | [expression-language.md](expression-language.md) | Atoms, operators and binding powers, presets, custom operators, what type checking does and does not do, what is deliberately absent. |
-| [../spec/grammar/](../spec/grammar/) | The formal PEG grammars. With the conformance corpus in [../spec/conformance/](../spec/conformance/README.md), these are the specification every host implementation must match. |
+| [../spec/grammar/](../spec/grammar/) | The normative PEG grammars, checked against the [conformance corpus](../spec/conformance/README.md) by `just check-spec`. |
 
 ## Running expressions
 
 | Document | Covers |
 |---|---|
 | [targets.md](targets.md) | The Python evaluator (compile, eval, match modes, decision validation), Postgres, ClickHouse, shared SQL behaviour, known divergences, and writing a target. |
-| [../python/API.md](../python/API.md) | Every public function, class, and error in the Python reference implementation. |
+| [../python/API.md](../python/API.md) | Every public function, class, and error in the Python host, the current reference implementation. |
 | [../go/README.md](../go/README.md) | The Go host: API, how it differs from Python, and how to run its tests. |
 | [../typescript/README.md](../typescript/README.md) | The TypeScript host: validating in the browser, the evaluator for Node, and how it differs from Python. |
 
@@ -41,3 +44,4 @@ The documents below are ordered so that reading them top to bottom is a sensible
 | [004](adr/004-schema-language-features.md) | Schema Language Features |
 | [005](adr/005-one-language-for-user-written-conditions.md) | One Language for User-Written Conditions |
 | [006](adr/006-repository-layout-for-multiple-hosts.md) | Repository Layout for Multiple Hosts |
+| [007](adr/007-the-specification-is-normative.md) | The Specification Is Normative |

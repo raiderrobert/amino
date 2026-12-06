@@ -65,7 +65,7 @@ Always:
 
 ## Implementation status
 
-### Python (reference implementation)
+### Python
 
 Probed on 2026-09-05 against the `feat/sql-backends` branch. This table is the honest state and is updated as gaps close.
 

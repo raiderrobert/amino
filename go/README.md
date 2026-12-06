@@ -1,6 +1,6 @@
 # amino for Go
 
-A full host implementation: parse, type-check, evaluate in process, and compile to Postgres and ClickHouse. It passes every case in [`../spec/conformance/`](../spec/conformance/README.md), including the ones the Python reference implementation still marks as expected failures.
+A full host implementation: parse, type-check, evaluate in process, and compile to Postgres and ClickHouse. It implements [`../spec/SPEC.md`](../spec/SPEC.md) and runs every case in [`../spec/conformance/`](../spec/conformance/README.md); the cases it does not pass yet carry a `go` entry in their `xfail` map.
 
 Standard library only. Module path `github.com/raiderrobert/amino/go`.
 

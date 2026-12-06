@@ -3,12 +3,12 @@
 One repository, one language, several hosts. [ADR 006](docs/adr/006-repository-layout-for-multiple-hosts.md) explains the layout.
 
 ```
-spec/           what every host must implement: grammar/ (PEG) and conformance/ (JSON corpus)
+spec/           the specification: SPEC.md, grammar/ (PEG), and conformance/ (JSON corpus)
 docs/           language-agnostic docs and ADRs; docs/README.md orders them
-python/         reference implementation; its own README, API.md, tests, and toolchain
+python/         reference implementation, held to the spec like the others; README, API.md, tests, toolchain
 typescript/     parse, validate, and evaluate for the browser and Node; no SQL targets
 go/             full runtime for services: parse, validate, evaluate, Postgres and ClickHouse targets
-scripts/        shared tooling: dev-db.sh starts the databases every host's parity suite uses
+scripts/        shared tooling: check_grammar.py checks the corpus against the grammars; dev-db.sh starts databases
 ```
 
 ## Working on a host
@@ -44,7 +44,8 @@ pnpm typecheck && pnpm build && pnpm test   # tests include the conformance corp
 The root `justfile` delegates to the hosts that exist; `just --list` shows every recipe:
 
 ```bash
-just test               # every host's tests; integration tests skip without databases
+just check-spec         # the corpus against the PEG grammars, with a pinned PEG library
+just test               # check-spec, then every host's tests; integration tests skip without databases
 just tidy
 just db-up              # postgres:16 on :55432, clickhouse:24.8 on :18123, via Docker
 just test-integration   # SQL parity suites against live databases
@@ -56,14 +57,16 @@ Ports are non-default to avoid a local Postgres on 5432. Override with `AMINO_PG
 
 ## Working on the language
 
-The grammar and the corpus are the specification. A change to what the language accepts is not a Python change, a TypeScript change, or a Go change; it is a language change, and it lands in this order:
+[`spec/SPEC.md`](spec/SPEC.md), the grammars in `spec/grammar/`, and the corpus in `spec/conformance/` are the specification. No host decides what the language means, including the reference implementation ([ADR 007](docs/adr/007-the-specification-is-normative.md)). A change to what the language accepts or means is a language change, and it lands in this order:
 
-1. Add cases to `spec/conformance/` that fail on the old behaviour. If no host implements the new behaviour yet, mark them `xfail` with a reason.
-2. Update `spec/grammar/` if the syntax changed.
-3. Update every host that exists, and remove the `xfail` markers as each passes.
-4. Update the language docs in `docs/`.
+1. Change `spec/SPEC.md`. New language features start from the open issues in SPEC.md §15.
+2. Change `spec/grammar/` if the syntax changed.
+3. Add cases to `spec/conformance/` that fail on the old behaviour. Mark cases decided outside the grammar `"semantic": true`. Run `just check-spec`.
+4. Run every host's conformance tests. Add the host and a reason to the `xfail` map of each case a host fails.
+5. Fix hosts, and remove their `xfail` entries as each passes.
+6. Update the guides in `docs/`.
 
-Named validation rules are listed in `spec/conformance/README.md`. A new kind of rejection gets a name there before it gets an error class anywhere.
+When a host and the spec disagree, the host has a bug or the spec has a gap. Close a gap in SPEC.md first; never change a corpus case to match a host without changing SPEC.md in the same pull request. Error codes are listed in SPEC.md §11; a new kind of rejection gets a code there before any host reports it.
 
 ## Conventions
 

@@ -4,7 +4,7 @@
 
 Amino is a small expression language for building features in which users write conditions over a developer's data: rules engines, query languages, targeting, policy, alerting. It is one fixed grammar; its vocabulary comes from a developer-defined schema; it is safe to accept from untrusted users. An expression is parsed and type-checked once, then handed to a target that turns it into something executable: an in-process Python callable, a Postgres predicate, a ClickHouse predicate, or a backend the developer writes. [ADR 005](adr/005-one-language-for-user-written-conditions.md) records why.
 
-The Python package is the reference implementation. Its behaviour is the specification that other host implementations must match.
+The language is defined by [spec/SPEC.md](../spec/SPEC.md), its grammars, and its conformance corpus. The Python package is the reference implementation: a complete, current host that conforms to the spec and has no authority over it ([ADR 007](adr/007-the-specification-is-normative.md)).
 
 ## Pipeline
 
@@ -94,7 +94,7 @@ Every error carries `message`, and where it applies, `field`, `expected`, and `g
 
 ## Package layout
 
-The Python reference implementation, under `python/`. Other hosts live beside it; see [ADR 006](adr/006-repository-layout-for-multiple-hosts.md).
+The Python host, the current reference implementation, under `python/`. Other hosts live beside it; see [ADR 006](adr/006-repository-layout-for-multiple-hosts.md).
 
 ```
 amino/
