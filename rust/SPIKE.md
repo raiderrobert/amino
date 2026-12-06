@@ -1,18 +1,61 @@
 # Spike: a Rust core for Amino
 
-**Date**: 2026-12-06
+**Date**: 2026-12-06, size work added the same day
 **Branch**: `rroskam/amino-rust-spike`, based on the spec PR #27 at `10d76cf`
 
-The question was whether Amino should have one Rust core, held to `spec/`, with TypeScript and Python SDKs built on top of it (WebAssembly for the browser and Node, a native extension for Python). The answer from this spike is yes. The core passes the whole conformance corpus, both wrappers return identical answers, and validating an expression is 5 to 14 times faster than in the current hosts. The cost is size in the browser: the validator-only WebAssembly build is about 56 KB gzipped against 7.5 KB for the TypeScript host.
+The question was whether Amino should have one Rust core, held to `spec/`, with TypeScript and Python SDKs built on top of it (WebAssembly for the browser and Node, a native extension for Python). The answer from this spike is yes. The core passes the whole conformance corpus, both wrappers return identical answers, and validating an expression is 4 to 13 times faster than in the current hosts. The cost is size in the browser. After the size work below, the validator-only WebAssembly build is 30 KB gzipped with its JavaScript, against 7.5 KB for the TypeScript host; it was 56 KB.
 
 ## What was built
 
 - `rust/amino-core`: schema processor, expression validator, and evaluator, written against SPEC.md and the PEG grammars. No FFI dependencies. About 3,500 lines.
-- `rust/amino-wasm`: wasm-bindgen bindings, in two builds (`full` and `validator`), plus a thin TypeScript wrapper in `js/` with two entry points.
+- `rust/amino-wasm`: wasm-bindgen bindings in three builds, `full` (for Node), `browser` (evaluation, with `pattern` matched by the browser's RegExp), and `validator`, plus a thin TypeScript wrapper in `js/` with an entry point for each.
 - `rust/amino-py`: PyO3 bindings built with maturin as one abi3 wheel for Python 3.10 and later, plus a thin Python wrapper (`amino_rs`).
 - `rust/bench`: the cross-wrapper comparison and the benchmarks against the current hosts.
 
 None of the existing hosts or the spec were changed.
+
+## Shrinking the WebAssembly builds
+
+Robert asked for the size work before deciding on the browser. The validator build went from 53.9 KB to 28.0 KB gzipped, and evaluation in the browser from 192.9 KB to 63.1 KB, by matching `pattern` with the browser's RegExp instead of bundling the regex crate. The answers did not change: the corpus is identical across the core, all three WebAssembly builds, and the Python wrapper, and so are 5,312 generated inputs, which now include records checked against eight `pattern` constraints.
+
+Size of the `.wasm` file after each step. The TypeScript host is 7.5 KB gzipped and 6.8 KB brotli, JavaScript included.
+
+| Validator build | gzip | brotli |
+|---|---:|---:|
+| Before | 53.9 KB | 47.5 KB |
+| 1. Float range check on the digits, without the correctly rounded parser | 39.6 KB | 34.2 KB |
+| 2. Nightly `build-std` with `panic=immediate-abort` | 32.1 KB | 28.2 KB |
+| 3. Sorted vectors instead of hash maps | 30.0 KB | 26.4 KB |
+| 4. talc allocator instead of dlmalloc | 28.3 KB | 25.0 KB |
+| 5. `wasm-opt --converge` | 28.0 KB | 24.8 KB |
+| Steps 1, 3, 4, and 5 on stable Rust, without step 2 | 34.8 KB | 30.4 KB |
+
+With its JavaScript glue and wrapper (2.2 KB gzipped, 1.9 KB brotli), the validator is 30.2 KB gzipped and 26.7 KB brotli: 4 times the TypeScript host, down from 7.5 times. On stable Rust it would be 37 KB.
+
+| Builds with evaluation | gzip | brotli |
+|---|---:|---:|
+| Before: one build, regex crate bundled | 192.9 KB | 161.2 KB |
+| `full`, for Node: steps 2 to 5, regex crate still bundled | 168.7 KB | 142.2 KB |
+| `browser`: steps 2 to 5, and RegExp instead of the regex crate | 63.1 KB | 55.8 KB |
+| `browser` on stable Rust | 71.0 KB | 62.5 KB |
+
+The `browser` build's JavaScript adds 2.8 KB gzipped, for 65.9 KB in all.
+
+What each step costs:
+
+- **Float range check on the digits.** A float literal must round to a finite value (§4.4). The check now compares the integer digits with 2^1024 − 2^970, the smallest magnitude that rounds to infinity, which is exact; a test compares it with the correctly rounded parser at the boundary. The validator build never reads a float literal's value, so it keeps only an approximate one and drops the parser and its tables. Builds that evaluate still parse floats exactly. No behavior difference, stable Rust, and the largest single saving.
+- **Nightly `build-std` with `panic=immediate-abort`.** Rebuilds the standard library without panic messages or the formatting they pull in. Answers do not change; a panic, which would be a bug, now traps without a message. It needs a nightly toolchain with `rust-src`, for the WebAssembly builds only: the core, the Python wheel, and the tests stay on stable. The flags (`-Zbuild-std`, `-Cpanic=immediate-abort`) are unstable, so CI should pin a nightly date. Calls get about 20 percent slower, because the standard library is then built for size too: 0.84 µs per keystroke against 0.69 µs on stable, measured on the raw bindings, and still far below the TypeScript host's 6.2 µs. `-Zlocation-detail=none` and `-Zfmt-debug=none` saved 130 bytes more, but `fmt-debug=none` silently blanks any `{:?}` output, so I left both out.
+- **Sorted vectors instead of hash maps.** Name lookups in the schema use binary search instead of a hash table. Same answers, no measurable speed change (schemas are small), stable Rust.
+- **talc allocator.** A maintained allocator, smaller than Rust's default for WebAssembly. One WebAssembly-only dependency. lol_alloc saved 0.6 KB more, but its free list is linear-time, so I kept talc.
+- **RegExp in the browser build.** The I-Regexp checker now writes each pattern either for the regex crate or for ECMAScript (RFC 9485 §5.3: `.` becomes `[^\n\r]`, the pattern is anchored, and RegExp gets the `u` flag). The browser build calls RegExp through a ten-line import that caches compiled patterns. The costs:
+  - RegExp backtracks, so a pathological pattern such as `(a|a)*b` can take exponential time on a crafted value. Schemas are trusted and values are not, so the `browser` build must not evaluate untrusted records on a server. Node services use `full`, which keeps the regex crate's linear-time matcher, as §12 recommends.
+  - The two engines can disagree on characters added in recent Unicode versions, when the browser's Unicode tables are older or newer than the regex crate's. The generated inputs include characters from Unicode 15 and 16 and found no difference in Node 26; older browsers may differ.
+  - So that every build accepts the same schemas, the core now rejects a pattern whose expansion cost is over 10,000 with `schema_validation`. Each `\p` or `\P` escape costs 100, `.` costs 2, a class costs 2 plus its items, other atoms cost 1, and quantifiers multiply. Before, the regex crate refused some patterns, such as `\p{L}{1000}`, that RegExp accepts. A test checks that every kind of pattern at the limit compiles with the regex crate. RFC 9485 §8 allows such limits; the spec should name one (gap 11 below).
+- **Not done.** The `browser` build still parses records as JSON with `serde_json`; a smaller parser, or passing records in a binary form, would save an estimated 10 to 15 KB gzipped. Removing `format!` from error messages would save about 1.3 KB.
+
+Loading cost: in Node, the first WebAssembly module a process initializes takes about 13 ms whatever its size; later ones take under 1 ms, and compiling the validator module alone takes about 0.5 ms. The TypeScript host imports in about 1 ms.
+
+My recommendation for the browser: ship the `validator` build, built with nightly, for the expression composer. It is 30 KB gzipped, 4 times the TypeScript host's size, about 6 times faster per keystroke, and gives the same answers as the server because it is the same code. Offer the `browser` build (66 KB) to apps that evaluate records in the browser, and keep `full` for Node. If a nightly toolchain in CI is not acceptable, the stable validator is 37 KB.
 
 ## Parser: hand-written, tied to the grammar by a test oracle
 
@@ -48,7 +91,7 @@ Host columns count cases without an `xfail` entry for that host.
 
 ## Both wrappers give identical answers
 
-The core's test, the WebAssembly wrapper (Node), and the Python wrapper each write every corpus outcome (code, message, offset, result type, or matched ids) as JSON lines. All 199 are identical across the three. A generated set of 5,303 inputs (corpus expressions, 5,000 random edits of them, boundary inputs such as astral characters, lone surrogates, and out-of-range numbers, and 500 messy records) is also identical across the two wrappers, both for `filter(records)` and for records loaded once.
+The core's test, the WebAssembly wrapper (Node), and the Python wrapper each write every corpus outcome (code, message, offset, result type, or matched ids) as JSON lines. All 199 are identical across the core, the `full` and `browser` builds, and the Python wrapper; the `validator` build matches on the 135 schema and parse cases. A generated set of 5,312 inputs (corpus expressions, 5,000 random edits of them, boundary inputs such as astral characters, lone surrogates, and out-of-range numbers, and 500 messy records, including values for eight `pattern` constraints) is also identical across `full`, `browser`, and Python, both for `filter(records)` and for records loaded once.
 
 Making them identical took two decisions at the boundary:
 
@@ -63,50 +106,52 @@ Apple silicon (arm64), macOS, Node 26.8.1, Python 3.15.2, rustc 1.100.1. "Keystr
 
 ### Size (browser)
 
+After the size work above:
+
 | Artifact | Raw | gzip -9 | brotli -q 11 |
 |---|---:|---:|---:|
 | TypeScript host, bundled and minified | 24.2 KB | 7.5 KB | 6.8 KB |
-| WebAssembly, validator build | 103.8 KB | 53.9 KB | 47.5 KB |
+| WebAssembly, `validator` build | 61.8 KB | 28.0 KB | 24.8 KB |
 | plus JS glue and wrapper | 4.8 KB | 2.2 KB | 1.9 KB |
-| WebAssembly, full build (with evaluation) | 462.4 KB | 192.9 KB | 161.2 KB |
-| plus JS glue and wrapper | 7.1 KB | 2.7 KB | 2.4 KB |
-
-The validator build is the one a browser composer needs, about 7.5 times the TypeScript host. About 60 percent of it is Rust's standard library: allocator, formatting, panic support, and the float parser's tables. The full build is dominated by the `regex` crate and its Unicode tables, used only for `pattern` constraints during record validation; they are more than half of the 462 KB raw.
-
-Ways to shrink it, not tried here: build with nightly `build-std` and `panic_immediate_abort`; check float range without the correctly-rounded parser in the validator build; and in the full WebAssembly build, match `pattern` with the host's `RegExp` (RFC 9485 §5.3 gives the mapping) instead of bundling `regex`.
+| WebAssembly, `browser` build (evaluation, RegExp) | 124.4 KB | 63.1 KB | 55.8 KB |
+| plus JS glue and wrapper | 7.5 KB | 2.8 KB | 2.5 KB |
+| WebAssembly, `full` build (evaluation, regex crate; for Node) | 399.8 KB | 168.7 KB | 142.2 KB |
+| plus JS glue and wrapper | 7.3 KB | 2.7 KB | 2.4 KB |
 
 ### Speed against the TypeScript host (Node)
 
-| | TypeScript host | Rust via WebAssembly |
-|---|---:|---:|
-| Keystroke, mean | 6.1 µs | 0.88 µs |
-| Keystroke, p99 | 14.8 µs | 1.75 µs |
-| Whole expression, mean | 3.9 µs | 0.84 µs |
-| 10,000-octet expression | 6.5 µs | 23.5 µs |
-| Expression nested 100 deep | 99.9 µs | 12.7 µs |
-| Engine construction | 7.3 µs | 8.6 µs |
-| Eval corpus, per record and expression | 1.7 µs | 1.9 µs |
-| One rule over 1,200 records | 1.08 ms | 2.55 ms |
-| Same, records loaded once | | 0.10 ms (loading: 2.9 ms) |
-| Startup | 1.1 ms import, about 1 ms first call | about 13 ms `init()` (compiling the module alone is 0.5 to 3 ms) |
+The WebAssembly columns are the nightly builds after the size work.
 
-Validation, the browser's job, is 5 to 7 times faster. The TypeScript host throws and catches an exception for every rejected prefix, which is most of them. The 10,000-octet case is slower through WebAssembly because the glue copies the string into WebAssembly memory one character at a time in JavaScript. Evaluation passing records in as JSON is slower than the TypeScript host because every call stringifies and re-parses the records; loading records once into WebAssembly memory makes evaluation 10 times faster than the host. The 13 ms `init()` happens once per page and was not investigated; compiling the module is only part of it.
+| | TypeScript host | `validator` build | `full` build |
+|---|---:|---:|---:|
+| Keystroke, mean | 6.2 µs | 0.94 µs | 1.0 µs |
+| Keystroke, p99 | 27.1 µs | 2.1 µs | 2.3 µs |
+| Whole expression, mean | 3.9 µs | 0.94 µs | 0.96 µs |
+| 10,000-octet expression | 6.5 µs | 26.7 µs | 24.8 µs |
+| Expression nested 100 deep | 99.6 µs | 11.7 µs | 12.1 µs |
+| Engine construction | 6.4 µs | 8.9 µs | 9.5 µs |
+| Eval corpus, per record and expression | 1.6 µs | | 2.4 µs |
+| One rule over 1,200 records | 1.0 ms | | 3.2 ms |
+| Same, records loaded once | | | 0.10 ms (loading: 3.6 ms) |
+| Loading 1,200 records with two `pattern` fields | | | 1.9 ms (`browser` build: 2.2 ms) |
+
+Validation, the browser's job, is 4 to 7 times faster. The TypeScript host throws and catches an exception for every rejected prefix, which is most of them. The 10,000-octet case is slower through WebAssembly because the glue copies the string into WebAssembly memory one character at a time in JavaScript. Evaluation passing records in as JSON is slower than the TypeScript host because every call stringifies and re-parses the records; loading records once makes evaluation 10 times faster than the host. Before the size work, the same build took 0.88 µs per keystroke and 2.55 ms for the 1,200 records; most of the difference is the standard library built for size.
 
 ### Speed against the Python host
 
 | | Python host | Rust via PyO3 |
 |---|---:|---:|
-| Keystroke, mean | 8.2 µs | 0.73 µs |
-| Keystroke, p99 | 63.4 µs | 1.46 µs |
-| Whole expression, mean | 11.0 µs | 0.79 µs |
-| 10,000-octet expression | 11.2 µs | 5.5 µs |
-| Expression nested 100 deep | 209 µs | 12.3 µs |
-| Engine construction | 45.9 µs | 4.3 µs |
-| Eval corpus, per record and expression | 2.3 µs | 1.0 µs |
-| One rule over 1,200 records | 3.6 ms | 1.3 ms |
-| Same, records loaded once | | 0.072 ms (loading: 1.3 ms) |
+| Keystroke, mean | 6.6 µs | 0.69 µs |
+| Keystroke, p99 | 22.1 µs | 1.46 µs |
+| Whole expression, mean | 9.9 µs | 0.74 µs |
+| 10,000-octet expression | 10.7 µs | 4.8 µs |
+| Expression nested 100 deep | 194 µs | 12.1 µs |
+| Engine construction | 41.3 µs | 4.1 µs |
+| Eval corpus, per record and expression | 2.0 µs | 0.86 µs |
+| One rule over 1,200 records | 2.8 ms | 1.2 ms |
+| Same, records loaded once | | 0.065 ms (loading: 1.2 ms) |
 
-The Python host also does less: it skips most type checks and limits, so the gap on equal work is larger than shown. Converting Python dicts to the core's record model is about 40 percent of the cost of `filter`; with records loaded once, evaluation is 50 times faster than the host.
+The Python host also does less: it skips most type checks and limits, so the gap on equal work is larger than shown. Converting Python dicts to the core's record model is about 40 percent of the cost of `filter`; with records loaded once, evaluation is 40 times faster than the host.
 
 For reference, the core called directly from Rust takes 0.29 µs per keystroke and 0.75 ms for the 1,200-record filter (0.066 ms preloaded).
 
@@ -124,7 +169,7 @@ The core follows the spec text as written. These came up while implementing it. 
 8. **Integers in `Float` fields, and `5.0` in `Int` fields.** §5.3 says `Float` values are binary64, but §8.2 accepts any finite number, so whether 2^53+1 keeps its exact value is open. The core rounds to binary64, which is all a JavaScript host can do. `5.0` conforms to `Int` under §8.2; a corpus case would catch hosts that disagree.
 9. **Strings that are not scalar values.** §4.1 covers bytes, but JavaScript and Python hand over strings that can hold lone surrogates. The spec should say they are rejected with `syntax` or `schema_parse`, and what happens to such a string inside a record (the wrappers raise `config` today).
 10. **`?` on list element types in §7.2.** Assignability ignores it, so a `List[Int?]` field can be passed to a `List[Int]` parameter. Also, any `Str` is assignable to a parameter of custom type `email`, because their base types match. Both follow the text; both may surprise.
-11. **Host limits with no error code.** A recursive parser needs a bound. The core caps nested `List[...]` types and list literals in schema text at 64 (reported as `schema_parse`), caps the configurable maximum depth at 1,000 (a `config` error above that), and the regex engine refuses very large range quantifiers such as `a{1,100000}` (reported as `schema_validation`). The spec allows none of these explicitly. Registration errors for custom types and unknown preset tokens also have no code in §11; the core uses `config`, which §11's last paragraph allows.
+11. **Host limits with no error code.** A recursive parser needs a bound. The core caps nested `List[...]` types and list literals in schema text at 64 (reported as `schema_parse`), caps the configurable maximum depth at 1,000 (a `config` error above that), and rejects `pattern`s whose expansion cost is over 10,000 (reported as `schema_validation`; without that limit the regex crate refuses some patterns RegExp accepts, so builds would disagree). The spec allows none of these explicitly; a portable `pattern` limit belongs in §5.6. Registration errors for custom types and unknown preset tokens also have no code in §11; the core uses `config`, which §11's last paragraph allows.
 12. **Letters right after a number.** `score > 5and active` is well formed under `rules.peg`, because `s` matches nothing between `5` and `and`. The core accepts it. The decision below makes it an error.
 
 ## What the open choices would change
@@ -143,7 +188,7 @@ The core follows the spec text as written. These came up while implementing it. 
 | 8 | One declaration per line | `schema/parse.rs` `schema` | Small. |
 | 9 | Full types inside `List[...]` | `schema/parse.rs` `type_expr` | Small. |
 | 10 | Single-quoted constraint strings | Shared `element` rule | None. |
-| 11 | Closed constraint keys, `pattern` is I-Regexp | `schema/mod.rs`, `iregexp.rs` (340 lines) | The `regex` dependency is most of the full WebAssembly build. |
+| 11 | Closed constraint keys, `pattern` is I-Regexp | `schema/mod.rs`, `iregexp.rs` (430 lines, with tests) | Matching needs the regex crate (most of the `full` build) or the host's RegExp (the `browser` build). |
 | 12 | `length_exceeded`; depth defined on the text | `parse.rs`, `lex.rs` | Small. |
 | 13 | Syntax before semantic errors, semantic in post-order | Parse, then check | Small. |
 | 14 | Strings compare by scalar value | Free in Rust (UTF-8 byte order) | None. |
@@ -186,7 +231,7 @@ Make the Rust core the reference implementation, as planned, with its own ADR. S
 
 - Keep the hand-written parsers and the grammar oracle; run the oracle in CI next to `just check-spec`.
 - Python: replace the internals of the `amino` package with the PyO3 module (`amino._core`), keeping the Python API (match modes and other host APIs stay in Python, per §1.1). One abi3 wheel per platform covers every Python from 3.10.
-- TypeScript: build the npm package on the WebAssembly core with two entry points, `validator` for browsers and the full build for Node. Decide whether 56 KB gzipped is acceptable for the browser composer; if not, try the size work above before keeping a second validator in TypeScript.
+- TypeScript: build the npm package on the WebAssembly core with three entry points: `validator` for the browser composer (30 KB gzipped, built with nightly), `browser` for apps that evaluate in the browser, and the default for Node.
 - Go: prototype wazero with an `amino-ffi` crate and measure.
 - Before any SDK ships: custom operator registration (the parser is ready; the checker and evaluator are not), function and custom type registration through the wrappers (the core supports them), schema export (§5.10), and the five decisions above.
 
@@ -198,7 +243,7 @@ What exists now, and where it would go:
 spec/                       normative: SPEC.md, grammar/, conformance/
 rust/
   Cargo.toml                workspace
-  amino-core/               no FFI; features: eval (regex), json (serde_json), later sql
+  amino-core/               no FFI; features: eval, regex (regex crate), json (serde_json), later sql
     src/lex.rs              rules shared by both grammars: element, identifier, s, S, ...
     src/schema/parse.rs     schema.peg
     src/schema/mod.rs       §5.6-§5.8 validation, resolved schema
@@ -209,8 +254,8 @@ rust/
     src/eval.rs             §9 evaluation
     tests/conformance.rs    every corpus case
     tests/grammar_oracle.rs spec/grammar/*.peg on pest's VM against the parsers
-  amino-wasm/               wasm-bindgen; builds: full, validator
-    js/                     TypeScript wrapper: index (full), validator
+  amino-wasm/               wasm-bindgen; builds: full, browser, validator
+    js/                     TypeScript wrapper: index (full), browser, validator
   amino-py/                 PyO3 abi3, built by maturin; python/amino_rs wrapper
   amino-ffi/                (later) C ABI for wazero and cgo
   bench/                    cross-wrapper comparison, benchmarks, results/
@@ -221,12 +266,12 @@ go/                         (later) the Go SDK over amino-ffi through wazero
 
 ## Running it
 
-From `rust/`, with `just`, the `wasm32-unknown-unknown` target, `wasm-bindgen-cli` 0.2.130, `wasm-opt` (binaryen), `pnpm`, and `uv`:
+From `rust/`, with `just`, a nightly toolchain with `rust-src` and the `wasm32-unknown-unknown` target, `wasm-bindgen-cli` 0.2.130, `wasm-opt` (binaryen), `pnpm`, and `uv`:
 
 ```bash
 just test          # fmt, clippy, unit tests, corpus, grammar oracle
-just conformance   # builds both wrappers; corpus and generated inputs through all three, compared
+just conformance   # builds every wrapper; corpus and generated inputs through all of them, compared
 just bench         # sizes and speed against the TypeScript and Python hosts; writes bench/results/
 ```
 
-On a Mac whose default rustup toolchain is x86_64 (under Rosetta), set `RUSTUP_TOOLCHAIN=stable-aarch64-apple-darwin` so the Python extension matches the interpreter.
+`AMINO_WASM_TOOLCHAIN` names the nightly toolchain (default `nightly`). `just wasm_toolchain=stable wasm_build_std= wasm_rustflags= build-wasm` builds the WebAssembly on stable instead. On a Mac whose default rustup toolchain is x86_64 (under Rosetta), set `RUSTUP_TOOLCHAIN=stable-aarch64-apple-darwin` and `AMINO_WASM_TOOLCHAIN=nightly-aarch64-apple-darwin` so the Python extension matches the interpreter.
