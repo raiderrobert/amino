@@ -1,7 +1,7 @@
 # ADR 007: The Specification Is Normative
 
 **Date**: 2026-12-06
-**Status**: Accepted
+**Status**: Proposed. The choices Robert signed off on are marked Accepted in the tables below. This ADR becomes Accepted when the fixes made in response to the spec reviews are themselves reviewed.
 **Supersedes**: ADR 002 decision 3 and its consequence "Python correctness is the specification for all other implementations"; the sentence in ADR 005 requirement 5 that makes Python the reference implementation; the rule in `spec/conformance/README.md` that disagreements between Python and the corpus are decided case by case.
 
 ## Context
@@ -16,11 +16,13 @@ So the answer to "what does this expression mean?" was, in the end, whatever Pyt
 
 Robert's direction, 2026-12-06: the spec is the target, outside any programming language, with compliance checked against the grammar. A PEG grammar is acceptable; ABNF is not required. Rust should become the reference implementation, and the specification outranks it.
 
+The first draft of the specification was reviewed by three models on 2026-12-06: Astra (portability and precision), Fable (language design), and Neon (readability and decision readiness). Their recommendations are shown beside each choice below.
+
 ## Decisions
 
 ### 1. `spec/` is normative
 
-The specification is [`spec/SPEC.md`](../../spec/SPEC.md), the grammars in `spec/grammar/`, and the corpus in `spec/conformance/`. Every implementation conforms to it. SPEC.md defines conformance per role (schema processor, expression validator, evaluator, SQL target), the error codes, typing, evaluation including missing values, and what a SQL target must preserve.
+The specification is [`spec/SPEC.md`](../../spec/SPEC.md), the grammars in `spec/grammar/`, and the corpus in `spec/conformance/`. Every implementation conforms to it. SPEC.md defines conformance per role (schema processor, expression validator, evaluator, SQL target), the error codes, typing, evaluation including missing values and errors, and what a SQL target must preserve.
 
 **Why**: an implementation can be wrong, and a team porting Amino to a new language needs something to read other than another implementation's source.
 
@@ -34,9 +36,9 @@ The ABNF grammar is not brought back, even as an appendix. Nothing in this chang
 
 ### 3. Conformance is checked mechanically
 
-`scripts/check_grammar.py` builds parsers from both grammars with a pinned PEG library (`pe` 0.6.0, locked in `scripts/check_grammar.py.lock`) and runs every corpus case against them. Accepted texts must parse. Texts rejected with `syntax` or `schema_parse` must not. Cases rejected for reasons outside the grammar are marked `"semantic": true`, and must parse. `just check-spec` runs it, and `just test` runs it before the host suites.
+`scripts/check_grammar.py` builds parsers from both grammars with a pinned PEG library (`pe` 0.6.0, locked in `scripts/check_grammar.py.lock`) and runs every corpus case against them. Each reject case states whether its text is well formed, so a limit that rejects malformed text can be tested too. The script also derives the grammar of SPEC.md §6.5 from the operator table, checks that it is `rules.peg` for the standard set, and checks the parse files that declare custom operators against their derived grammars. `just check-spec` runs it, and `just test` runs it before the host suites.
 
-Each host's conformance runner runs the corpus against that host. A case records an expected failure per host in an `xfail` map, so a case can describe a disagreement that several hosts share.
+Each host's conformance runner runs the corpus against that host, and the Python integration suite runs the eval corpus through the Postgres and ClickHouse targets. A case records an expected failure per host, or per host and SQL target, in an `xfail` map, so a case can describe a disagreement that several hosts share.
 
 ### 4. No implementation decides behavior
 
@@ -50,40 +52,75 @@ Python is the reference implementation today. A Rust implementation is planned t
 
 ### 6. Language changes start in the specification
 
-A change to what the language accepts or means lands in this order: SPEC.md, the grammars if the syntax changes, corpus cases with `xfail` markers for each host that lacks the change, then each host. SPEC.md §15 lists the open issues from the playground and the CI budget domain, so the next language changes have a place to start.
+A change to what the language accepts or means lands in this order: SPEC.md, the grammars if the syntax changes, corpus cases with `xfail` markers for each host that lacks the change, then each host. SPEC.md §15 lists the open issues from the playground and the CI budget domain, split into language changes, rule-set features, and aggregates, which need an ADR first.
 
-## Choices recorded in version 0.1
+## Choices in version 0.1
 
-Writing a complete specification meant deciding questions the old documents left open or answered differently. Each choice below is in SPEC.md. Where the corpus can express it, it has cases, marked as expected failures on every host that disagrees. Each can be reversed by changing SPEC.md and the cases.
+Writing a complete specification meant deciding questions the old documents left open or answered differently. Each choice is in SPEC.md. Where the corpus can express it, it has cases, marked as expected failures on every host that disagrees.
 
-| # | Choice | Alternative | Hosts today |
+**Sign-off.** On 2026-12-06 Robert accepted the reviewers' consensus: keep the choices as first written, except that choice 4 is reversed so chained comparisons are a syntax error; the error half of choice 1 is tightened so an evaluation error never counts as a match and is reported; the presence test ships in this version with three-valued logic (choice 18); and `decision_validation` is renamed `record_validation` (choice 19).
+
+| # | Choice, as decided | Why / trade-off | Astra | Fable | Neon | Status |
+|---|---|---|---|---|---|---|
+| 1a | Missing values use three-valued logic, as SQL does (§9.2–§9.4). | The only option where SQL is the exact equivalent without rewriting predicates. Cost: a comparison with a missing field is unknown, so `status != 'closed'` drops records with no status; the presence test (18) covers that. | keep | keep | keep | Accepted 2026-12-06 |
+| 1b | An evaluation error is its own outcome, error. It is never a match, never passed to a function as null, and is reported with the code `evaluation` (§9.1, §9.5, §9.7). | The first draft folded errors into unknown, so `is_null(lookup(id))` matched when `lookup` failed, and nothing had to report it: the deny rule that failed open in the playground. Errors still behave as unknown in the truth tables, so the outcome does not depend on evaluation order. | keep errors unknown in the logic, with reporting observable | change | keep unknown for 0.1, revisit | Accepted 2026-12-06, changed |
+| 2 | `x in []` is false and `x not in []` is true, for every `x` that is not error (§9.4). | The zero-element case of the definition, with no special rule; Postgres gives the same for `NULL = ANY('{}')`. | keep | keep | keep | Accepted 2026-12-06 |
+| 3 | A prefix operator is never the operand of a tighter operator: `active = not done` is a syntax error (§6.3). | Keeps one rule per precedence level. Rejecting can be undone later; accepting cannot. | keep | keep | keep | Accepted 2026-12-06 |
+| 4 | Comparisons do not chain: `a = b = c` and `1 < score < 10` are syntax errors (§6.3). | Was left-associative. A chain reads as a range test but compares a `Bool` with an `Int`; `a = b = c` over three `Bool` fields was accepted with a surprising meaning. Postgres rejects both. Rejecting leaves room to give chains a meaning later. | change | change | change | Accepted 2026-12-06, reversed |
+| 5 | The same reserved words in both languages and under every preset; a disabled built-in operator is rejected with `unknown_operator` (§4.3, §6.4). | One syntax across engines, and a specific error instead of a syntax error. | keep | keep, and reserve every letter case | keep | Accepted 2026-12-06 |
+| 6 | No whitespace between a function name and `(`, or around `.` in a field path (§6.2). | Keeps a path one token and gives `t(` and `t (` distinct meanings when a function and a prefix keyword operator share a name. | keep | keep | keep | Accepted 2026-12-06 |
+| 7 | Commas are required between list elements and between constraints (§4.4, §5.6). | A missing separator should not silently add an element; `[1 -2]` would be ambiguous once arithmetic exists. | keep | keep | keep | Accepted 2026-12-06 |
+| 8 | One declaration per line in a schema (§5.1). | Readable files and line-oriented error messages. | keep | keep | keep | Accepted 2026-12-06 |
+| 9 | List element types are full types: `List[Int?]`, `List[List[Int]]`, spaces around `\|` (§5.3). | Matches ADR 004. Optional elements need equality rules, now in §5.6. | keep | keep | keep | Accepted 2026-12-06 |
+| 10 | Constraint strings are single-quoted, like expression strings (§4.4). | One literal grammar, so escapes, when added, fix both languages at once. The old docs and ADR 004 showed double quotes, which every host already rejected. | keep | keep | keep | Accepted 2026-12-06 |
+| 11 | Constraint keys are a closed set checked against the field type; `format` and `exactItems` are gone; `pattern` is an I-Regexp (RFC 9485) (§5.6). | A misspelled key fails at load time, and I-Regexp is the one regex dialect every host can implement the same way, in linear time. `exactLength` without `exactItems` is a small asymmetry. | keep | keep; restore `exactItems` or drop `exactLength` | keep | Accepted 2026-12-06, as written |
+| 12 | New error code `length_exceeded`; defaults of 10,000 UTF-8 octets and nesting depth 100, with depth defined on the text (§6.6). | Octets measure cost; a depth defined on the text, not on a parser's recursion, lets every host agree at the limit. | keep | keep | keep | Accepted 2026-12-06 |
+| 13 | Syntax errors are reported before semantic ones, and semantic errors in post-order, left to right (§7.7). | Deterministic errors across hosts; the playground hit a type error reported for text that had not parsed. | keep | keep | keep | Accepted 2026-12-06 |
+| 14 | Strings compare by Unicode scalar value everywhere, including SQL (§9.4, §10.3). | The only order every target can match. Cost: Postgres needs `COLLATE "C"`, which a default-collation index cannot serve. | keep | keep | keep, with a note on indexes | Accepted 2026-12-06 |
+| 15 | Loose record validation makes only the innermost non-conforming field path missing (§8.5). | One bad nested field should not hide its siblings. | keep | keep | keep | Accepted 2026-12-06 |
+| 16a | An expression whose result is a list or struct is rejected (§7.6). | No target can use such a result. | keep | keep | keep | Accepted 2026-12-06 |
+| 16b | Function arguments widen `Int` to `Float`, and nothing narrows (§7.2). | Prevents silent truncation. | keep | keep | keep | Accepted 2026-12-06 |
+| 16c | Optional parameters come last (§5.8). | Keeps positional calls unambiguous. | keep | keep | keep | Accepted 2026-12-06 |
+| 17a | Fields, functions, and structs share one namespace (§5.8). | One name means one thing in a schema. Cost: `address: address` with `struct address` is rejected while `email: email` is allowed, since custom types are not in the namespace. | keep | split into values and types | keep | Accepted 2026-12-06, as written |
+| 17b | No struct is named like a primitive type or a custom type (§5.8). | A type name always means one type. | keep | keep | keep | Accepted 2026-12-06 |
+| 17c | No struct contains itself, including through lists and optional types (§5.8). | Keeps the set of field paths finite and record validation simple; can be relaxed later. | keep | keep | keep | Accepted 2026-12-06 |
+| 18 | The presence test `x is missing` and `x is not missing` ships in 0.1 (§6.7, §9.4). | Under three-valued logic nothing else can tell a missing field from a present one. Defined on missing, not on error. Needs no new reserved words, since a keyword after an operand was a syntax error before. | none | ship it with 1a | none | Accepted 2026-12-06 |
+| 19 | The error code for a record that does not conform is `record_validation`, not `decision_validation` (§8.5, §11). | The spec calls them records everywhere else, and no host is published yet. Loose-mode warnings carry the same code. | none | rename | asked for a decision | Accepted 2026-12-06 |
+
+## Rules added in response to the reviews
+
+These are not among the choices Robert signed off on. They close gaps the reviewers found, and are proposed with the rest of the review fixes.
+
+| # | Rule | Asked by | Status |
 |---|---|---|---|
-| 1 | Missing values use three-valued logic, as SQL does (§9.2, §9.3). An evaluation error also counts as unknown. | Make comparisons on optional fields a type error for SQL targets (ADR 005 open question). | All three turn a missing value into an error that `and` and `or` absorb as false, so `not (missing = 1 and true)` matches. |
-| 2 | `x in []` is false and `x not in []` is true for every `x`, including unknown (§9.4). | Unknown when `x` is unknown. | All three: false for missing `x`. SQL targets already render the constants. |
-| 3 | A prefix operator is never the operand of a tighter operator: `active = not done` is a syntax error (§6.3). | Allow it, as a Pratt parser does. | All three accept it. |
-| 4 | Comparisons are left-associative: `a = b = c` is `(a = b) = c`, as the old docs said (§6.3). | Make chained comparisons a syntax error. | All three agree. |
-| 5 | Reserved words are the same in both languages and under every preset: `and contains false in not or true struct List` (§4.3). Disabled built-in operators stay in the grammar and are rejected with `unknown_operator` (§6.4). | Reserve only the enabled operators. | Go and TypeScript report `unknown_field` for a reserved word used as an operand. Schemas in all three accept `in: Int`. |
-| 6 | No whitespace between a function name and `(` or around `.` in a field path, following ADR 003 decision 4 (§6.2). | Allow whitespace there. | All three accept `lower (name)` and `meta . tier`. |
-| 7 | Commas are required between list elements and between constraints (§4.4, §5.6). | Optional commas. | All three accept both without commas. |
-| 8 | One declaration per line in a schema (§5.1). | Any number per line. | All three accept several. |
-| 9 | List element types are full types: `List[Int?]`, `List[List[Int]]`, spaces around `\|`, as ADR 004 shows (§5.3). | Type names only. | All three accept type names only. |
-| 10 | Constraint strings are single-quoted, like expression strings (§4.4). | Also allow double quotes, as the old docs and ADR 004 showed. | All three already reject double quotes; the docs were wrong and are fixed. |
-| 11 | Constraint keys are a closed set, checked against the field type; `format` and `exactItems` are gone; `pattern` is an I-Regexp (RFC 9485) (§5.6). | Accept any key, as today. | All three accept any key and their own regex dialect. |
-| 12 | New error code `length_exceeded`. Defaults: 10,000 UTF-8 octets and nesting depth 100, with depth defined on the text (§6.6). | Report length as `syntax`, as Go and TypeScript do. | Python has no limits; Go and TypeScript count depth by parser recursion. |
-| 13 | Syntax errors are reported before semantic ones, and semantic errors in post-order (§7.7). | Report the first error the parser meets. | Go and TypeScript report `unknown_field` before a later syntax error. |
-| 14 | Strings compare by Unicode scalar value, everywhere including SQL (§9.4, §10.3). | Follow the database collation. | TypeScript compares UTF-16 code units; the Postgres target uses the column collation. |
-| 15 | Loose record validation makes only the innermost non-conforming field path missing (§8.5). | Drop the whole top-level field. | None of the hosts validates struct fields. |
-| 16 | An expression whose result is a list or struct is rejected (§7.6). Function arguments widen `Int` to `Float` only (§7.2). Optional parameters come last (§5.8). | Accept list roots; any numeric argument. | All three accept list roots; Go accepts `Float` for `Int` parameters. |
-| 17 | Field, function, and struct names share one namespace; a struct cannot be named like a primitive; a struct cannot contain itself through a list (§5.8). | Separate namespaces; cycles through lists allowed. | Go already uses one namespace. All three accept the other two. |
+| R1 | Only a `Bool` expression can match; asking whether another expression matches is `type_mismatch`, never truthiness (§9.8). | Fable P0-2 | Proposed |
+| R2 | Keywords are reserved in every letter case, so `AND` can name nothing, while the operators stay lowercase (§4.3). | Fable P1-7 | Proposed |
+| R3 | A number literal is not followed by a letter, digit, or `_`, so `1and` and `10m` are not two tokens (§4.4). | Fable P1-3, P1-4 | Proposed |
+| R4 | The custom operator alphabet leaves out `+ - * / %` and `$ @ : ?`; `is` cannot be a custom token; custom operators may be non-associative; their types are not optional (§6.5). | Fable P1-3, P1-4; Neon P1-6 | Proposed |
+| R5 | Overload selection: exact custom match, then the built-in rule, then an assignable custom definition; a preset disables only the built-in definition of a token (§6.4, §7.5). | Fable P1-3; Astra P1-6 | Proposed |
+| R6 | In a derived grammar, a symbol token is never read as a shorter token that has its own level (§6.5). | Fable P1-3 | Proposed |
+| R7 | `Date`, `Time`, `DateTime`, and `Duration` are reserved type names (§5.3). | Fable P1-4 | Proposed |
+| R8 | String literals exclude every Unicode Cc control character except tab, in the grammar and the prose (§4.4). | Neon P0-1; Fable P2-1; Astra P2 | Proposed |
+| R9 | Text, and record strings, that are not sequences of Unicode scalar values are rejected (§4.1, §8.2). | Astra P2; Fable P1-6 | Proposed |
+| R10 | The order of checks places decoding, length, depth against syntax, and literal ranges exactly, with depth defined for text that is cut short (§6.6, §7.7). | Astra P1-1; Fable P1-5; Neon P1-5 | Proposed |
+| R11 | Record numbers: an `Int` is any integral number in range, so `5.0` conforms; a `Float` is the nearest binary64; an infinite value does not conform; an `Int` passed as `Float` is converted (§8.2, §9.5). | Astra P1-2; Fable P1-6; Neon P2-10 | Proposed |
+| R12 | A function or custom operator receives only values of its declared types: custom-type arguments are validated, and list element optionality is kept in static types (§7.1, §7.2, §9.5, §9.6). | Astra P1-3; Neon P1-6 | Proposed |
+| R13 | A struct whose required field failed validation is missing when referenced as a whole; its other fields keep their values (§8.5, §9.2). | Astra P1-4 | Proposed |
+| R14 | `oneOf`, `const`, and `unique` use one data equality, defined for nulls, lists, and structs (§5.6). | Astra P1-5; Neon P1-6; Fable P2-9 | Proposed |
+| R15 | The default record validation mode is loose, as every host has it today; a loose-mode warning carries `record_validation` (§8.5). Fable suggested strict as the default instead. | Fable P1-8 | Proposed |
+| R16 | SQL targets emit a function only when the developer has configured it for SQL, which asserts stated equivalence conditions; string equality and containment also compare by scalar value; `Str` fields map to text columns; each target runs the eval corpus (§10). | Astra P1-7, P1-8; Fable P2-4, P2-5 | Proposed |
+| R17 | A schema is validated against a fixed set of custom types, and is not reported valid before that set is fixed (§5.7). | Neon P0-2; Astra P2 | Proposed |
 
 ## Consequences
 
 - README, DEVELOPMENT.md, the conformance README, and the language guides in `docs/` point to SPEC.md as the source of truth. The guides explain; where they disagree with SPEC.md, SPEC.md governs.
-- The corpus gains schema cases, a file of missing-value cases, and cases for every choice above. The `xfail` field becomes a map from host to reason.
+- The corpus gains schema cases, custom operator cases, missing-value, numeric, string, and test-function eval cases, and cases for every choice above. The `xfail` field is a map from host, or host and SQL target, to reason.
 - Python's errors carry classes, not codes, so its runner cannot tell `syntax` from `unknown_field`: both are `RuleParseError`. SPEC.md §11 requires a readable code; until Python has one, its passes on those cases are weaker than the other hosts'.
-- The Go and TypeScript hosts, written against the corpus, now carry `xfail` markers for the first time, for the choices above and for bugs the new cases found (`not internal` fails to parse in all three hosts).
+- No host reports outcomes yet (§9.7), so the corpus's `unknown` and `error` lists are checked by no runner. They are there for the first host that does.
+- The Go and TypeScript hosts, written against the corpus, now carry `xfail` markers for the choices above and for bugs the new cases found, such as `not internal` failing to parse in all three hosts and the Postgres target binding `contains` parameters in the wrong order.
 
 ## Open Questions
 
 - The Rust implementation: its scope, how the other hosts relate to it, and when it becomes the reference. To be recorded in its own ADR.
-- Whether the corpus should describe custom operators by signature, so the derived grammars of SPEC.md §6.5 can be checked too. This depends on SPEC.md §15 issue 16.
+- Whether rule sets and match modes enter the specification (SPEC.md §15.2).
+- Aggregates, which ADR 005 lists as a non-goal (SPEC.md §15.3).
