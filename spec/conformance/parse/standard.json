@@ -1,316 +1,88 @@
 {
-  "schema": "score: Int\nratio: Float\nname: Str\nactive: Bool\ntags: List[Str]\ncontact: email\nstruct Meta { tier: Int }\nmeta: Meta\nlower: (s: Str) -> Str",
+  "schema": "score: Int\nratio: Float\nname: Str\nactive: Bool\ninternal: Bool\ntags: List[Str]\ncontact: email\nstruct Meta { tier: Int }\nmeta: Meta\nlower: (s: Str) -> Str",
   "cases": [
-    {
-      "name": "int equality",
-      "expression": "score = 5",
-      "expect": "accept",
-      "type": "Bool"
-    },
-    {
-      "name": "int inequality",
-      "expression": "score != 5",
-      "expect": "accept",
-      "type": "Bool"
-    },
-    {
-      "name": "greater than",
-      "expression": "score > 5",
-      "expect": "accept",
-      "type": "Bool"
-    },
-    {
-      "name": "less than",
-      "expression": "score < 5",
-      "expect": "accept",
-      "type": "Bool"
-    },
-    {
-      "name": "greater or equal",
-      "expression": "score >= 5",
-      "expect": "accept",
-      "type": "Bool"
-    },
-    {
-      "name": "less or equal",
-      "expression": "score <= 5",
-      "expect": "accept",
-      "type": "Bool"
-    },
-    {
-      "name": "negative int literal",
-      "expression": "score > -5",
-      "expect": "accept",
-      "type": "Bool"
-    },
-    {
-      "name": "float comparison",
-      "expression": "ratio > 0.5",
-      "expect": "accept",
-      "type": "Bool"
-    },
-    {
-      "name": "string equality",
-      "expression": "name = 'bob'",
-      "expect": "accept",
-      "type": "Bool"
-    },
-    {
-      "name": "empty string literal",
-      "expression": "name = ''",
-      "expect": "accept",
-      "type": "Bool"
-    },
-    {
-      "name": "bool true",
-      "expression": "active = true",
-      "expect": "accept",
-      "type": "Bool"
-    },
-    {
-      "name": "bool false",
-      "expression": "active = false",
-      "expect": "accept",
-      "type": "Bool"
-    },
-    {
-      "name": "custom type field",
-      "expression": "contact = 'a@b.co'",
-      "expect": "accept",
-      "type": "Bool"
-    },
-    {
-      "name": "in list",
-      "expression": "name in ['a', 'b']",
-      "expect": "accept",
-      "type": "Bool"
-    },
-    {
-      "name": "not in list",
-      "expression": "name not in ['a', 'b']",
-      "expect": "accept",
-      "type": "Bool"
-    },
-    {
-      "name": "in int list",
-      "expression": "score in [1, 2, 3]",
-      "expect": "accept",
-      "type": "Bool"
-    },
-    {
-      "name": "in empty list",
-      "expression": "name in []",
-      "expect": "accept",
-      "type": "Bool"
-    },
-    {
-      "name": "contains",
-      "expression": "name contains 'ob'",
-      "expect": "accept",
-      "type": "Bool"
-    },
-    {
-      "name": "not prefix",
-      "expression": "not active = true",
-      "expect": "accept",
-      "type": "Bool"
-    },
-    {
-      "name": "and",
-      "expression": "score > 1 and name = 'x'",
-      "expect": "accept",
-      "type": "Bool"
-    },
-    {
-      "name": "or",
-      "expression": "score > 1 or name = 'x'",
-      "expect": "accept",
-      "type": "Bool"
-    },
-    {
-      "name": "and binds tighter than or",
-      "expression": "score > 1 or name = 'x' and active = false",
-      "expect": "accept",
-      "type": "Bool"
-    },
-    {
-      "name": "parentheses",
-      "expression": "(score > 1 or name = 'x') and active = false",
-      "expect": "accept",
-      "type": "Bool"
-    },
-    {
-      "name": "not over parentheses",
-      "expression": "not (score > 50 or ratio < 0.1)",
-      "expect": "accept",
-      "type": "Bool"
-    },
-    {
-      "name": "nested field",
-      "expression": "meta.tier = 2",
-      "expect": "accept",
-      "type": "Bool"
-    },
-    {
-      "name": "declared function call",
-      "expression": "lower(name) = 'x'",
-      "expect": "accept",
-      "type": "Bool"
-    },
-    {
-      "name": "declared function result type",
-      "expression": "lower(name)",
-      "expect": "accept",
-      "type": "Str"
-    },
-    {
-      "name": "bare int field has Int type",
-      "expression": "score",
-      "expect": "accept",
-      "type": "Int"
-    },
-    {
-      "name": "bare float field has Float type",
-      "expression": "ratio",
-      "expect": "accept",
-      "type": "Float"
-    },
-    {
-      "name": "surrounding whitespace",
-      "expression": "   score > 1   ",
-      "expect": "accept",
-      "type": "Bool"
-    },
-    {
-      "name": "tabs between tokens",
-      "expression": "score\t>\t1",
-      "expect": "accept",
-      "type": "Bool"
-    },
-    {
-      "name": "unknown field",
-      "expression": "missing > 5",
-      "expect": "reject",
-      "error": "unknown_field"
-    },
-    {
-      "name": "unknown nested field",
-      "expression": "meta.missing > 5",
-      "expect": "reject",
-      "error": "unknown_field"
-    },
-    {
-      "name": "empty expression",
-      "expression": "",
-      "expect": "reject",
-      "error": "syntax",
-      "xfail": "python: parser raises IndexError instead of RuleParseError at end of input"
-    },
-    {
-      "name": "unclosed parenthesis",
-      "expression": "(score > 1",
-      "expect": "reject",
-      "error": "syntax"
-    },
-    {
-      "name": "dangling operator",
-      "expression": "score >",
-      "expect": "reject",
-      "error": "syntax",
-      "xfail": "python: parser raises IndexError instead of RuleParseError at end of input"
-    },
-    {
-      "name": "leading operator",
-      "expression": "> score",
-      "expect": "reject",
-      "error": "syntax"
-    },
-    {
-      "name": "two operands no operator",
-      "expression": "score name",
-      "expect": "reject",
-      "error": "syntax"
-    },
-    {
-      "name": "double quoted string",
-      "expression": "name = \"bob\"",
-      "expect": "reject",
-      "error": "syntax"
-    },
-    {
-      "name": "unterminated string",
-      "expression": "name = 'bob",
-      "expect": "reject",
-      "error": "syntax"
-    },
-    {
-      "name": "unknown symbol",
-      "expression": "score ^ 1",
-      "expect": "reject",
-      "error": "syntax"
-    },
-    {
-      "name": "unclosed list",
-      "expression": "name in ['a', 'b'",
-      "expect": "reject",
-      "error": "syntax",
-      "xfail": "python: parser raises IndexError instead of RuleParseError at end of input"
-    },
-    {
-      "name": "unclosed call",
-      "expression": "lower(name = 'x'",
-      "expect": "reject",
-      "error": "syntax",
-      "xfail": "python: parser raises IndexError instead of RuleParseError at end of input"
-    },
-    {
-      "name": "undeclared function",
-      "expression": "f(score) = 1",
-      "expect": "reject",
-      "error": "unknown_function",
-      "xfail": "python: parser accepts any identifier( as a call; ADR 005 consequence 2"
-    },
-    {
-      "name": "undeclared zero-arg function",
-      "expression": "version() = 'x'",
-      "expect": "reject",
-      "error": "unknown_function",
-      "xfail": "python: parser accepts any identifier( as a call; ADR 005 consequence 2"
-    },
-    {
-      "name": "str field compared to int",
-      "expression": "name = 5",
-      "expect": "reject",
-      "error": "type_mismatch",
-      "xfail": "python: built-in comparisons are not type-checked; ADR 005 consequence 2"
-    },
-    {
-      "name": "int field compared to str",
-      "expression": "score > 'abc'",
-      "expect": "reject",
-      "error": "type_mismatch",
-      "xfail": "python: built-in comparisons are not type-checked; ADR 005 consequence 2"
-    },
-    {
-      "name": "contains on int field",
-      "expression": "score contains 'x'",
-      "expect": "reject",
-      "error": "type_mismatch",
-      "xfail": "python: built-in comparisons are not type-checked; ADR 005 consequence 2"
-    },
-    {
-      "name": "and over non-bool",
-      "expression": "score and name",
-      "expect": "reject",
-      "error": "type_mismatch",
-      "xfail": "python: built-in comparisons are not type-checked; ADR 005 consequence 2"
-    },
-    {
-      "name": "excessive nesting",
-      "expression": "@deep:500",
-      "expect": "reject",
-      "error": "depth_exceeded",
-      "xfail": "python: no depth limit, raises RecursionError; ADR 005 consequence 2"
-    }
+    {"name": "int equality", "expression": "score = 5", "expect": "accept", "type": "Bool"},
+    {"name": "int inequality", "expression": "score != 5", "expect": "accept", "type": "Bool"},
+    {"name": "greater than", "expression": "score > 5", "expect": "accept", "type": "Bool"},
+    {"name": "less than", "expression": "score < 5", "expect": "accept", "type": "Bool"},
+    {"name": "greater or equal", "expression": "score >= 5", "expect": "accept", "type": "Bool"},
+    {"name": "less or equal", "expression": "score <= 5", "expect": "accept", "type": "Bool"},
+    {"name": "negative int literal", "expression": "score > -5", "expect": "accept", "type": "Bool"},
+    {"name": "float comparison", "expression": "ratio > 0.5", "expect": "accept", "type": "Bool"},
+    {"name": "string equality", "expression": "name = 'bob'", "expect": "accept", "type": "Bool"},
+    {"name": "empty string literal", "expression": "name = ''", "expect": "accept", "type": "Bool"},
+    {"name": "bool true", "expression": "active = true", "expect": "accept", "type": "Bool"},
+    {"name": "bool false", "expression": "active = false", "expect": "accept", "type": "Bool"},
+    {"name": "custom type field", "expression": "contact = 'a@b.co'", "expect": "accept", "type": "Bool"},
+    {"name": "in list", "expression": "name in ['a', 'b']", "expect": "accept", "type": "Bool"},
+    {"name": "not in list", "expression": "name not in ['a', 'b']", "expect": "accept", "type": "Bool"},
+    {"name": "in int list", "expression": "score in [1, 2, 3]", "expect": "accept", "type": "Bool"},
+    {"name": "in empty list", "expression": "name in []", "expect": "accept", "type": "Bool"},
+    {"name": "contains", "expression": "name contains 'ob'", "expect": "accept", "type": "Bool"},
+    {"name": "not prefix", "expression": "not active = true", "expect": "accept", "type": "Bool"},
+    {"name": "and", "expression": "score > 1 and name = 'x'", "expect": "accept", "type": "Bool"},
+    {"name": "or", "expression": "score > 1 or name = 'x'", "expect": "accept", "type": "Bool"},
+    {"name": "and binds tighter than or", "expression": "score > 1 or name = 'x' and active = false", "expect": "accept", "type": "Bool"},
+    {"name": "parentheses", "expression": "(score > 1 or name = 'x') and active = false", "expect": "accept", "type": "Bool"},
+    {"name": "not over parentheses", "expression": "not (score > 50 or ratio < 0.1)", "expect": "accept", "type": "Bool"},
+    {"name": "nested field", "expression": "meta.tier = 2", "expect": "accept", "type": "Bool"},
+    {"name": "declared function call", "expression": "lower(name) = 'x'", "expect": "accept", "type": "Bool"},
+    {"name": "declared function result type", "expression": "lower(name)", "expect": "accept", "type": "Str"},
+    {"name": "bare int field has Int type", "expression": "score", "expect": "accept", "type": "Int"},
+    {"name": "bare float field has Float type", "expression": "ratio", "expect": "accept", "type": "Float"},
+    {"name": "surrounding whitespace", "expression": "   score > 1   ", "expect": "accept", "type": "Bool"},
+    {"name": "tabs between tokens", "expression": "score\t>\t1", "expect": "accept", "type": "Bool"},
+    {"name": "unknown field", "expression": "missing > 5", "expect": "reject", "error": "unknown_field", "semantic": true},
+    {"name": "unknown nested field", "expression": "meta.missing > 5", "expect": "reject", "error": "unknown_field", "semantic": true},
+    {"name": "empty expression", "expression": "", "expect": "reject", "error": "syntax", "xfail": {"python": "parser raises IndexError instead of RuleParseError at end of input"}},
+    {"name": "unclosed parenthesis", "expression": "(score > 1", "expect": "reject", "error": "syntax"},
+    {"name": "dangling operator", "expression": "score >", "expect": "reject", "error": "syntax", "xfail": {"python": "parser raises IndexError instead of RuleParseError at end of input"}},
+    {"name": "leading operator", "expression": "> score", "expect": "reject", "error": "syntax"},
+    {"name": "two operands no operator", "expression": "score name", "expect": "reject", "error": "syntax"},
+    {"name": "double quoted string", "expression": "name = \"bob\"", "expect": "reject", "error": "syntax"},
+    {"name": "unterminated string", "expression": "name = 'bob", "expect": "reject", "error": "syntax"},
+    {"name": "unknown symbol", "expression": "score ^ 1", "expect": "reject", "error": "syntax"},
+    {"name": "unclosed list", "expression": "name in ['a', 'b'", "expect": "reject", "error": "syntax", "xfail": {"python": "parser raises IndexError instead of RuleParseError at end of input"}},
+    {"name": "unclosed call", "expression": "lower(name = 'x'", "expect": "reject", "error": "syntax", "xfail": {"python": "parser raises IndexError instead of RuleParseError at end of input"}},
+    {"name": "undeclared function", "expression": "f(score) = 1", "expect": "reject", "error": "unknown_function", "semantic": true, "xfail": {"python": "parser accepts any identifier( as a call; ADR 005 consequence 2"}},
+    {"name": "undeclared zero-arg function", "expression": "version() = 'x'", "expect": "reject", "error": "unknown_function", "semantic": true, "xfail": {"python": "parser accepts any identifier( as a call; ADR 005 consequence 2"}},
+    {"name": "str field compared to int", "expression": "name = 5", "expect": "reject", "error": "type_mismatch", "semantic": true, "xfail": {"python": "built-in comparisons are not type-checked; ADR 005 consequence 2"}},
+    {"name": "int field compared to str", "expression": "score > 'abc'", "expect": "reject", "error": "type_mismatch", "semantic": true, "xfail": {"python": "built-in comparisons are not type-checked; ADR 005 consequence 2"}},
+    {"name": "contains on int field", "expression": "score contains 'x'", "expect": "reject", "error": "type_mismatch", "semantic": true, "xfail": {"python": "built-in comparisons are not type-checked; ADR 005 consequence 2"}},
+    {"name": "and over non-bool", "expression": "score and name", "expect": "reject", "error": "type_mismatch", "semantic": true, "xfail": {"python": "built-in comparisons are not type-checked; ADR 005 consequence 2"}},
+    {"name": "excessive nesting", "expression": "@deep:500", "expect": "reject", "error": "depth_exceeded", "semantic": true, "xfail": {"python": "no depth limit, raises RecursionError; ADR 005 consequence 2"}},
+    {"name": "int field compared to float literal", "expression": "score > 0.5", "expect": "accept", "type": "Bool"},
+    {"name": "float field compared to int literal", "expression": "ratio = 1", "expect": "accept", "type": "Bool"},
+    {"name": "int field in mixed numeric list", "expression": "score in [1, 2.5]", "expect": "accept", "type": "Bool"},
+    {"name": "literal on the left", "expression": "5 < score", "expect": "accept", "type": "Bool"},
+    {"name": "double negation", "expression": "not not active", "expect": "accept", "type": "Bool"},
+    {"name": "comparisons chain to the left", "expression": "score > 1 = true", "expect": "accept", "type": "Bool"},
+    {"name": "not directly before a parenthesis", "expression": "not(active)", "expect": "accept", "type": "Bool"},
+    {"name": "keyword operator between parentheses without spaces", "expression": "(active)and(score > 1)", "expect": "accept", "type": "Bool"},
+    {"name": "not before a name that starts with in", "expression": "not internal", "expect": "accept", "type": "Bool", "xfail": {"python": "the tokenizer reads the \"not in\" at the start of \"not internal\" as the not in operator", "go": "the tokenizer reads the \"not in\" at the start of \"not internal\" as the not in operator", "typescript": "the tokenizer reads the \"not in\" at the start of \"not internal\" as the not in operator"}},
+    {"name": "int literal at the top of the Int range", "expression": "score = 9223372036854775807", "expect": "accept", "type": "Bool"},
+    {"name": "expression at the length limit", "expression": "@long:10000", "expect": "accept", "type": "Bool"},
+    {"name": "expression at the depth limit", "expression": "@deep:100", "expect": "accept", "type": "Bool", "xfail": {"go": "counts parser recursion, not the nesting depth SPEC.md defines, so it rejects 100 levels", "typescript": "counts parser recursion, not the nesting depth SPEC.md defines, so it rejects 100 levels"}},
+    {"name": "keywords are case-sensitive", "expression": "score > 1 AND active", "expect": "reject", "error": "syntax"},
+    {"name": "line break between tokens", "expression": "score > 1\nand active", "expect": "reject", "error": "syntax"},
+    {"name": "float without a leading digit", "expression": "ratio > .5", "expect": "reject", "error": "syntax"},
+    {"name": "float with an exponent", "expression": "ratio > 1e3", "expect": "reject", "error": "syntax"},
+    {"name": "reserved word as an operand", "expression": "contains = 'x'", "expect": "reject", "error": "syntax", "xfail": {"go": "treats a reserved word in operand position as a field name and reports unknown_field", "typescript": "treats a reserved word in operand position as a field name and reports unknown_field"}},
+    {"name": "space between function name and parenthesis", "expression": "lower (name) = 'x'", "expect": "reject", "error": "syntax", "xfail": {"python": "the tokenizer skips the space, so the call parses", "go": "the tokenizer skips the space, so the call parses", "typescript": "the tokenizer skips the space, so the call parses"}},
+    {"name": "spaces inside a field path", "expression": "meta . tier = 2", "expect": "reject", "error": "syntax", "xfail": {"python": "the tokenizer skips the spaces, so the path parses", "go": "the tokenizer skips the spaces, so the path parses", "typescript": "the tokenizer skips the spaces, so the path parses"}},
+    {"name": "list literal without commas", "expression": "name in ['a' 'b']", "expect": "reject", "error": "syntax", "xfail": {"python": "commas between list elements are optional in its parser", "go": "commas between list elements are optional in its parser", "typescript": "commas between list elements are optional in its parser"}},
+    {"name": "not as the operand of a comparison", "expression": "active = not active", "expect": "reject", "error": "syntax", "xfail": {"python": "its Pratt parser accepts a prefix operator in any operand position", "go": "its Pratt parser accepts a prefix operator in any operand position", "typescript": "its Pratt parser accepts a prefix operator in any operand position"}},
+    {"name": "syntax error is reported before an unknown field", "expression": "missing = 1 1", "expect": "reject", "error": "syntax", "xfail": {"go": "reports unknown_field for the first token before it reaches the syntax error", "typescript": "reports unknown_field for the first token before it reaches the syntax error"}},
+    {"name": "int literal beyond the Int range", "expression": "score = 9223372036854775808", "expect": "reject", "error": "syntax", "semantic": true, "xfail": {"python": "accepts integers of any size", "typescript": "reads the literal as a JavaScript number and accepts it, rounded"}},
+    {"name": "membership in a list field", "expression": "'a' in tags", "expect": "reject", "error": "type_mismatch", "semantic": true, "xfail": {"python": "accepts any right operand for in; ADR 005 consequence 2"}},
+    {"name": "list literal compared with =", "expression": "tags = ['a']", "expect": "reject", "error": "type_mismatch", "semantic": true, "xfail": {"python": "built-in comparisons are not type-checked; ADR 005 consequence 2", "go": "accepts = between two lists", "typescript": "accepts = between two lists"}},
+    {"name": "list elements of mixed types", "expression": "name in ['a', 1]", "expect": "reject", "error": "type_mismatch", "semantic": true, "xfail": {"python": "built-in comparisons are not type-checked; ADR 005 consequence 2", "go": "checks only the first list element", "typescript": "checks only the first list element"}},
+    {"name": "ordering between Bool values", "expression": "active > false", "expect": "reject", "error": "type_mismatch", "semantic": true, "xfail": {"python": "built-in comparisons are not type-checked; ADR 005 consequence 2"}},
+    {"name": "struct value compared to int", "expression": "meta = 1", "expect": "reject", "error": "type_mismatch", "semantic": true, "xfail": {"python": "built-in comparisons are not type-checked; ADR 005 consequence 2"}},
+    {"name": "bare list field as the whole expression", "expression": "tags", "expect": "reject", "error": "type_mismatch", "semantic": true, "xfail": {"python": "accepts a list-typed result", "go": "accepts a list-typed result", "typescript": "accepts a list-typed result"}},
+    {"name": "too many function arguments", "expression": "lower(name, name) = 'x'", "expect": "reject", "error": "type_mismatch", "semantic": true, "xfail": {"python": "function calls are not checked against their declarations"}},
+    {"name": "function argument of the wrong type", "expression": "lower(score) = 'x'", "expect": "reject", "error": "type_mismatch", "semantic": true, "xfail": {"python": "function calls are not checked against their declarations"}},
+    {"name": "expression over the length limit", "expression": "@long:10001", "expect": "reject", "error": "length_exceeded", "semantic": true, "xfail": {"python": "no length limit", "go": "reports the length limit as syntax, not length_exceeded", "typescript": "reports the length limit as syntax, not length_exceeded"}},
+    {"name": "expression over the depth limit", "expression": "@deep:101", "expect": "reject", "error": "depth_exceeded", "semantic": true, "xfail": {"python": "no depth limit; ADR 005 consequence 2"}}
   ]
 }

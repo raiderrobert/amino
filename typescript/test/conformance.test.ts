@@ -1,13 +1,15 @@
 /**
- * Runs ../spec/conformance against this implementation. Cases whose xfail
- * reason starts with "typescript:" are expected failures here; other hosts'
- * reasons are ignored and the case must pass.
+ * Runs ../spec/conformance against this implementation. Cases whose xfail map
+ * has a "typescript" entry are expected failures here; other hosts' entries
+ * are ignored and the case must pass.
  */
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { isAminoError, loadSchema, type Options } from "../src/index.js";
+
+type XFail = Partial<Record<"python" | "go" | "typescript", string>>;
 
 const CORPUS = join(__dirname, "..", "..", "spec", "conformance");
 
@@ -17,7 +19,7 @@ interface ParseCase {
   expect: "accept" | "reject";
   type?: string;
   error?: string;
-  xfail?: string;
+  xfail?: XFail;
 }
 interface ParseFile {
   schema: string;
@@ -27,7 +29,17 @@ interface ParseFile {
 interface EvalCase {
   expression: string;
   matches: number[];
-  xfail?: string;
+  xfail?: XFail;
+}
+interface SchemaCase {
+  name: string;
+  schema: string;
+  expect: "accept" | "reject";
+  error?: string;
+  xfail?: XFail;
+}
+interface SchemaFile {
+  cases: SchemaCase[];
 }
 interface EvalFile {
   schema: string;
@@ -52,17 +64,21 @@ function expandMacro(expr: string): string {
     const n = Number(expr.slice("@deep:".length));
     return "(".repeat(n) + "score > 1" + ")".repeat(n);
   }
+  if (expr.startsWith("@long:")) {
+    const n = Number(expr.slice("@long:".length));
+    return "score > 1" + " ".repeat(n - "score > 1".length);
+  }
   return expr;
 }
 
-const ours = (reason: string | undefined): boolean => reason?.startsWith("typescript:") ?? false;
-
 /** Runs a check; under an xfail for this host, a pass is an error and a failure is expected. */
-function guarded(xfail: string | undefined, check: () => void): void {
-  if (!ours(xfail)) {
+function guarded(xfails: XFail | undefined, check: () => void): void {
+  const reason = xfails?.typescript;
+  if (reason === undefined) {
     check();
     return;
   }
+  const xfail = `typescript: ${reason}`;
   let failed = false;
   try {
     check();
@@ -116,6 +132,35 @@ describe("conformance: eval", () => {
               .map((r) => r.id as number)
               .sort((a, b) => a - b);
             expect(got).toEqual(c.matches);
+          });
+        });
+      }
+    });
+  }
+});
+
+describe("conformance: schema", () => {
+  const paths = files("schema");
+  expect(paths.length).toBeGreaterThan(0);
+  for (const path of paths) {
+    const f = load<SchemaFile>(path);
+    describe(path.split("/").pop() as string, () => {
+      for (const c of f.cases) {
+        it(c.name, () => {
+          guarded(c.xfail, () => {
+            let error: unknown;
+            try {
+              loadSchema(c.schema);
+            } catch (e) {
+              error = e;
+            }
+            if (c.expect === "accept") {
+              if (error !== undefined) throw new Error(`expected accept, got ${String(error)}`);
+            } else {
+              if (error === undefined) throw new Error(`expected reject with ${c.error}, got accept`);
+              expect(isAminoError(error)).toBe(true);
+              expect(isAminoError(error) ? error.code : undefined).toBe(c.error);
+            }
           });
         });
       }

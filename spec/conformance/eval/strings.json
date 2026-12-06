@@ -1,0 +1,18 @@
+{
+  "schema": "id: Int\nname: Str\ncode: Str {maxLength: 1}",
+  "records": [
+    {"id": 1, "name": "a", "code": "a"},
+    {"id": 2, "name": "B", "code": "b"},
+    {"id": 3, "name": "�", "code": "�"},
+    {"id": 4, "name": "😀", "code": "😀"},
+    {"id": 5, "name": "é", "code": "é"}
+  ],
+  "cases": [
+    {"expression": "name < 'a'", "matches": [2]},
+    {"expression": "name > 'z'", "matches": [3, 4, 5]},
+    {"expression": "name > '�'", "matches": [4], "xfail": {"typescript": "compares strings by UTF-16 code unit, not by code point"}},
+    {"expression": "name < '😀'", "matches": [1, 2, 3, 5], "xfail": {"typescript": "compares strings by UTF-16 code unit, not by code point"}},
+    {"expression": "code = '😀'", "matches": [4]},
+    {"expression": "name contains '😀'", "matches": [4]}
+  ]
+}

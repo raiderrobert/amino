@@ -13,9 +13,9 @@ import (
 	amino "github.com/raiderrobert/amino/go"
 )
 
-// The corpus in ../spec/conformance is the specification. Cases whose xfail
-// reason starts with "go:" are expected failures for this host; xfail reasons
-// for other hosts are ignored and the case is required to pass here.
+// The corpus in ../spec/conformance is the executable half of spec/SPEC.md.
+// Cases whose xfail map has a "go" entry are expected failures for this host;
+// entries for other hosts are ignored and the case is required to pass here.
 
 const corpusDir = "../spec/conformance"
 
@@ -26,12 +26,24 @@ type parseFile struct {
 }
 
 type parseCase struct {
-	Name       string `json:"name"`
-	Expression string `json:"expression"`
-	Expect     string `json:"expect"`
-	Type       string `json:"type"`
-	Error      string `json:"error"`
-	XFail      string `json:"xfail"`
+	Name       string            `json:"name"`
+	Expression string            `json:"expression"`
+	Expect     string            `json:"expect"`
+	Type       string            `json:"type"`
+	Error      string            `json:"error"`
+	XFail      map[string]string `json:"xfail"`
+}
+
+type schemaFile struct {
+	Cases []schemaCase `json:"cases"`
+}
+
+type schemaCase struct {
+	Name   string            `json:"name"`
+	Schema string            `json:"schema"`
+	Expect string            `json:"expect"`
+	Error  string            `json:"error"`
+	XFail  map[string]string `json:"xfail"`
 }
 
 type evalFile struct {
@@ -41,12 +53,15 @@ type evalFile struct {
 }
 
 type evalCase struct {
-	Expression string  `json:"expression"`
-	Matches    []int64 `json:"matches"`
-	XFail      string  `json:"xfail"`
+	Expression string            `json:"expression"`
+	Matches    []int64           `json:"matches"`
+	XFail      map[string]string `json:"xfail"`
 }
 
-func xfailForGo(reason string) bool { return strings.HasPrefix(reason, "go:") }
+func xfailForGo(xfail map[string]string) (string, bool) {
+	reason, ok := xfail["go"]
+	return "go: " + reason, ok
+}
 
 func loadJSON(t *testing.T, path string, into any) {
 	t.Helper()
@@ -95,6 +110,13 @@ func expandMacro(expr string) string {
 		}
 		return strings.Repeat("(", n) + "score > 1" + strings.Repeat(")", n)
 	}
+	if strings.HasPrefix(expr, "@long:") {
+		n := 0
+		for _, ch := range expr[len("@long:"):] {
+			n = n*10 + int(ch-'0')
+		}
+		return "score > 1" + strings.Repeat(" ", n-len("score > 1"))
+	}
 	return expr
 }
 
@@ -138,11 +160,11 @@ func TestConformanceParse(t *testing.T) {
 				default:
 					t.Fatalf("bad expect %q", c.Expect)
 				}
-				if xfailForGo(c.XFail) {
+				if reason, ok := xfailForGo(c.XFail); ok {
 					if failure == "" {
-						t.Fatalf("marked xfail for go but passed; remove the marker: %s", c.XFail)
+						t.Fatalf("marked xfail for go but passed; remove the marker: %s", reason)
 					}
-					t.Skipf("expected failure: %s", c.XFail)
+					t.Skipf("expected failure: %s", reason)
 				}
 				if failure != "" {
 					t.Fatal(failure)
@@ -208,11 +230,55 @@ func TestConformanceEval(t *testing.T) {
 						}
 					}
 				}
-				if xfailForGo(c.XFail) {
+				if reason, ok := xfailForGo(c.XFail); ok {
 					if failure == "" {
-						t.Fatalf("marked xfail for go but passed; remove the marker: %s", c.XFail)
+						t.Fatalf("marked xfail for go but passed; remove the marker: %s", reason)
 					}
-					t.Skipf("expected failure: %s", c.XFail)
+					t.Skipf("expected failure: %s", reason)
+				}
+				if failure != "" {
+					t.Fatal(failure)
+				}
+			})
+		}
+	}
+}
+
+func TestConformanceSchema(t *testing.T) {
+	files, _ := filepath.Glob(filepath.Join(corpusDir, "schema", "*.json"))
+	if len(files) == 0 {
+		t.Fatal("no schema corpus files found")
+	}
+	for _, path := range files {
+		var f schemaFile
+		loadJSON(t, path, &f)
+		for _, c := range f.Cases {
+			c := c
+			t.Run(filepath.Base(path)+"/"+c.Name, func(t *testing.T) {
+				_, err := amino.LoadSchema(c.Schema)
+				var failure string
+				switch c.Expect {
+				case "accept":
+					if err != nil {
+						failure = "expected accept, got " + err.Error()
+					}
+				case "reject":
+					var ae *amino.Error
+					if err == nil {
+						failure = "expected reject with " + c.Error + ", got accept"
+					} else if !errors.As(err, &ae) {
+						failure = "expected *amino.Error, got " + err.Error()
+					} else if string(ae.Code) != c.Error {
+						failure = "expected code " + c.Error + ", got " + string(ae.Code)
+					}
+				default:
+					t.Fatalf("bad expect %q", c.Expect)
+				}
+				if reason, ok := xfailForGo(c.XFail); ok {
+					if failure == "" {
+						t.Fatalf("marked xfail for go but passed; remove the marker: %s", reason)
+					}
+					t.Skipf("expected failure: %s", reason)
 				}
 				if failure != "" {
 					t.Fatal(failure)
