@@ -16,7 +16,7 @@ So the answer to "what does this expression mean?" was, in the end, whatever Pyt
 
 Robert's direction, 2026-12-06: the spec is the target, outside any programming language, with compliance checked against the grammar. A PEG grammar is acceptable; ABNF is not required. Rust should become the reference implementation, and the specification outranks it.
 
-The first draft of the specification was reviewed by three models on 2026-12-06: Astra (portability and precision), Fable (language design), and Neon (readability and decision readiness). Their recommendations are shown beside each choice below. A Rust core spike (draft PR #28) implemented the draft and listed the places it found ambiguous; the ones the reviews had not covered are rules R18 and R19.
+The first draft of the specification was reviewed by three models on 2026-12-06: Astra (portability and precision), Fable (language design), and Neon (readability and decision readiness). Their recommendations are shown beside each choice below. A Rust core spike (draft PR #28) implemented the draft and listed the places it found ambiguous; the ones the reviews had not covered are rules R18 and R19. A second round of the same three reviews, at 8169dcb, found the gaps closed by rules R20 to R23.
 
 ## Decisions
 
@@ -112,6 +112,10 @@ These are not among the choices Robert signed off on. They close gaps the review
 | R17 | A schema is validated against a fixed set of custom types, and is not reported valid before that set is fixed (§5.7). | Neon P0-2; Astra P2 | Proposed |
 | R18 | A group, list literal, or argument list covers only the text between its brackets, so `f()` adds no depth; the right operand of `in` may be a parenthesized list literal (§6.6, §7.3). | Rust spike (PR #28) | Proposed |
 | R19 | Implementation limits: at least 32 levels of nested `List[...]` types and list literals in schema text, I-Regexp quantifier bounds up to 1,000, and a host may refuse configured limits above 1,000 levels or 1,000,000 octets (§5.11, §6.6). | Rust spike (PR #28) | Proposed |
+| R20 | `not` has no associativity and repeats freely; the non-chaining rule covers infix and postfix operators; the presence tests do not count in the registration conflict rule, so custom infix operators at binding power 40 stay valid; a custom token registered twice must keep one binding power and associativity (§6.3, §6.4, §6.5). | Neon re-check P1; Astra re-check P1-1; Fable re-check P2-1, P2-2 | Proposed |
+| R21 | A list element that conforms to more than one member of a union takes its value under the first member in the order written, in records and at function arguments, so `List[Int\|Float]` keeps integers exact and `List[Float\|Int]` rounds them (§8.2, §9.5). | Astra re-check P1-2 | Proposed |
+| R22 | A corpus run fixes the SQL configuration: leaf fields map to columns, struct and list fields have none, and no function is configured for SQL. Cases marked `sql: "unsupported"`, and every `reject` case, must fail to compile; a host that cannot load a file's schema fails that file (§10.5). | Astra re-check P1-3 | Proposed |
+| R23 | A function configured for SQL must never raise an error for argument values that conforming records can supply, and returns NULL where the in-process implementation fails, so one failing row cannot abort the rows owed for the others (§10.4). | Astra re-check P1-4 | Proposed |
 
 ## Consequences
 
@@ -119,6 +123,7 @@ These are not among the choices Robert signed off on. They close gaps the review
 - The corpus gains schema cases, custom operator cases, missing-value, numeric, string, and test-function eval cases, and cases for every choice above. The `xfail` field is a map from host, or host and SQL target, to reason.
 - Python's errors carry classes, not codes, so its runner cannot tell `syntax` from `unknown_field`: both are `RuleParseError`. SPEC.md §11 requires a readable code; until Python has one, its passes on those cases are weaker than the other hosts'.
 - No host reports outcomes yet (§9.7), so the corpus's `unknown` and `error` lists are checked by no runner. They are there for the first host that does.
+- Text that JSON cannot carry, an unpaired surrogate or bytes that are not UTF-8, lives in `parse/non-scalar.json` and `eval/non-scalar.json` as UTF-16 code units and UTF-8 bytes, so every other corpus file loads with Go's and Rust's standard JSON libraries.
 - The Go and TypeScript hosts, written against the corpus, now carry `xfail` markers for the choices above and for bugs the new cases found, such as `not internal` failing to parse in all three hosts and the Postgres target binding `contains` parameters in the wrong order.
 
 ## Open Questions

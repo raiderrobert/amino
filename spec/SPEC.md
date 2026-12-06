@@ -407,13 +407,13 @@ The built-in operators, their binding powers, fixity, and associativity are give
 |---|---|---|---|
 | 10 | `or` | infix | left |
 | 20 | `and` | infix | left |
-| 30 | `not` | prefix | none |
+| 30 | `not` | prefix | — |
 | 40 | `=`, `!=`, `<`, `>`, `<=`, `>=`, `in`, `not in`, `contains` | infix | none |
 | 40 | `is missing`, `is not missing` | postfix | none |
 
 A higher binding power binds tighter. `not in` is one operator written as two keywords separated by whitespace. The two presence tests are described in §6.7.
 
-An operator with associativity `none` does not chain: an operand of a non-associative operator cannot itself be an unparenthesized application of an operator at the same binding power.
+An infix or postfix operator with associativity `none` does not chain: its operand cannot itself be an unparenthesized infix or postfix application at the same binding power. A prefix operator has no associativity and repeats freely: `not not active` is valid.
 
 Consequences of the table, each also a consequence of `rules.peg`:
 
@@ -442,7 +442,7 @@ An engine's preset decides which built-in operators are enabled:
 | `minimal` | `and`, `or`, `not` |
 | an explicit list of operator tokens | the listed tokens, plus `and`, `or`, and `not` |
 
-The presence tests (§6.7) are enabled under every preset. In an explicit list, `not in` is its own entry; listing `in` does not enable it. A host MUST reject a list that names a token that is not a built-in operator; the error code is host-defined (§11).
+The presence tests (§6.7) are enabled under every preset. They are not operator tokens, so an explicit list does not name them. In an explicit list, `not in` is its own entry; listing `in` does not enable it. A host MUST reject a list that names a token that is not a built-in operator, including `is missing`; the error code is host-defined (§11).
 
 A preset does not change the grammar. Every built-in operator token remains in the grammar under every preset, and the reserved words of §4.3 remain reserved. A preset disables only the built-in definition of a token; a custom definition registered for the same token stays enabled (§6.5). An expression validator MUST reject an expression that applies a token with no enabled definition with `unknown_operator`.
 
@@ -472,12 +472,14 @@ A host MUST reject a registration with `operator_conflict` if:
 1. its token is a reserved word that is not a built-in operator token, or is `is`;
 2. its token is a built-in operator token, and its fixity, binding power, or associativity differs from the built-in operator with that token;
 3. its fixity is neither `infix` nor `prefix`;
-4. another operator in the engine has the same binding power but a different fixity, or the same binding power and fixity but a different associativity;
-5. another definition for the same token and fixity has the same input types.
+4. another infix or prefix operator in the engine has the same binding power but a different fixity, or the same binding power and fixity but a different associativity;
+5. another definition for the same token and fixity has the same input types, or a different binding power or associativity.
+
+The presence tests are not counted in rule 4: they are postfix forms that §6.7 places at the comparison level, and they do not conflict with custom infix operators at binding power 40.
 
 A registration whose token and fixity match a built-in operator, with the same binding power and associativity, is an overload of that operator (§7.5) and does not change the grammar. Since the built-in operators at binding power 40 have associativity `none`, a custom infix operator at binding power 40 has it too.
 
-An engine's grammar is derived from the set of operators made of every built-in operator in §6.3 and every custom operator. Let b1 < b2 < … < bn be the distinct binding powers in that set. The derived grammar is `rules.peg` with the rules `expression`, `or_expr`, `and_expr`, `not_expr`, `cmp_expr`, and `cmp_op` replaced by:
+An engine's grammar is derived from the set of operators made of every infix and prefix built-in operator in §6.3 and every custom operator; the presence tests enter only through the `presence` alternative below. Let b1 < b2 < … < bn be the distinct binding powers in that set. The derived grammar is `rules.peg` with the rules `expression`, `or_expr`, `and_expr`, `not_expr`, `cmp_expr`, and `cmp_op` replaced by:
 
 ```
 expression  <- s level_1 s eof
@@ -642,11 +644,11 @@ A value conforms to a type when:
 | `Float` | a number whose nearest IEEE 754 binary64 value, rounding ties to even, is finite | that binary64 value |
 | `Str` | a string that is a sequence of Unicode scalar values | that string |
 | `Bool` | `true` or `false` | that boolean |
-| List `List[U1\|…\|Un]` | an array in which every element conforms to some Ui; a null element conforms only to an optional Ui | the array of element values |
+| List `List[U1\|…\|Un]` | an array in which every element conforms to some Ui; a null element conforms only to an optional Ui | the array of element values, each the value under the first Ui, in the order written, that it conforms to |
 | Struct `S` | an object (§8.4 says when its fields conform) | the object |
 | Custom type | a value conforming to the base type, which the custom type's validator accepts | the base type's value |
 
-So `5.0` conforms to `Int` with the value 5, and `5` conforms to `Float` with the value 5.0. `5.5` does not conform to `Int`, `'5'` conforms to neither, and the JSON number `9007199254740993` given for a `Float` field has the value 9007199254740992.0. A number too large for binary64, such as `1e400`, does not conform to `Float`.
+So `5.0` conforms to `Int` with the value 5, and `5` conforms to `Float` with the value 5.0. `5.5` does not conform to `Int`, `'5'` conforms to neither, and the JSON number `9007199254740993` given for a `Float` field has the value 9007199254740992.0. A number too large for binary64, such as `1e400`, does not conform to `Float`. In a list whose element type is a union, an element takes the value of the first member it conforms to: in `List[Int|Float]` the element `9007199254740993` keeps that value, and in `List[Float|Int]` it becomes 9007199254740992.0, so a `unique` constraint can hold for one and fail for the other.
 
 A value of a field conforms when it conforms to the field's type and every constraint on the field holds (§8.3).
 
@@ -735,7 +737,7 @@ An evaluator evaluates a function call as follows:
 1. Evaluate the arguments.
 2. If an argument is error, the call is error, and the evaluator MUST NOT invoke the implementation.
 3. If an argument is unknown and its parameter is required, the call is unknown, and the evaluator MUST NOT invoke the implementation.
-4. Otherwise, convert each argument to its parameter's declared type: an `Int` value passed as `Float` becomes the nearest binary64 value, rounding ties to even. If a converted value does not conform to the parameter's type (§8.2, without constraints), including a value its custom type's validator rejects, the call is error and the evaluator MUST NOT invoke the implementation.
+4. Otherwise, convert each argument to its parameter's declared type: an `Int` value passed as `Float` becomes the nearest binary64 value, rounding ties to even, and an element passed to a list parameter with a union element type takes the value under the first member, in the order written, that it conforms to, as in §8.2. If a converted value does not conform to the parameter's type (§8.2, without constraints), including a value its custom type's validator rejects, the call is error and the evaluator MUST NOT invoke the implementation.
 5. Invoke the implementation with the converted values, passing null for each optional parameter whose argument is unknown or omitted. The implementation therefore receives, for each parameter, either null for an optional parameter or a value of the parameter's declared type.
 6. If the implementation returns null and the result type is optional, the call is unknown. If it returns a value that conforms to the result type (§8.2, without constraints), the call has that value.
 7. Otherwise the call is error: when the implementation fails, when the engine has no implementation for the function, when it returns null for a required result type, or when it returns a non-conforming value.
@@ -810,13 +812,18 @@ Note: these requirements have costs in some databases. In Postgres, a comparison
 
 A SQL target MUST raise `unsupported` rather than produce an approximation when it cannot satisfy §10.1 for an expression, including for: a field path with no column; a presence test on a struct-typed field with no column; a custom operator for which the target has no rendering; a list literal anywhere other than the right operand of `in` or `not in`; an expression whose result type is not `Bool`; and a call to a function the developer has not configured as available in SQL.
 
-A developer configures a function as available in SQL by mapping it to a database function, in the same way as a column mapping. §10.1 holds for a call to it only when the database function behaves as the in-process implementation does under §9.5: it returns NULL when a required argument is NULL; it accepts NULL for an omitted optional argument; it returns the same value for the same arguments; and it does not raise an error for arguments the in-process implementation accepts. A target cannot check these properties; configuring the function asserts them.
+A developer configures a function as available in SQL by mapping it to a database function, in the same way as a column mapping. §10.1 holds for a call to it only when the database function behaves as the in-process implementation does under §9.5: it returns NULL when a required argument is NULL; it accepts NULL for an omitted optional argument; it returns the same value for the same arguments; and it never raises an error for any argument values that conforming records can supply, returning NULL where the in-process implementation fails. A target cannot check these properties; configuring the function asserts them.
 
-Note: a database function that raises an error usually aborts the whole query, where an evaluator gives that record the outcome error. §10.1 excludes records whose outcome is error for this reason.
+Rationale: a database function that raises an error usually aborts the whole query, and the rows owed for every other record are lost with it. Requiring NULL where the in-process implementation fails keeps one failing record from changing the result for the rest; that record's outcome is error in process and unknown in SQL, and neither matches.
 
 ### 10.5 Corpus runs
 
-A SQL target runs every eval case of the corpus, except cases with a `reject` field and files that declare test functions, against a table of each file's conforming records, and compares the rows it selects with the case's `matches`, leaving out the records the file lists as non-conforming. A case whose `xfail` map names the host and the target, as in `python/postgres`, is an expected failure for that target.
+A SQL target runs every eval case of the corpus. In a corpus run, each leaf field path of primitive or custom type maps to a column, struct and list fields have no column of their own, and no function is configured for SQL. So:
+
+- a case with `"sql": "unsupported"`, and a case with a `reject` field, MUST fail to compile with `unsupported`;
+- every other case MUST compile, and the rows it selects from a table of the file's conforming records MUST be the case's `matches`, leaving out the records the file lists as non-conforming.
+
+A target whose host cannot load a file's schema fails that file's cases. A case whose `xfail` map names the host and the target, as in `python/postgres`, is an expected failure for that target.
 
 ## 11. Error codes
 
@@ -921,7 +928,7 @@ This section is non-normative. It summarizes where the hosts disagree with this 
 | Schema grammar (§5) | type names only inside `List[...]`, no space before `\|`; no `?` on parameters or results; no list results; several declarations per line; optional commas in constraints; reserved words accepted as names | same, except `?` on parameters and results works | same as Go |
 | Schema validation (§5.6, §5.8) | constraint keys, kinds, and patterns unchecked; cycles through lists, structs named like primitives or reserved type names accepted | same, and optional parameter order unchecked | same as Go |
 | Error codes (§11) | error classes only, so the corpus runner maps each code to a class and cannot tell `syntax` from `unknown_field`; `decision_validation` is not yet `record_validation` | conforms, except `decision_validation` | same as Go |
-| SQL targets (§10) | Postgres: `contains` binds its parameters in the wrong order when both operands are literals, and compares `bigint` with `double precision` in floating point; both targets emit any declared function | not run against databases | no SQL targets |
+| SQL targets (§10) | Postgres: `contains` binds its parameters in the wrong order when both operands are literals, and compares `bigint` with `double precision` in floating point; both targets compile non-`Bool` expressions and emit any declared function | rows not yet compared against databases; both targets compile non-`Bool` expressions and emit any declared function | no SQL targets |
 
 ## 15. Open issues
 
