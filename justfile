@@ -19,8 +19,12 @@ tidy-go:
 tidy-ts:
     cd typescript && pnpm typecheck
 
-# Run every host's tests. Integration tests skip when the databases are down.
-test: test-python test-go test-ts
+# Run the grammar check and every host's tests. Integration tests skip when the databases are down.
+test: check-spec test-python test-go test-ts
+
+# Check the conformance corpus against the PEG grammars in spec/grammar/.
+check-spec:
+    uv run --locked --script scripts/check_grammar.py
 
 test-python: python::test
 
