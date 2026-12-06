@@ -14,76 +14,113 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  RUST_TOOLCHAIN: 1.100.1
+  RUST_MSRV: 1.88.0
   WASM_TOOLCHAIN: nightly-2026-12-06
   WASM_BINDGEN_VERSION: 0.2.130
   BINARYEN_VERSION: version_123
+  BINARYEN_SHA256: e959f2170af4c20c552e9de3a0253704d6a9d2766e8fdb88e4d6ac4bae9388fe
+  JUST_VERSION: 1.59.0
+  UV_VERSION: 0.13.13
+  NODE_VERSION: 24.23.0
+  PNPM_VERSION: 12.18.0
 
 jobs:
   spec:
     name: Grammar check
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-      - uses: taiki-e/install-action@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          tool: just
+          version: ${{ env.UV_VERSION }}
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: just@${{ env.JUST_VERSION }}
       - run: just check-spec
 
   rust:
     name: Rust core
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: rust
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
-          tool: just
+          tool: just@${{ env.JUST_VERSION }}
       - name: Format and lint
         run: just tidy
-      - name: Unit tests, conformance corpus, and grammar oracle
-        run: cargo test --release -p amino-core -- --nocapture
+      - name: Unit tests, conformance corpus, grammar oracle, and limits
+        run: cargo test --locked --release -p amino-core -- --nocapture
+
+  msrv:
+    name: Rust core on the minimum supported Rust
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: ${{ env.RUST_MSRV }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+          key: msrv
+      - run: cargo test --locked --release -p amino-core
+      - run: cargo check --locked -p amino-py
 
   wrappers:
     name: WebAssembly and Python bindings
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: rust
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: ${{ env.WASM_TOOLCHAIN }}
           targets: wasm32-unknown-unknown
           components: rust-src
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust
-      - uses: taiki-e/install-action@v2
+          key: wrappers
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
-          tool: just,wasm-bindgen@${{ env.WASM_BINDGEN_VERSION }}
+          tool: just@${{ env.JUST_VERSION }},wasm-bindgen@${{ env.WASM_BINDGEN_VERSION }}
       - name: Install wasm-opt
         run: |
-          curl -sSL "https://github.com/WebAssembly/binaryen/releases/download/${BINARYEN_VERSION}/binaryen-${BINARYEN_VERSION}-x86_64-linux.tar.gz" | tar xz -C "$RUNNER_TEMP"
+          archive="$RUNNER_TEMP/binaryen.tar.gz"
+          curl -sSLo "$archive" "https://github.com/WebAssembly/binaryen/releases/download/${BINARYEN_VERSION}/binaryen-${BINARYEN_VERSION}-x86_64-linux.tar.gz"
+          echo "${BINARYEN_SHA256}  $archive" | sha256sum --check
+          tar xzf "$archive" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/binaryen-${BINARYEN_VERSION}/bin" >> "$GITHUB_PATH"
-      - uses: astral-sh/setup-uv@v6
-      - uses: actions/setup-node@v4
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          node-version: 24
-      - uses: pnpm/action-setup@v4
+          version: ${{ env.UV_VERSION }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          version: 12.18.0
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: ${{ env.PNPM_VERSION }}
       - name: Build the bindings and compare them with the core
         env:
+          RUSTUP_TOOLCHAIN: ${{ env.RUST_TOOLCHAIN }}
           AMINO_WASM_TOOLCHAIN: ${{ env.WASM_TOOLCHAIN }}
         run: just wrappers
