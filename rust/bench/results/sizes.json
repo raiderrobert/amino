@@ -1,0 +1,7 @@
+{
+  "ts_host_bundle": {"raw": 24167, "gzip": 7505, "brotli": 6807},
+  "wasm_full": {"raw": 462375, "gzip": 192946, "brotli": 161233},
+  "wasm_full_js": {"raw": 7087, "gzip": 2664, "brotli": 2358},
+  "wasm_validator": {"raw": 103785, "gzip": 53874, "brotli": 47476},
+  "wasm_validator_js": {"raw": 4750, "gzip": 2181, "brotli": 1939}
+}

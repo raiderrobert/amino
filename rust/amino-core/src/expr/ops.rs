@@ -84,33 +84,30 @@ pub struct Level {
 /// Derives the grammar levels from an operator set, lowest binding power first, with each level's
 /// tokens ordered as SPEC.md §6.5 requires: symbols longest first, then keywords, `not in` before `in`.
 pub fn derive_levels(set: &[(Op, Fixity, u32)]) -> Vec<Level> {
-    let mut bps: Vec<u32> = set.iter().map(|(_, _, bp)| *bp).collect();
-    bps.sort_unstable();
-    bps.dedup();
+    let mut bps: Vec<u32> = Vec::new();
+    for (_, _, bp) in set {
+        if let Err(at) = bps.binary_search(bp) {
+            bps.insert(at, *bp);
+        }
+    }
     bps.into_iter()
         .map(|bp| {
-            let ops: Vec<&(Op, Fixity, u32)> = set.iter().filter(|(_, _, b)| *b == bp).collect();
-            let fixity = ops[0].1;
-            let mut tokens: Vec<(Token, Op)> = ops
-                .iter()
-                .map(|(op, _, _)| {
-                    let t = op.token();
-                    let tok = if *op == Op::NotIn {
-                        Token::NotIn
-                    } else if t.bytes().all(|b| b.is_ascii_alphabetic()) {
-                        Token::Keyword(t)
-                    } else {
-                        Token::Symbol(t)
-                    };
-                    (tok, *op)
-                })
-                .collect();
-            tokens.sort_by_key(|(tok, op)| match tok {
-                Token::Symbol(s) => (0, usize::MAX - s.len(), *op as usize),
-                Token::NotIn => (1, 0, 0),
-                Token::Keyword(_) => (2, 0, *op as usize),
-            });
-            Level { fixity, binding_power: bp, tokens }
+            let mut fixity = Fixity::InfixLeft;
+            let mut tokens: Vec<((u8, usize, usize), Token, Op)> = Vec::new();
+            for (op, fx, _) in set.iter().filter(|(_, _, b)| *b == bp) {
+                fixity = *fx;
+                let t = op.token();
+                let (key, tok) = if *op == Op::NotIn {
+                    ((1, 0, 0), Token::NotIn)
+                } else if t.bytes().all(|b| b.is_ascii_alphabetic()) {
+                    ((2, 0, *op as usize), Token::Keyword(t))
+                } else {
+                    ((0, usize::MAX - t.len(), *op as usize), Token::Symbol(t))
+                };
+                let at = tokens.partition_point(|(k, _, _)| *k <= key);
+                tokens.insert(at, (key, tok, *op));
+            }
+            Level { fixity, binding_power: bp, tokens: tokens.into_iter().map(|(_, t, o)| (t, o)).collect() }
         })
         .collect()
 }
@@ -135,7 +132,7 @@ impl Preset {
             let t = t.as_ref();
             match STANDARD.iter().find(|(op, _, _)| op.token() == t) {
                 Some((op, _, _)) => p.0 |= op.bit(),
-                None => return Err(Error::new(Code::Config, format!("{t:?} is not a built-in operator"))),
+                None => return Err(Error::new(Code::Config, format!("\"{t}\" is not a built-in operator"))),
             }
         }
         Ok(p)
@@ -146,7 +143,7 @@ impl Preset {
         match name {
             "standard" => Ok(Self::standard()),
             "minimal" => Ok(Self::minimal()),
-            _ => Err(Error::new(Code::Config, format!("unknown operator preset {name:?}"))),
+            _ => Err(Error::new(Code::Config, format!("unknown operator preset \"{name}\""))),
         }
     }
 

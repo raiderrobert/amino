@@ -1,0 +1,137 @@
+/**
+ * Compares the WebAssembly wrapper with the current TypeScript host on the same corpus inputs.
+ *
+ * Measures validate-as-you-type (every prefix of every corpus expression, as a user typing it), whole-expression
+ * validation, the length and depth limit cases, engine construction, and evaluation of the eval corpus.
+ * Writes results/ts.json.
+ *
+ * Usage: node bench_ts.mjs   (after `just build-wasm`; bundles the TypeScript host with esbuild)
+ */
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = join(here, "..", "..");
+const corpus = join(root, "spec", "conformance");
+const jsDir = join(here, "..", "amino-wasm", "js");
+mkdirSync(join(here, ".build"), { recursive: true });
+const hostBundle = join(here, ".build", "ts-host.mjs");
+execFileSync(join(jsDir, "node_modules", ".bin", "esbuild"), [
+  join(root, "typescript", "src", "index.ts"),
+  "--bundle",
+  "--format=esm",
+  "--platform=neutral",
+  `--outfile=${hostBundle}`,
+  "--log-level=warning",
+]);
+
+const host = await import(hostBundle);
+const wasm = await import(join(jsDir, "dist", "index.js"));
+const wasmBytes = readFileSync(join(jsDir, "pkg", "full", "amino_wasm_bg.wasm"));
+const t0 = performance.now();
+await wasm.init(wasmBytes);
+const wasmInitMs = performance.now() - t0;
+
+const load = (p) => JSON.parse(readFileSync(join(corpus, p), "utf8"));
+const parseDoc = load("parse/standard.json");
+const evalDocs = ["eval/basic.json", "eval/missing.json", "eval/strings.json", "eval/validation.json"].map(load);
+const typed = [
+  { schema: parseDoc.schema, exprs: parseDoc.cases.map((c) => c.expression).filter((e) => !e.startsWith("@")) },
+  { schema: evalDocs[0].schema, exprs: evalDocs[0].cases.map((c) => c.expression) },
+];
+
+const impls = {
+  "ts-host": {
+    engine: (schema) => new host.Engine(schema),
+    validate: (e, text) => e.validate(text),
+    compile: (e, text) => e.compile([{ id: "q", expr: text }]),
+    filter: (rule, records) => rule.eval(records).map((r) => r.matched.length === 1),
+  },
+  "rust-wasm": {
+    engine: (schema) => new wasm.Engine(schema),
+    validate: (e, text) => e.validate(text),
+    compile: (e, text) => e.compile(text),
+    filter: (rule, records) => rule.filter(records),
+  },
+};
+
+function timeLoop(fn, minMs = 300) {
+  let iters = 0;
+  const start = performance.now();
+  let now = start;
+  while (now - start < minMs) {
+    fn();
+    iters++;
+    now = performance.now();
+  }
+  return (now - start) / iters;
+}
+
+function percentile(sorted, p) {
+  return sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
+}
+
+const results = { node: process.version, wasmInitMs, implementations: {} };
+for (const [name, impl] of Object.entries(impls)) {
+  const engines = typed.map((t) => impl.engine(t.schema));
+  const prefixes = typed.flatMap((t, i) => t.exprs.flatMap((e) => [...e].map((_, k) => [i, [...e].slice(0, k + 1).join("")])));
+  const sweep = () => {
+    for (const [i, p] of prefixes) impl.validate(engines[i], p);
+  };
+  for (let w = 0; w < 20; w++) sweep();
+  const sweepMs = timeLoop(sweep, 1000);
+  const single = [];
+  for (let r = 0; r < 5; r++) {
+    for (const [i, p] of prefixes) {
+      const s = process.hrtime.bigint();
+      impl.validate(engines[i], p);
+      single.push(Number(process.hrtime.bigint() - s) / 1000);
+    }
+  }
+  single.sort((a, b) => a - b);
+  const whole = typed.flatMap((t, i) => t.exprs.map((e) => [i, e]));
+  const wholeMs = timeLoop(() => {
+    for (const [i, e] of whole) impl.validate(engines[i], e);
+  });
+  const long = "score > 1" + " ".repeat(10000 - 9);
+  const deep = "(".repeat(100) + "score > 1" + ")".repeat(100);
+  const longUs = timeLoop(() => impl.validate(engines[0], long)) * 1000;
+  const deepUs = timeLoop(() => impl.validate(engines[0], deep)) * 1000;
+  const constructUs = timeLoop(() => impl.engine(parseDoc.schema)) * 1000;
+
+  let evalPairs = 0;
+  const rules = [];
+  for (const doc of evalDocs) {
+    const e = impl.engine(doc.schema);
+    for (const c of doc.cases) {
+      rules.push([impl.compile(e, c.expression), doc.records]);
+      evalPairs += doc.records.length;
+    }
+  }
+  const evalMs = timeLoop(() => {
+    for (const [rule, records] of rules) impl.filter(rule, records);
+  });
+  const big = Array.from({ length: 100 }, () => evalDocs[0].records).flat();
+  const bigRule = impl.compile(impl.engine(evalDocs[0].schema), "score > 40 and active = true or name contains 'ob'");
+  const bigMs = timeLoop(() => impl.filter(bigRule, big));
+
+  results.implementations[name] = {
+    keystrokes: prefixes.length,
+    keystrokeMeanUs: (sweepMs * 1000) / prefixes.length,
+    keystrokeP50Us: percentile(single, 0.5),
+    keystrokeP99Us: percentile(single, 0.99),
+    keystrokeMaxUs: single[single.length - 1],
+    wholeExpressionMeanUs: (wholeMs * 1000) / whole.length,
+    long10000Us: longUs,
+    deep100Us: deepUs,
+    engineConstructUs: constructUs,
+    evalCorpusUsPerRecordExpression: (evalMs * 1000) / evalPairs,
+    eval1200RecordsMs: bigMs,
+  };
+}
+
+mkdirSync(join(here, "results"), { recursive: true });
+writeFileSync(join(here, "results", "ts.json"), JSON.stringify(results, null, 2) + "\n");
+console.log(JSON.stringify(results, null, 2));

@@ -20,6 +20,7 @@ pub mod error;
 #[cfg(feature = "eval")]
 pub mod eval;
 pub mod expr;
+pub mod index;
 pub mod iregexp;
 pub mod lex;
 pub mod literal;

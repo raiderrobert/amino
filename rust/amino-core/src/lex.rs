@@ -25,6 +25,7 @@ pub(crate) struct Cursor<'a> {
     pub depth: usize,
     pub max_depth: usize,
     pub range_errors: Vec<(usize, String)>,
+    ws_cache: (usize, usize),
 }
 
 #[inline]
@@ -50,7 +51,16 @@ pub fn is_name(s: &str) -> bool {
 
 impl<'a> Cursor<'a> {
     pub fn new(src: &'a str, max_depth: usize) -> Self {
-        Cursor { src, b: src.as_bytes(), pos: 0, furthest: 0, depth: 0, max_depth, range_errors: Vec::new() }
+        Cursor {
+            src,
+            b: src.as_bytes(),
+            pos: 0,
+            furthest: 0,
+            depth: 0,
+            max_depth,
+            range_errors: Vec::new(),
+            ws_cache: (usize::MAX, 0),
+        }
     }
 
     #[inline]
@@ -116,12 +126,17 @@ impl<'a> Cursor<'a> {
         }
     }
 
-    /// Rule `s`: `[ \t]*`.
+    /// Rule `s`: `[ \t]*`. Remembers the last run it skipped, because every precedence level tries `s` before an
+    /// operator at the same position.
     #[inline]
     pub fn ws(&mut self) {
-        while matches!(self.peek(), Some(b' ' | b'\t')) {
-            self.pos += 1;
+        if self.pos == self.ws_cache.0 {
+            self.pos = self.ws_cache.1;
+            return;
         }
+        let start = self.pos;
+        self.pos += self.b[start..].iter().take_while(|&&c| c == b' ' || c == b'\t').count();
+        self.ws_cache = (start, self.pos);
     }
 
     /// Rule `S`: `[ \t]+`.
@@ -333,7 +348,7 @@ impl<'a> Cursor<'a> {
         match self.src[at..].chars().next() {
             None => (at, "unexpected end of input".to_owned()),
             Some('\n') | Some('\r') => (at, "unexpected line break".to_owned()),
-            Some(c) => (at, format!("unexpected {c:?}")),
+            Some(c) => (at, format!("unexpected '{c}'")),
         }
     }
 }

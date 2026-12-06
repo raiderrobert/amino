@@ -1,0 +1,7 @@
+target/
+amino-wasm/js/pkg/
+amino-wasm/js/dist/
+node_modules/
+.venv/
+bench/results/raw/
+bench/.build/

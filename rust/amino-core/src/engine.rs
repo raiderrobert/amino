@@ -190,6 +190,12 @@ impl Engine {
         }
         Ok((rec, warnings))
     }
+
+    /// Validates records once for evaluation by many expressions. A record that fails strict validation is `None`.
+    #[cfg(feature = "eval")]
+    pub fn load(&self, records: &[Json]) -> Vec<Option<Record>> {
+        records.iter().map(|r| self.validate_record(r).ok().map(|(rec, _)| rec)).collect()
+    }
 }
 
 /// A compiled expression, ready to evaluate against validated records.
@@ -231,5 +237,10 @@ impl Compiled {
                 Err(_) => false,
             })
             .collect()
+    }
+
+    /// Reports whether the expression matches each record validated by [`Engine::load`]; `None` never matches.
+    pub fn filter_loaded(&self, records: &[Option<Record>]) -> Vec<bool> {
+        records.iter().map(|r| r.as_ref().is_some_and(|r| self.matches(r))).collect()
     }
 }

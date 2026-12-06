@@ -79,8 +79,14 @@ impl std::fmt::Debug for CustomType {
     }
 }
 
+#[cfg(feature = "eval")]
 fn str_validator(check: fn(&str) -> bool) -> Validator {
     Arc::new(move |v: &Value| matches!(v, Value::Str(s) if check(s)))
+}
+
+#[cfg(not(feature = "eval"))]
+fn str_validator(_check: fn(&str) -> bool) -> Validator {
+    Arc::new(|_: &Value| true)
 }
 
 /// The built-in custom types every engine has (SPEC.md §5.7).

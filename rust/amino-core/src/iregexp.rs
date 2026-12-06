@@ -17,7 +17,7 @@ pub fn translate(pattern: &str) -> Result<String, String> {
     let mut p = P { chars: pattern.chars().collect(), pos: 0, out: String::from("^(?:"), depth: 0 };
     p.regexp()?;
     if p.pos != p.chars.len() {
-        return Err(format!("unexpected {:?} at character {}", p.chars[p.pos], p.pos));
+        return Err(format!("unexpected '{}' at character {}", p.chars[p.pos], p.pos));
     }
     p.out.push_str(")$");
     Ok(p.out)
@@ -273,7 +273,7 @@ impl P {
             match self.cc_char()? {
                 Some(b) => {
                     if b < a {
-                        return Err(format!("range {a:?}-{b:?} is out of order"));
+                        return Err(format!("range '{a}'-'{b}' is out of order"));
                     }
                     lit(&mut self.out, a);
                     self.out.push('-');

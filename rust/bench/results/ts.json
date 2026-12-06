@@ -1,0 +1,32 @@
+{
+  "node": "v26.8.1",
+  "wasmInitMs": 11.310249999999996,
+  "implementations": {
+    "ts-host": {
+      "keystrokes": 1806,
+      "keystrokeMeanUs": 6.173369632090562,
+      "keystrokeP50Us": 7.791,
+      "keystrokeP99Us": 13.958,
+      "keystrokeMaxUs": 144.25,
+      "wholeExpressionMeanUs": 3.895351062725457,
+      "long10000Us": 6.064244638489679,
+      "deep100Us": 91.31170115642125,
+      "engineConstructUs": 5.9802264880596425,
+      "evalCorpusUsPerRecordExpression": 1.4575865469546232,
+      "eval1200RecordsMs": 1.0519468251748254
+    },
+    "rust-wasm": {
+      "keystrokes": 1806,
+      "keystrokeMeanUs": 0.8641593224526326,
+      "keystrokeP50Us": 0.875,
+      "keystrokeP99Us": 1.917,
+      "keystrokeMaxUs": 100.875,
+      "wholeExpressionMeanUs": 0.8466080232978122,
+      "long10000Us": 55.14436684432993,
+      "deep100Us": 11.98888399136829,
+      "engineConstructUs": 9.045480478760295,
+      "evalCorpusUsPerRecordExpression": 1.8833730784637739,
+      "eval1200RecordsMs": 2.5428901864406726
+    }
+  }
+}

@@ -2,9 +2,8 @@
 
 pub mod parse;
 
-use std::collections::HashMap;
-
 use crate::error::{Code, Error, Result};
+use crate::index::Map;
 use crate::lex::is_reserved;
 use crate::literal::Lit;
 use crate::types::{CustomType, Elem, Prim, Ty};
@@ -49,7 +48,7 @@ pub struct Field {
 pub struct Struct {
     pub name: String,
     pub fields: Vec<Field>,
-    index: HashMap<String, usize>,
+    index: Map<String, usize>,
 }
 
 impl Struct {
@@ -85,8 +84,8 @@ pub struct Schema {
     pub structs: Vec<Struct>,
     pub functions: Vec<Function>,
     pub custom_types: Vec<CustomType>,
-    field_index: HashMap<String, usize>,
-    function_index: HashMap<String, usize>,
+    field_index: Map<String, usize>,
+    function_index: Map<String, usize>,
 }
 
 fn invalid(offset: usize, msg: impl Into<String>) -> Error {
@@ -134,8 +133,8 @@ impl Schema {
     }
 
     fn from_decls(decls: Vec<Decl>, custom_types: Vec<CustomType>) -> Result<Schema> {
-        let mut names: HashMap<&str, usize> = HashMap::new();
-        let mut struct_names: HashMap<String, usize> = HashMap::new();
+        let mut names: Map<&str, usize> = Map::default();
+        let mut struct_names: Map<String, usize> = Map::default();
         let mut struct_count = 0;
         for d in &decls {
             let (name, offset) = match d {
@@ -166,7 +165,7 @@ impl Schema {
             match d {
                 Decl::Field(f) => fields.push(resolver.field(f)?),
                 Decl::Struct(s) => {
-                    let mut index = HashMap::new();
+                    let mut index = Map::default();
                     let mut sf = Vec::new();
                     for f in &s.fields {
                         if index.insert(f.name.clone(), sf.len()).is_some() {
@@ -180,7 +179,7 @@ impl Schema {
                     structs.push(Struct { name: s.name.clone(), fields: sf, index });
                 }
                 Decl::Func(f) => {
-                    let mut seen = HashMap::new();
+                    let mut seen = Map::default();
                     let mut params = Vec::new();
                     let mut optional_seen = false;
                     for p in &f.params {
@@ -247,7 +246,7 @@ impl Schema {
         if f.constraints.is_empty() {
             return Ok(Vec::new());
         }
-        let mut seen: HashMap<&str, ()> = HashMap::new();
+        let mut seen: Map<&str, ()> = Map::default();
         for c in &f.constraints {
             if seen.insert(c.key.as_str(), ()).is_some() {
                 return Err(invalid(c.offset, format!("constraint {} appears twice on {}", c.key, f.name)));
@@ -364,7 +363,7 @@ fn compile_pattern(src: &str, offset: usize) -> Result<Pattern> {
 }
 
 struct Resolver<'a> {
-    structs: &'a HashMap<String, usize>,
+    structs: &'a Map<String, usize>,
     customs: &'a [CustomType],
 }
 
@@ -439,7 +438,7 @@ fn check_cycles(structs: &[Struct]) -> Result<()> {
 /// Checks a custom type registration against SPEC.md §5.7.
 pub fn check_custom_type_name(name: &str, existing: &[CustomType]) -> Result<()> {
     if !crate::lex::is_name(name) || is_reserved(name) || Prim::from_name(name).is_some() {
-        return Err(Error::new(Code::Config, format!("{name:?} cannot be the name of a custom type")));
+        return Err(Error::new(Code::Config, format!("\"{name}\" cannot be the name of a custom type")));
     }
     if existing.iter().any(|c| c.name == name) {
         return Err(Error::new(Code::Config, format!("custom type {name} is already registered")));
