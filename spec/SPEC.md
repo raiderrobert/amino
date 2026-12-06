@@ -1,11 +1,11 @@
 # Amino Language Specification
 
 **Status**: Draft
-**Version**: 0.1
+**Version**: 0.2
 **Date**: 2026-12-06
 **Decision record**: [ADR 007](../docs/adr/007-the-specification-is-normative.md)
 
-This document specifies Amino language version 0.1: the schema language, the expression language, how expressions are typed and evaluated against records, and what a SQL target must preserve. It is normative for every implementation, including any reference implementation. Its audience is people implementing Amino and people reviewing changes to the language.
+This document specifies Amino language version 0.2: the schema language, the expression language, how expressions are typed and evaluated against records, and what a SQL target must preserve. It is normative for every implementation, including any reference implementation. Its audience is people implementing Amino and people reviewing changes to the language.
 
 The specification consists of this document, the grammars [`grammar/schema.peg`](grammar/schema.peg) and [`grammar/rules.peg`](grammar/rules.peg), and the conformance corpus in [`conformance/`](conformance/README.md).
 
@@ -148,7 +148,7 @@ A corpus case is not changed to match an implementation unless this specificatio
 
 ### 3.5 Versions and changes
 
-This document specifies Amino language version 0.1. Until version 1.0, any change may change which texts are accepted or what they mean; each such change increments the minor version. From 1.0, a change that makes previously accepted text rejected, or changes its meaning, increments the major version.
+This document specifies Amino language version 0.2. Version 0.2 adds the `pattern` limits of §5.11 to version 0.1. Until version 1.0, any change may change which texts are accepted or what they mean; each such change increments the minor version. From 1.0, a change that makes previously accepted text rejected, or changes its meaning, increments the major version.
 
 A change to the language lands in this order: this document; the grammars, if the syntax changes; the corpus, with cases that fail on the old behavior and `xfail` markers for each host that does not have the new behavior yet; then each host.
 
@@ -365,24 +365,34 @@ An implementation that exports a schema MUST produce schema text that matches `s
 
 ### 5.11 Implementation limits
 
-A schema processor MAY bound how deeply `List[...]` types nest, and how deeply list literals nest in constraint values, but MUST accept at least 32 levels of each; beyond its bound it MUST reject the schema with `schema_parse`. It MAY bound the numbers in an I-Regexp range quantifier such as `a{1,1000}`, but MUST accept bounds up to 1,000; beyond its bound it MUST reject the schema with `schema_validation`.
+A schema processor MAY bound how deeply `List[...]` types nest, and how deeply list literals nest in constraint values, but MUST accept at least 32 levels of each; beyond its bound it MUST reject the schema with `schema_parse`.
 
-A schema processor MUST reject with `schema_validation` a schema with a `pattern` whose **cost** exceeds 10,000. The cost of a pattern is computed on its I-Regexp syntax (RFC 9485 §3):
+Every schema processor accepts and rejects the same `pattern` constraints, whatever regular expression engine it matches with. A schema processor MUST reject with `schema_validation` a schema with a `pattern` that breaks any of these limits, and MUST NOT reject a `pattern` for its size or structure otherwise:
 
-- The cost of an `i-regexp` is the sum of the costs of its branches, and the cost of a branch is the sum of the costs of its pieces.
+1. Every number in a range quantifier is at most 1,000.
+2. Groups nest at most 32 deep.
+3. On every path from the whole pattern down through nested pieces, the product of the counts of the range quantifiers is at most 1,000. The count of `{n,m}` is m, and the count of `{n}` and `{n,}` is n; a count of 0 is left out of the product, and `?`, `*`, and `+` have no count.
+4. The **cost** of the pattern is at most 10,000.
+
+The cost of a pattern is computed on its I-Regexp syntax (RFC 9485 §3):
+
+- The cost of an `i-regexp` is the sum of the costs of its branches, and the cost of a branch is the sum of the costs of its pieces. An empty branch costs 0.
 - The cost of a piece is the cost of its atom multiplied by the number of copies its quantifier asks for: 1 with no quantifier, `?`, or `*`; 2 with `+`; n with `{n}`; n + 1 with `{n,}`; and m with `{n,m}`.
 - The cost of an atom is: for a group, `(` `i-regexp` `)`, the cost of its `i-regexp`; for `.`, 2; for a category escape, `\p{…}` or `\P{…}`, 100; for a character class expression, `[…]`, 2, plus 100 for each category escape in it and 1 for each other character, range, or `-` in it; and for any other atom, 1.
 
+Numbers are compared by their value, so `a{0001000}` is within limit 1 and `a{99999999999999999999}` is not.
+
 ```
-code: Str {pattern: '(a{100}){100}'}        # cost 10,000: accepted
-code: Str {pattern: '(a{100}){101}'}        # cost 10,100: schema_validation
-code: Str {pattern: '\p{Lu}{100}'}          # cost 10,000: accepted
-code: Str {pattern: '[ab]{1000}[ab]{1000}[ab]{500}'}    # cost 4 × 2,500 = 10,000: accepted
+code: Str {pattern: 'a{1001}'}                         # schema_validation: a bound over 1,000
+code: Str {pattern: '(a{10}){100}'}                    # product 1,000, cost 1,000: accepted
+code: Str {pattern: '(a{100}){100}'}                   # product 10,000: schema_validation
+code: Str {pattern: '((a{100}){0}){11}'}               # product 1,100, leaving out the 0: schema_validation
+code: Str {pattern: '\p{Lu}{100}'}                     # cost 10,000: accepted
+code: Str {pattern: '[ab]{1000}[ab]{1000}[ab]{500}'}   # cost 4 × 2,500 = 10,000: accepted
+code: Str {pattern: '(\p{L}{50})+a'}                   # cost 10,001: schema_validation
 ```
 
-So a pattern is portable when its quantifier bounds are at most 1,000 and its cost is at most 10,000.
-
-Rationale: a recursive parser and a regular expression engine both need a bound on their input's structure. Stating a minimum keeps the bound from deciding which schemas are portable. Regular expression engines bound the size of what they compile in different ways: a linear-time engine refuses an automaton past a size limit, such as `\p{L}{1000}`, which a backtracking engine compiles. A cost computed from the pattern's text, with a limit every engine can meet, makes every implementation accept and reject the same patterns whatever engine it matches with. RFC 9485 §8 allows such limits.
+Rationale: a recursive parser and a regular expression engine both need a bound on their input's structure. Stating a minimum keeps the bound from deciding which schemas are portable. Regular expression engines bound what they compile in different ways: RE2 and Go refuse nested repetition whose counts multiply past 1,000, and the Rust `regex` crate refuses an automaton past a size limit, such as `\p{L}{1000}`, that a backtracking engine compiles. Limits computed from the pattern's text, which each of those engines meets, make every implementation accept and reject the same patterns. RFC 9485 §8 allows limits on both the range and the composition of quantifiers. Rule 3 is RE2's; Go's own check is weaker only in that it skips what lies under a count of 0.
 
 ## 6. Expression language
 
@@ -515,7 +525,7 @@ where `level_k1` names level k+1, `level_n1` names level n+1, `op_k` is an order
 
 For the standard operator set, b1 to b4 are 10, 20, 30, and 40, and the derived grammar is `rules.peg`, with `or_expr`, `and_expr`, `not_expr`, `cmp_expr`, and `operand` as levels 1 to 5, and `cmp_op` as `op_4`. `scripts/check_grammar.py` builds the derived grammar of every parse file with custom operators.
 
-Example: registering an infix keyword operator `precedes` with binding power 40 adds `'precedes' !id_cont` to `cmp_op`. Registering a prefix symbol operator `~` with binding power 50 adds a level between `cmp_expr` and `operand`: `level_50 <- '~' s level_50 / operand`. With a prefix keyword operator `t` and a function `t`, `t(x)` calls the function and `t (x)` applies the operator to `(x)`. `not(x)` applies `not`, since `not` cannot name a function.
+Example: registering an infix keyword operator `precedes` with binding power 40 adds `'precedes' !id_cont` to `cmp_op`. Registering a prefix symbol operator `~` with binding power 50 adds a level between `cmp_expr` and `operand`: `level_50 <- '~' s level_50 / operand`. With a prefix keyword operator `t` and a function `t`, `t(x)` calls the function and `t (x)` applies the operator to `(x)`. `not(x)` applies `not`, since `not` cannot name a function. A token made of name characters, such as `_` or `_1`, is a keyword token, not a symbol: with a prefix operator `_`, a function `_`, and a field `_x`, `_(x)` calls the function, `_x` is the field, and `_ x` applies the operator.
 
 An engine's operator set, custom types, schema, and functions MUST NOT change after it parses its first expression. A host MUST reject a later registration; the error code is host-defined (§11).
 
@@ -533,6 +543,7 @@ not not active               # nesting depth 2
 f(a, [1, 2])                 # nesting depth 2 at 1 and 2
 (((1 @                       # nesting depth 3 at 1: three groups are open
 f() = 'x'                    # nesting depth 0: the empty argument list covers nothing
+f( ) = 'x'                   # nesting depth 1 at the space between the parentheses
 ```
 
 Rationale: the limits bound the cost of parsing untrusted text (§12). The depth is defined on the text, not on a particular parser's recursion, so that every host accepts and rejects the same texts.
@@ -541,13 +552,15 @@ Rationale: the limits bound the cost of parsing untrusted text (§12). The depth
 
 `x is missing` is true when `x` is missing and false when it has a value. `x is not missing` is the reverse. Both are at the comparison level of §6.3: `score is missing and active` is `(score is missing) and active`, and `score is missing = true` is a syntax error.
 
-The operand of a presence test MUST be a field reference or a function call; otherwise the validator MUST reject the expression with `type_mismatch`. The operand MAY have any type, including a list or struct type. The result type is `Bool`. §9.4 gives the outcome.
+The operand of a presence test MUST be a field reference or a function call, alone or in parentheses, since parentheses change only grouping (§6.2); otherwise the validator MUST reject the expression with `type_mismatch`. The operand MAY have any type, including a list or struct type. The result type is `Bool`. §9.4 gives the outcome.
 
 ```
 assignee is missing          # true for records with no assignee
 customer.shipping is not missing
 lower(name) is missing       # true when name is missing, so lower is not invoked
 5 is missing                 # type_mismatch: a literal is never missing
+(score) is missing           # the same as score is missing
+(score > 0) is missing       # type_mismatch: the operand is a comparison, not a field
 ```
 
 ## 7. Typing
@@ -588,7 +601,7 @@ Assignability to a custom type checks only the base type. Whether a value passes
 | `<`, `>`, `<=`, `>=` | the operands are comparable, and their base types are not `Bool` | `Bool` |
 | `in`, `not in` | the left operand has a primitive base type; the right operand is a list literal, alone or in parentheses; every element is comparable with the left operand | `Bool` |
 | `contains` | both operands have base type `Str` | `Bool` |
-| `is missing`, `is not missing` | the operand is a field reference or a function call | `Bool` |
+| `is missing`, `is not missing` | the operand is a field reference or a function call, alone or in parentheses | `Bool` |
 
 An expression validator MUST reject an application of a built-in operator whose operands break its rule with `type_mismatch`, unless a custom definition is selected for it (§7.5).
 
@@ -775,6 +788,8 @@ Note: richer reporting, such as which subexpression failed, a trace of the evalu
 
 Only an expression whose result type is `Bool` can match. It **matches** a record when its outcome for that record is true. An outcome of false, unknown, or error does not match.
 
+The result type is the one §7.6 reports, so an expression whose result type is a custom type with base type `Bool` cannot match: for a field `flag` of such a type, matching `flag` is `type_mismatch`, while `flag and true` and `not flag` have result type `Bool` and can match. Its outcome is still its value (§9.7).
+
 An evaluator asked whether an expression of another result type matches a record MUST reject the expression with `type_mismatch`, and MUST NOT treat a value of another type as true or false.
 
 Note: a host feature that uses a numeric value, such as a score, is outside this specification. It is not matching.
@@ -944,7 +959,8 @@ The Rust core, the reference implementation (§3.6), passes every case, includin
 | String order (§9.4) | conforms | conforms | UTF-16 code unit order |
 | Schema grammar (§5) | type names only inside `List[...]`, no space before `\|`; no `?` on parameters or results; no list results; several declarations per line; optional commas in constraints; reserved words accepted as names | same, except `?` on parameters and results works | same as Go |
 | Schema validation (§5.6, §5.8) | constraint keys, kinds, and patterns unchecked; cycles through lists, structs named like primitives or reserved type names accepted | same, and optional parameter order unchecked | same as Go |
-| Pattern cost (§5.11) | not computed | not computed | not computed |
+| Pattern limits (§5.11) | not checked | not checked | not checked |
+| Presence test operand in parentheses (§6.7), `_` as a keyword operator token (§6.5) | no presence test; `_(x)` read as the operator | same | same |
 | Error codes (§11) | error classes only, so the corpus runner maps each code to a class and cannot tell `syntax` from `unknown_field`; `decision_validation` is not yet `record_validation` | conforms, except `decision_validation` | same as Go |
 | SQL targets (§10) | Postgres: `contains` binds its parameters in the wrong order when both operands are literals, and compares `bigint` with `double precision` in floating point; both targets compile non-`Bool` expressions and emit any declared function | rows not yet compared against databases; both targets compile non-`Bool` expressions and emit any declared function | no SQL targets |
 

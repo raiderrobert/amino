@@ -28,6 +28,7 @@
     {"expression": "name contains 'x'", "matches": [1, 3, 6], "unknown": [5, 7, 8]},
     {"expression": "true or score > 5", "matches": [1, 2, 3, 4, 5, 6, 7, 8]},
     {"expression": "score is missing", "matches": [3, 4, 6, 8], "xfail": {"python": "no presence test", "go": "no presence test", "typescript": "no presence test", "python/postgres": "the Python parser has no presence test", "python/clickhouse": "the Python parser has no presence test"}},
+    {"expression": "(score) is missing", "matches": [3, 4, 6, 8], "xfail": {"python": "no presence test", "go": "no presence test", "typescript": "no presence test", "python/postgres": "the Python parser has no presence test", "python/clickhouse": "the Python parser has no presence test"}},
     {"expression": "name is not missing", "matches": [1, 2, 3, 4, 6], "xfail": {"python": "no presence test", "go": "no presence test", "typescript": "no presence test", "python/postgres": "the Python parser has no presence test", "python/clickhouse": "the Python parser has no presence test"}},
     {"expression": "score is missing or score > 5", "matches": [1, 3, 4, 5, 6, 8], "xfail": {"python": "no presence test", "go": "no presence test", "typescript": "no presence test", "python/postgres": "the Python parser has no presence test", "python/clickhouse": "the Python parser has no presence test"}}
   ]
