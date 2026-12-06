@@ -156,7 +156,7 @@ An implementation MUST be able to report the language version it implements.
 
 ### 3.6 Reference implementations
 
-A reference implementation is a host that the project keeps complete and current as a working example. Python is the reference implementation today. A Rust implementation is planned to replace it; see ADR 007.
+A reference implementation is a host that the project keeps complete and current as a working example. The Rust core in `rust/` is the reference implementation; see [ADR 008](../docs/adr/008-the-rust-core-is-the-reference-implementation.md). Python was the reference implementation until then.
 
 A reference implementation MUST conform to this specification and has no authority to decide behavior. Where it disagrees with this specification, §3.4 applies to it as to any other host.
 
@@ -367,7 +367,22 @@ An implementation that exports a schema MUST produce schema text that matches `s
 
 A schema processor MAY bound how deeply `List[...]` types nest, and how deeply list literals nest in constraint values, but MUST accept at least 32 levels of each; beyond its bound it MUST reject the schema with `schema_parse`. It MAY bound the numbers in an I-Regexp range quantifier such as `a{1,1000}`, but MUST accept bounds up to 1,000; beyond its bound it MUST reject the schema with `schema_validation`.
 
-Rationale: a recursive parser and a regular expression engine both need a bound on their input's structure. Stating a minimum keeps the bound from deciding which schemas are portable.
+A schema processor MUST reject with `schema_validation` a schema with a `pattern` whose **cost** exceeds 10,000. The cost of a pattern is computed on its I-Regexp syntax (RFC 9485 §3):
+
+- The cost of an `i-regexp` is the sum of the costs of its branches, and the cost of a branch is the sum of the costs of its pieces.
+- The cost of a piece is the cost of its atom multiplied by the number of copies its quantifier asks for: 1 with no quantifier, `?`, or `*`; 2 with `+`; n with `{n}`; n + 1 with `{n,}`; and m with `{n,m}`.
+- The cost of an atom is: for a group, `(` `i-regexp` `)`, the cost of its `i-regexp`; for `.`, 2; for a category escape, `\p{…}` or `\P{…}`, 100; for a character class expression, `[…]`, 2, plus 100 for each category escape in it and 1 for each other character, range, or `-` in it; and for any other atom, 1.
+
+```
+code: Str {pattern: '(a{100}){100}'}        # cost 10,000: accepted
+code: Str {pattern: '(a{100}){101}'}        # cost 10,100: schema_validation
+code: Str {pattern: '\p{Lu}{100}'}          # cost 10,000: accepted
+code: Str {pattern: '[ab]{1000}[ab]{1000}[ab]{500}'}    # cost 4 × 2,500 = 10,000: accepted
+```
+
+So a pattern is portable when its quantifier bounds are at most 1,000 and its cost is at most 10,000.
+
+Rationale: a recursive parser and a regular expression engine both need a bound on their input's structure. Stating a minimum keeps the bound from deciding which schemas are portable. Regular expression engines bound the size of what they compile in different ways: a linear-time engine refuses an automaton past a size limit, such as `\p{L}{1000}`, which a backtracking engine compiles. A cost computed from the pattern's text, with a limit every engine can meet, makes every implementation accept and reject the same patterns whatever engine it matches with. RFC 9485 §8 allows such limits.
 
 ## 6. Expression language
 
@@ -832,7 +847,7 @@ This section is normative. Every error an implementation reports for schema text
 | Code | Reported by | When | Section |
 |---|---|---|---|
 | `schema_parse` | schema processor | Schema text does not match `schema`, is not a sequence of scalar values, holds an out-of-range literal, or nests deeper than the processor's bound | §4, §5, §5.11 |
-| `schema_validation` | schema processor | A parsed schema breaks a rule of §5.8, or a `pattern` quantifier exceeds the processor's bound | §5.6–§5.8, §5.11 |
+| `schema_validation` | schema processor | A parsed schema breaks a rule of §5.8, a `pattern` quantifier exceeds the processor's bound, or a `pattern`'s cost exceeds 10,000 | §5.6–§5.8, §5.11 |
 | `syntax` | expression validator | Expression text does not match the grammar, is not a sequence of scalar values, or holds an out-of-range literal | §4, §6.1, §7.7 |
 | `length_exceeded` | expression validator | The text is longer than the maximum length | §6.6 |
 | `depth_exceeded` | expression validator | The nesting depth exceeds the maximum depth | §6.6 |
@@ -903,6 +918,8 @@ A SQL target compiling this expression, with `score` as a nullable column, selec
 
 This section is non-normative. It summarizes where the hosts disagree with this specification as of 2026-12-06. The authoritative list is the `xfail` map on each corpus case, which names each host or SQL target that fails the case and why. An expected failure records a known gap; a case without one is evidence of conformance for that case only, not for every requirement the corpus does not test.
 
+The Rust core, the reference implementation (§3.6), passes every case, including each eval case's `unknown` and `error` lists. It has no SQL targets yet. The table covers the other hosts.
+
 | Area | Python | Go | TypeScript |
 |---|---|---|---|
 | Truncated input (§6.1) | `IndexError` instead of a `syntax` error | conforms | conforms |
@@ -927,6 +944,7 @@ This section is non-normative. It summarizes where the hosts disagree with this 
 | String order (§9.4) | conforms | conforms | UTF-16 code unit order |
 | Schema grammar (§5) | type names only inside `List[...]`, no space before `\|`; no `?` on parameters or results; no list results; several declarations per line; optional commas in constraints; reserved words accepted as names | same, except `?` on parameters and results works | same as Go |
 | Schema validation (§5.6, §5.8) | constraint keys, kinds, and patterns unchecked; cycles through lists, structs named like primitives or reserved type names accepted | same, and optional parameter order unchecked | same as Go |
+| Pattern cost (§5.11) | not computed | not computed | not computed |
 | Error codes (§11) | error classes only, so the corpus runner maps each code to a class and cannot tell `syntax` from `unknown_field`; `decision_validation` is not yet `record_validation` | conforms, except `decision_validation` | same as Go |
 | SQL targets (§10) | Postgres: `contains` binds its parameters in the wrong order when both operands are literals, and compares `bigint` with `double precision` in floating point; both targets compile non-`Bool` expressions and emit any declared function | rows not yet compared against databases; both targets compile non-`Bool` expressions and emit any declared function | no SQL targets |
 

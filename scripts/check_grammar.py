@@ -43,7 +43,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GRAMMAR = ROOT / "spec" / "grammar"
 CORPUS = ROOT / "spec" / "conformance"
 
-HOSTS = {"python", "go", "typescript"}
+HOSTS = {"python", "go", "typescript", "rust"}
 SCHEMA_CODES = {"schema_parse", "schema_validation"}
 EXPRESSION_CODES = {
     "syntax",
