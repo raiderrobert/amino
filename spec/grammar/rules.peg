@@ -12,8 +12,9 @@ expression    <- s or_expr s eof
 or_expr       <- and_expr (s OR s and_expr)*
 and_expr      <- not_expr (s AND s not_expr)*
 not_expr      <- NOT s not_expr / cmp_expr
-cmp_expr      <- operand (s cmp_op s operand)*
+cmp_expr      <- operand (s cmp_op s operand / s presence)?
 cmp_op        <- '!=' / '<=' / '>=' / '=' / '<' / '>' / NOT_IN / IN / CONTAINS
+presence      <- IS S (NOT S)? MISSING
 
 operand       <- group / literal / call / field
 group         <- '(' s or_expr s ')'
@@ -25,17 +26,19 @@ literal       <- float / integer / string / boolean / list
 list          <- '[' s (element (s ',' s element)*)? s ']'
 element       <- float / integer / string / boolean / list
 
-float         <- '-'? digit+ '.' digit+
-integer       <- '-'? digit+
+float         <- '-'? digit+ '.' digit+ !id_cont
+integer       <- '-'? digit+ !id_cont
 string        <- "'" str_char* "'"
-str_char      <- !"'" [\t -\U0010FFFF]
+str_char      <- !"'" [\t\u0020-\u007E\u00A0-\U0010FFFF]
 boolean       <- TRUE / FALSE
 
 identifier    <- !reserved name
 name          <- [a-zA-Z_] id_cont*
 id_cont       <- [a-zA-Z0-9_]
 digit         <- [0-9]
-reserved      <- ('and' / 'contains' / 'false' / 'in' / 'not' / 'or' / 'true' / 'struct' / 'List') !id_cont
+reserved      <- (keyword / 'struct' / 'List') !id_cont
+keyword       <- [aA][nN][dD] / [cC][oO][nN][tT][aA][iI][nN][sS] / [fF][aA][lL][sS][eE] / [iI][nN]
+               / [nN][oO][tT] / [oO][rR] / [tT][rR][uU][eE]
 
 OR            <- 'or' !id_cont
 AND           <- 'and' !id_cont
@@ -43,6 +46,8 @@ NOT           <- 'not' !id_cont
 NOT_IN        <- 'not' S 'in' !id_cont
 IN            <- 'in' !id_cont
 CONTAINS      <- 'contains' !id_cont
+IS            <- 'is' !id_cont
+MISSING       <- 'missing' !id_cont
 TRUE          <- 'true' !id_cont
 FALSE         <- 'false' !id_cont
 

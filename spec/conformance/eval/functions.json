@@ -1,0 +1,20 @@
+{
+  "schema": "id: Int\nscore: Int?\nboom: (x: Int) -> Int\nis_null: (x: Int?) -> Bool",
+  "functions": {"boom": "fail", "is_null": "is_null"},
+  "records": [
+    {"id": 1, "score": 10},
+    {"id": 2, "score": 1},
+    {"id": 3},
+    {"id": 4, "score": null}
+  ],
+  "cases": [
+    {"expression": "is_null(score)", "matches": [3, 4], "xfail": {"python": "the schema parser does not accept ? on a parameter type", "go": "a missing field is an error before the call, so is_null never receives null", "typescript": "a missing field is an error before the call, so is_null never receives null"}},
+    {"expression": "not is_null(score)", "matches": [1, 2], "xfail": {"python": "the schema parser does not accept ? on a parameter type"}},
+    {"expression": "is_null(boom(score))", "matches": [3, 4], "error": [1, 2], "xfail": {"python": "the schema parser does not accept ? on a parameter type", "go": "a missing field is an error before the call, so is_null never receives null", "typescript": "a missing field is an error before the call, so is_null never receives null"}},
+    {"expression": "boom(score) > 0", "matches": [], "unknown": [3, 4], "error": [1, 2], "xfail": {"python": "the schema parser does not accept ? on a parameter type"}},
+    {"expression": "boom(score) > 0 or score > 5", "matches": [1], "unknown": [3, 4], "error": [2], "xfail": {"python": "the schema parser does not accept ? on a parameter type"}},
+    {"expression": "not (boom(score) > 0 and false)", "matches": [1, 2, 3, 4], "xfail": {"python": "the schema parser does not accept ? on a parameter type"}},
+    {"expression": "not (boom(score) > 0 and true)", "matches": [], "unknown": [3, 4], "error": [1, 2], "xfail": {"python": "the schema parser does not accept ? on a parameter type", "go": "an error inside and becomes false, so not turns it into a match", "typescript": "an error inside and becomes false, so not turns it into a match"}},
+    {"expression": "is_null(score) or boom(score) > 0", "matches": [3, 4], "error": [1, 2], "xfail": {"python": "the schema parser does not accept ? on a parameter type", "go": "a missing field is an error before the call, so is_null never receives null", "typescript": "a missing field is an error before the call, so is_null never receives null"}}
+  ]
+}

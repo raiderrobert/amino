@@ -1,0 +1,35 @@
+{
+  "schema": "score: Int\nname: Str\nother: Str\nactive: Bool\nip: ipv4\nnet: ipv4\nprecedes: (s: Str) -> Bool",
+  "operators": {
+    "preset": "standard",
+    "custom": [
+      {"token": "precedes", "fixity": "infix", "binding_power": 40, "associativity": "none", "input_types": ["Str", "Str"], "result_type": "Bool"},
+      {"token": "~", "fixity": "prefix", "binding_power": 50, "input_types": ["Int"], "result_type": "Int"},
+      {"token": "|", "fixity": "infix", "binding_power": 60, "associativity": "left", "input_types": ["Int", "Int"], "result_type": "Int"},
+      {"token": "|", "fixity": "infix", "binding_power": 60, "associativity": "left", "input_types": ["Str", "Str"], "result_type": "Str"},
+      {"token": "^", "fixity": "infix", "binding_power": 70, "associativity": "right", "input_types": ["Int", "Int"], "result_type": "Int"},
+      {"token": "<", "fixity": "infix", "binding_power": 40, "associativity": "none", "input_types": ["ipv4", "ipv4"], "result_type": "Int"},
+      {"token": "<", "fixity": "infix", "binding_power": 40, "associativity": "none", "input_types": ["Bool", "Bool"], "result_type": "Bool"}
+    ]
+  },
+  "cases": [
+    {"name": "custom keyword operator", "expression": "name precedes other", "expect": "accept", "type": "Bool"},
+    {"name": "function with the same name as a keyword operator", "expression": "precedes(name)", "expect": "accept", "type": "Bool"},
+    {"name": "custom operators at the comparison level do not chain", "expression": "name precedes other precedes name", "expect": "reject", "error": "syntax", "grammar": "reject", "xfail": {"python": "makes every operator left-associative, so the chain parses", "go": "makes every custom operator left- or right-associative, so the chain parses and fails typing", "typescript": "makes every custom operator left- or right-associative, so the chain parses and fails typing"}},
+    {"name": "prefix operator binds tighter than a comparison", "expression": "~score > 1", "expect": "accept", "type": "Bool"},
+    {"name": "repeated prefix operator", "expression": "~ ~score = 1", "expect": "accept", "type": "Bool"},
+    {"name": "prefix operator as a comparison operand", "expression": "score = ~score", "expect": "accept", "type": "Bool"},
+    {"name": "prefix operator applies to a tighter infix chain", "expression": "~score | score", "expect": "accept", "type": "Int"},
+    {"name": "prefix operator with the wrong operand type", "expression": "~name > 1", "expect": "reject", "error": "type_mismatch", "grammar": "accept", "xfail": {"python": "does not type-check custom prefix operators"}},
+    {"name": "infix overload for Int", "expression": "score | score", "expect": "accept", "type": "Int"},
+    {"name": "infix overload for Str", "expression": "name | other", "expect": "accept", "type": "Str"},
+    {"name": "no overload for the operand types", "expression": "name | score", "expect": "reject", "error": "type_mismatch", "grammar": "accept"},
+    {"name": "left-associative custom operator", "expression": "score | score | score", "expect": "accept", "type": "Int"},
+    {"name": "right-associative custom operator", "expression": "score ^ score ^ score", "expect": "accept", "type": "Int"},
+    {"name": "custom overload of a built-in selected by exact types", "expression": "ip < net", "expect": "accept", "type": "Int"},
+    {"name": "built-in selected for a literal operand", "expression": "ip < '10.0.0.1'", "expect": "accept", "type": "Bool"},
+    {"name": "built-in selected before an assignable custom overload", "expression": "ip < name", "expect": "accept", "type": "Bool"},
+    {"name": "custom overload where the built-in rule fails", "expression": "active < active", "expect": "accept", "type": "Bool"},
+    {"name": "no definition accepts the operand types", "expression": "score < 'x'", "expect": "reject", "error": "type_mismatch", "grammar": "accept", "xfail": {"python": "built-in comparisons are not type-checked; ADR 005 consequence 2"}}
+  ]
+}

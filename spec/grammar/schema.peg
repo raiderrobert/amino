@@ -32,17 +32,19 @@ constraint    <- identifier s ':' s element
 list          <- '[' s (element (s ',' s element)*)? s ']'
 element       <- float / integer / string / boolean / list
 
-float         <- '-'? digit+ '.' digit+
-integer       <- '-'? digit+
+float         <- '-'? digit+ '.' digit+ !id_cont
+integer       <- '-'? digit+ !id_cont
 string        <- "'" str_char* "'"
-str_char      <- !"'" [\t -\U0010FFFF]
+str_char      <- !"'" [\t\u0020-\u007E\u00A0-\U0010FFFF]
 boolean       <- TRUE / FALSE
 
 identifier    <- !reserved name
 name          <- [a-zA-Z_] id_cont*
 id_cont       <- [a-zA-Z0-9_]
 digit         <- [0-9]
-reserved      <- ('and' / 'contains' / 'false' / 'in' / 'not' / 'or' / 'true' / 'struct' / 'List') !id_cont
+reserved      <- (keyword / 'struct' / 'List') !id_cont
+keyword       <- [aA][nN][dD] / [cC][oO][nN][tT][aA][iI][nN][sS] / [fF][aA][lL][sS][eE] / [iI][nN]
+               / [nN][oO][tT] / [oO][rR] / [tT][rR][uU][eE]
 
 STRUCT        <- 'struct' !id_cont
 LIST          <- 'List' !id_cont

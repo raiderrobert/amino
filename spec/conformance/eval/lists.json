@@ -1,0 +1,13 @@
+{
+  "schema": "id: Int\ntags: List[Int?]? {unique: true}",
+  "records": [
+    {"id": 1, "tags": [null, null]},
+    {"id": 2, "tags": [1, 1.0]},
+    {"id": 3, "tags": [1, null]},
+    {"id": 4}
+  ],
+  "nonconforming": [1, 2],
+  "cases": [
+    {"expression": "tags is missing", "matches": [1, 2, 4], "xfail": {"python": "allows only type names inside List[...] and has no presence test", "go": "allows only type names inside List[...] and has no presence test", "typescript": "allows only type names inside List[...] and has no presence test"}}
+  ]
+}

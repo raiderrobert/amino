@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { isAminoError, loadSchema, type Options } from "../src/index.js";
+import type { OperatorDef } from "../src/operators.js";
 
 type XFail = Partial<Record<"python" | "go" | "typescript", string>>;
 
@@ -21,14 +22,23 @@ interface ParseCase {
   error?: string;
   xfail?: XFail;
 }
+interface CustomOperator {
+  token: string;
+  fixity: "infix" | "prefix";
+  binding_power: number;
+  associativity?: "left" | "right" | "none";
+  input_types: string[];
+  result_type: string;
+}
 interface ParseFile {
   schema: string;
-  operators?: "standard" | "minimal";
+  operators?: "standard" | "minimal" | string[] | { preset: "standard" | "minimal" | string[]; custom: CustomOperator[] };
   cases: ParseCase[];
 }
 interface EvalCase {
   expression: string;
-  matches: number[];
+  matches?: number[];
+  reject?: string;
   xfail?: XFail;
 }
 interface SchemaCase {
@@ -43,8 +53,38 @@ interface SchemaFile {
 }
 interface EvalFile {
   schema: string;
+  functions?: Record<string, "fail" | "is_null">;
   records: Record<string, unknown>[];
   cases: EvalCase[];
+}
+
+/** The corpus test functions defined in spec/conformance/README.md. */
+const TEST_FUNCTIONS = {
+  fail: (): unknown => {
+    throw new Error("corpus test function fail");
+  },
+  is_null: (x?: unknown): unknown => x === null || x === undefined,
+};
+
+/**
+ * Turns a parse file's operators field into engine options. Custom operators
+ * get no implementation, since parse cases never evaluate them, and "none"
+ * associativity is passed as "left" because this host has no
+ * non-associative operators.
+ */
+function operatorOptions(spec: ParseFile["operators"]): Options {
+  if (spec === undefined) return {};
+  if (typeof spec === "string" || Array.isArray(spec)) return { operators: spec };
+  const customOperators: OperatorDef[] = spec.custom.map((d) => ({
+    ...(/^[A-Za-z_]/.test(d.token) ? { keyword: d.token } : { symbol: d.token }),
+    kind: d.fixity,
+    bindingPower: d.binding_power,
+    associativity: d.associativity === "right" ? "right" : "left",
+    inputTypes: d.input_types,
+    returnType: d.result_type,
+    fn: () => null,
+  }));
+  return { operators: spec.preset, customOperators };
 }
 
 function files(kind: string): string[] {
@@ -60,15 +100,18 @@ function load<T>(path: string): T {
 }
 
 function expandMacro(expr: string): string {
-  if (expr.startsWith("@deep:")) {
-    const n = Number(expr.slice("@deep:".length));
-    return "(".repeat(n) + "score > 1" + ")".repeat(n);
+  if (!expr.startsWith("@")) return expr;
+  const [name, count, ...rest] = expr.slice(1).split(":");
+  const n = Number(count);
+  const text = rest.join(":");
+  if (name === "deep") return "(".repeat(n) + (text || "score > 1") + ")".repeat(n);
+  if (name === "open") return "(".repeat(n) + text;
+  if (name === "long") {
+    const head = "score > 1";
+    const bytes = (s: string): number => new TextEncoder().encode(s).length;
+    return head + " ".repeat(n - bytes(head) - bytes(text)) + text;
   }
-  if (expr.startsWith("@long:")) {
-    const n = Number(expr.slice("@long:".length));
-    return "score > 1" + " ".repeat(n - "score > 1".length);
-  }
-  return expr;
+  throw new Error(`unknown macro ${expr}`);
 }
 
 /** Runs a check; under an xfail for this host, a pass is an error and a failure is expected. */
@@ -93,8 +136,7 @@ describe("conformance: parse", () => {
   expect(paths.length).toBeGreaterThan(0);
   for (const path of paths) {
     const f = load<ParseFile>(path);
-    const options: Options = f.operators ? { operators: f.operators } : {};
-    const engine = loadSchema(f.schema, options);
+    const engine = loadSchema(f.schema, operatorOptions(f.operators));
     describe(path.split("/").pop() as string, () => {
       for (const c of f.cases) {
         it(c.name, () => {
@@ -120,11 +162,23 @@ describe("conformance: eval", () => {
   expect(paths.length).toBeGreaterThan(0);
   for (const path of paths) {
     const f = load<EvalFile>(path);
-    const engine = loadSchema(f.schema);
+    const functions = Object.fromEntries(Object.entries(f.functions ?? {}).map(([name, impl]) => [name, TEST_FUNCTIONS[impl]]));
     describe(path.split("/").pop() as string, () => {
       for (const c of f.cases) {
         it(c.expression, () => {
           guarded(c.xfail, () => {
+            const engine = loadSchema(f.schema, { functions });
+            if (c.reject !== undefined) {
+              let error: unknown;
+              try {
+                engine.compile([{ id: "q", expr: c.expression }]).eval(f.records);
+              } catch (e) {
+                error = e;
+              }
+              if (error === undefined) throw new Error(`expected reject with ${c.reject}, got matches`);
+              expect(isAminoError(error) ? error.code : String(error)).toBe(c.reject);
+              return;
+            }
             const compiled = engine.compile([{ id: "q", expr: c.expression }]);
             const got = compiled
               .eval(f.records)

@@ -46,9 +46,13 @@
     {"expression": "not (score > 50 or ratio < 0.1)", "matches": [2, 3, 8]},
     {"expression": "score = 100.0", "matches": [4, 7, 12]},
     {"expression": "ratio = 1", "matches": [5]},
-    {"expression": "score > 1 = true", "matches": [2, 3, 4, 5, 7, 8, 9, 10, 11, 12]},
+    {"expression": "(score > 1) = true", "matches": [2, 3, 4, 5, 7, 8, 9, 10, 11, 12]},
     {"expression": "name = 'ALICE'", "matches": []},
     {"expression": "name contains ''", "matches": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]},
-    {"expression": "name < 'b'", "matches": [1, 12]}
+    {"expression": "name < 'b'", "matches": [1, 12]},
+    {"expression": "'carol and dave' contains name", "matches": [3, 4]},
+    {"expression": "'carol and dave' contains 'dave'", "matches": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], "xfail": {"python/postgres": "binds the two parameters of contains in the wrong order when both operands are literals"}},
+    {"expression": "score", "reject": "type_mismatch", "xfail": {"python": "treats a non-Bool result as true or false, as Python truthiness does", "go": "treats a non-Bool result as true or false, as Python truthiness does", "typescript": "treats a non-Bool result as true or false, as Python truthiness does"}},
+    {"expression": "name", "reject": "type_mismatch", "xfail": {"python": "treats a non-Bool result as true or false, as Python truthiness does", "go": "treats a non-Bool result as true or false, as Python truthiness does", "typescript": "treats a non-Bool result as true or false, as Python truthiness does"}}
   ]
 }

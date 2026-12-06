@@ -20,9 +20,23 @@ import (
 const corpusDir = "../spec/conformance"
 
 type parseFile struct {
-	Schema    string      `json:"schema"`
-	Operators string      `json:"operators"`
-	Cases     []parseCase `json:"cases"`
+	Schema    string          `json:"schema"`
+	Operators json.RawMessage `json:"operators"`
+	Cases     []parseCase     `json:"cases"`
+}
+
+type operatorSet struct {
+	Preset string        `json:"preset"`
+	Custom []operatorDef `json:"custom"`
+}
+
+type operatorDef struct {
+	Token         string   `json:"token"`
+	Fixity        string   `json:"fixity"`
+	BindingPower  int      `json:"binding_power"`
+	Associativity string   `json:"associativity"`
+	InputTypes    []string `json:"input_types"`
+	ResultType    string   `json:"result_type"`
 }
 
 type parseCase struct {
@@ -47,15 +61,68 @@ type schemaCase struct {
 }
 
 type evalFile struct {
-	Schema  string           `json:"schema"`
-	Records []map[string]any `json:"records"`
-	Cases   []evalCase       `json:"cases"`
+	Schema    string            `json:"schema"`
+	Functions map[string]string `json:"functions"`
+	Records   []map[string]any  `json:"records"`
+	Cases     []evalCase        `json:"cases"`
 }
 
 type evalCase struct {
 	Expression string            `json:"expression"`
 	Matches    []int64           `json:"matches"`
+	Reject     string            `json:"reject"`
 	XFail      map[string]string `json:"xfail"`
+}
+
+// operatorOptions turns a parse file's operators field, a preset name, a
+// list of built-in tokens, or a preset with custom definitions, into options.
+// Custom operators get a placeholder implementation, since parse cases never
+// evaluate them, and "none" associativity is passed as "left" because this
+// host has no non-associative operators.
+func operatorOptions(t *testing.T, raw json.RawMessage) []amino.Option {
+	t.Helper()
+	if len(raw) == 0 {
+		return nil
+	}
+	var preset string
+	if json.Unmarshal(raw, &preset) == nil {
+		return []amino.Option{amino.WithOperators(preset)}
+	}
+	var list []string
+	if json.Unmarshal(raw, &list) == nil {
+		return []amino.Option{amino.WithOperatorList(list...)}
+	}
+	var set operatorSet
+	if err := json.Unmarshal(raw, &set); err != nil {
+		t.Fatalf("operators: %v", err)
+	}
+	opts := []amino.Option{amino.WithOperators(set.Preset)}
+	for _, d := range set.Custom {
+		def := amino.OperatorDef{
+			Kind:          d.Fixity,
+			Fn:            func(args ...any) (any, error) { return nil, nil },
+			BindingPower:  d.BindingPower,
+			Associativity: "left",
+			InputTypes:    d.InputTypes,
+			ReturnType:    d.ResultType,
+		}
+		if d.Associativity == "right" {
+			def.Associativity = "right"
+		}
+		if r := d.Token[0]; (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r == '_' {
+			def.Keyword = d.Token
+		} else {
+			def.Symbol = d.Token
+		}
+		opts = append(opts, amino.WithOperator(def))
+	}
+	return opts
+}
+
+// testFunctions are the corpus test functions defined in spec/conformance/README.md.
+var testFunctions = map[string]amino.Func{
+	"fail":    func(args ...any) (any, error) { return nil, errors.New("corpus test function fail") },
+	"is_null": func(args ...any) (any, error) { return len(args) == 0 || args[0] == nil, nil },
 }
 
 func xfailForGo(xfail map[string]string) (string, bool) {
@@ -103,21 +170,31 @@ func normalize(v any) any {
 }
 
 func expandMacro(expr string) string {
-	if strings.HasPrefix(expr, "@deep:") {
-		n := 0
-		for _, ch := range expr[len("@deep:"):] {
-			n = n*10 + int(ch-'0')
-		}
-		return strings.Repeat("(", n) + "score > 1" + strings.Repeat(")", n)
+	if !strings.HasPrefix(expr, "@") {
+		return expr
 	}
-	if strings.HasPrefix(expr, "@long:") {
-		n := 0
-		for _, ch := range expr[len("@long:"):] {
-			n = n*10 + int(ch-'0')
-		}
-		return "score > 1" + strings.Repeat(" ", n-len("score > 1"))
+	parts := strings.SplitN(expr[1:], ":", 3)
+	n := 0
+	for _, ch := range parts[1] {
+		n = n*10 + int(ch-'0')
 	}
-	return expr
+	text := ""
+	if len(parts) == 3 {
+		text = parts[2]
+	}
+	switch parts[0] {
+	case "deep":
+		if text == "" {
+			text = "score > 1"
+		}
+		return strings.Repeat("(", n) + text + strings.Repeat(")", n)
+	case "open":
+		return strings.Repeat("(", n) + text
+	case "long":
+		head := "score > 1"
+		return head + strings.Repeat(" ", n-len(head)-len(text)) + text
+	}
+	panic("unknown macro " + expr)
 }
 
 func TestConformanceParse(t *testing.T) {
@@ -128,11 +205,7 @@ func TestConformanceParse(t *testing.T) {
 	for _, path := range files {
 		var f parseFile
 		loadJSON(t, path, &f)
-		var opts []amino.Option
-		if f.Operators != "" {
-			opts = append(opts, amino.WithOperators(f.Operators))
-		}
-		engine, err := amino.LoadSchema(f.Schema, opts...)
+		engine, err := amino.LoadSchema(f.Schema, operatorOptions(t, f.Operators)...)
 		if err != nil {
 			t.Fatalf("%s: schema: %v", path, err)
 		}
@@ -182,10 +255,11 @@ func TestConformanceEval(t *testing.T) {
 	for _, path := range files {
 		var f evalFile
 		loadJSON(t, path, &f)
-		engine, err := amino.LoadSchema(f.Schema)
-		if err != nil {
-			t.Fatalf("%s: schema: %v", path, err)
+		var opts []amino.Option
+		for name, impl := range f.Functions {
+			opts = append(opts, amino.WithFunction(name, testFunctions[impl]))
 		}
+		engine, schemaErr := amino.LoadSchema(f.Schema, opts...)
 		records := make([]map[string]any, len(f.Records))
 		for i, r := range f.Records {
 			records[i] = normalize(r).(map[string]any)
@@ -194,8 +268,11 @@ func TestConformanceEval(t *testing.T) {
 			c := c
 			t.Run(filepath.Base(path)+"/"+c.Expression, func(t *testing.T) {
 				var failure string
-				compiled, err := engine.Compile([]amino.Rule{{ID: "q", Expr: c.Expression}}, nil)
-				if err != nil {
+				if schemaErr != nil {
+					failure = "schema: " + schemaErr.Error()
+				} else if c.Reject != "" {
+					failure = expectReject(engine, c, records)
+				} else if compiled, err := engine.Compile([]amino.Rule{{ID: "q", Expr: c.Expression}}, nil); err != nil {
 					failure = "compile: " + err.Error()
 				} else {
 					results, err := compiled.Eval(records)
@@ -286,6 +363,22 @@ func TestConformanceSchema(t *testing.T) {
 			})
 		}
 	}
+}
+
+// expectReject requires compiling and evaluating the case to fail with its code.
+func expectReject(engine *amino.Engine, c evalCase, records []map[string]any) string {
+	compiled, err := engine.Compile([]amino.Rule{{ID: "q", Expr: c.Expression}}, nil)
+	if err == nil {
+		_, err = compiled.Eval(records)
+	}
+	var ae *amino.Error
+	if err == nil {
+		return "expected reject with " + c.Reject + ", got matches"
+	}
+	if !errors.As(err, &ae) || string(ae.Code) != c.Reject {
+		return "expected code " + c.Reject + ", got " + err.Error()
+	}
+	return ""
 }
 
 func join(ids []int64) string {

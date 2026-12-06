@@ -3,6 +3,10 @@
 Every host must pass these. A case whose ``xfail`` map has a ``python`` entry
 describes required behaviour this implementation does not have yet; it is a
 strict expected failure, so fixing the gap forces the marker off.
+
+The runner checks the ids an expression matches. It does not check the
+``unknown`` and ``error`` outcome lists, because this host does not report
+outcomes yet (SPEC.md section 9.7).
 """
 
 import json
@@ -31,13 +35,26 @@ ERROR_CLASSES: dict[str, tuple[type[Exception], ...]] = {
 
 def _expand(expression: str) -> str:
     """Corpus macros for inputs too large to write literally."""
-    if expression.startswith("@deep:"):
-        depth = int(expression.split(":", 1)[1])
-        return "(" * depth + "score > 1" + ")" * depth
-    if expression.startswith("@long:"):
-        length = int(expression.split(":", 1)[1])
-        return "score > 1" + " " * (length - len("score > 1"))
-    return expression
+    if not expression.startswith("@"):
+        return expression
+    name, _, rest = expression[1:].partition(":")
+    count, _, text = rest.partition(":")
+    n = int(count)
+    if name == "deep":
+        return "(" * n + (text or "score > 1") + ")" * n
+    if name == "open":
+        return "(" * n + text
+    if name == "long":
+        head = "score > 1"
+        return head + " " * (n - len(head.encode()) - len(text.encode())) + text
+    raise ValueError(f"unknown macro {expression!r}")
+
+
+def _fail(*_args):
+    raise RuntimeError("corpus test function fail")
+
+
+TEST_FUNCTIONS = {"fail": _fail, "is_null": lambda x=None: x is None}
 
 
 def _load(kind: str) -> list[tuple[str, dict, dict]]:
@@ -63,7 +80,22 @@ _ENGINES: dict[int, amino.Engine] = {}
 def _engine(doc: dict) -> amino.Engine:
     key = id(doc)
     if key not in _ENGINES:
-        _ENGINES[key] = amino.load_schema(doc["schema"], operators=doc.get("operators", "standard"))
+        operators = doc.get("operators", "standard")
+        preset = operators["preset"] if isinstance(operators, dict) else operators
+        funcs = {name: TEST_FUNCTIONS[impl] for name, impl in doc.get("functions", {}).items()}
+        engine = amino.load_schema(doc["schema"], operators=preset, funcs=funcs)
+        for d in operators.get("custom", []) if isinstance(operators, dict) else []:
+            token = {"keyword": d["token"]} if d["token"][0].isalpha() else {"symbol": d["token"]}
+            engine.register_operator(
+                **token,
+                kind=d["fixity"],
+                fn=lambda *args: None,
+                binding_power=d["binding_power"],
+                associativity="right" if d.get("associativity") == "right" else "left",
+                input_types=tuple(d["input_types"]),
+                return_type=d["result_type"],
+            )
+        _ENGINES[key] = engine
     return _ENGINES[key]
 
 
@@ -91,6 +123,11 @@ def test_parse(doc, case):
 )
 def test_eval(doc, case):
     engine = _engine(doc)
+    if "reject" in case:
+        with pytest.raises(AminoError) as info:
+            engine.compile([{"id": "q", "rule": case["expression"]}]).eval(doc["records"])
+        assert isinstance(info.value, ERROR_CLASSES[case["reject"]])
+        return
     compiled = engine.compile([{"id": "q", "rule": case["expression"]}])
     matched = sorted(r.id for r in compiled.eval(doc["records"]) if "q" in r.matched)
     assert matched == case["matches"]

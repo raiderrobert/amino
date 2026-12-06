@@ -1,0 +1,27 @@
+{
+  "schema": "id: Int\nn: Int?\nf: Float?",
+  "records": [
+    {"id": 1, "n": 9007199254740993, "f": 9007199254740993},
+    {"id": 2, "n": 9223372036854775807, "f": 0.1},
+    {"id": 3, "n": -9223372036854775808, "f": -0.0},
+    {"id": 4, "n": 5, "f": 5},
+    {"id": 5, "n": 5.0, "f": 2.5},
+    {"id": 6, "n": 9223372036854775808, "f": 1e400},
+    {"id": 7, "n": 1.5, "f": 0.30000000000000004}
+  ],
+  "nonconforming": [6, 7],
+  "cases": [
+    {"expression": "n = 9007199254740993", "matches": [1], "unknown": [6, 7]},
+    {"expression": "n = 9007199254740992", "matches": [], "unknown": [6, 7], "xfail": {"go": "compares numbers as float64, so integers beyond 2^53 lose precision", "typescript": "reads every number as a JavaScript number, so integers beyond 2^53 lose precision"}},
+    {"expression": "f = 9007199254740992", "matches": [1], "unknown": [6], "xfail": {"python": "keeps a JSON integer in a Float field exactly instead of converting it to the nearest binary64"}},
+    {"expression": "f = 9007199254740993", "matches": [], "unknown": [6], "xfail": {"python": "keeps a JSON integer in a Float field exactly instead of converting it to the nearest binary64", "go": "compares numbers as float64, so integers beyond 2^53 lose precision", "typescript": "reads every number as a JavaScript number, so integers beyond 2^53 lose precision", "python/postgres": "binds the integer as bigint, and Postgres compares it with a double precision column in floating point"}},
+    {"expression": "n > 9223372036854775806", "matches": [2], "unknown": [6, 7], "xfail": {"python": "accepts record integers outside the Int range", "go": "compares numbers as float64, so integers beyond 2^53 lose precision", "typescript": "reads every number as a JavaScript number, so integers beyond 2^53 lose precision"}},
+    {"expression": "n < -9223372036854775807", "matches": [3], "unknown": [6, 7], "xfail": {"go": "compares numbers as float64, so integers beyond 2^53 lose precision", "typescript": "reads every number as a JavaScript number, so integers beyond 2^53 lose precision"}},
+    {"expression": "f = 0.1", "matches": [2], "unknown": [6]},
+    {"expression": "f = 0", "matches": [3], "unknown": [6]},
+    {"expression": "f = 5", "matches": [4], "unknown": [6]},
+    {"expression": "n = 5", "matches": [4, 5], "unknown": [6, 7], "xfail": {"python": "rejects a number with a zero fractional part, such as 5.0, for an Int field"}},
+    {"expression": "f > 1000", "matches": [1], "unknown": [6], "xfail": {"python": "accepts an infinite number for a Float field", "go": "accepts an infinite number for a Float field", "typescript": "accepts an infinite number for a Float field"}},
+    {"expression": "n is missing", "matches": [6, 7], "xfail": {"python": "no presence test", "go": "no presence test", "typescript": "no presence test", "python/postgres": "the Python parser has no presence test", "python/clickhouse": "the Python parser has no presence test"}}
+  ]
+}

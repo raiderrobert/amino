@@ -1,22 +1,28 @@
 {
-  "schema": "id: Int\ncontact: email\nscore: Int {min: 0}\nstruct Meta { tier: Int {min: 1} }\nmeta: Meta?",
+  "schema": "id: Int\ncontact: email\nscore: Int {min: 0}\nstruct Meta { tier: Int {min: 1}, label: Str }\nmeta: Meta?",
   "records": [
     {"id": 1, "contact": "a@b.co", "score": 5},
     {"id": 2, "contact": "not-an-email", "score": 5},
     {"id": 3, "contact": "c@d.org", "score": -1},
     {"id": 4, "contact": "e@f.net", "score": "5"},
     {"id": 5, "contact": "g@h.io", "score": true},
-    {"id": 6, "contact": "i@j.com", "score": 1, "meta": {"tier": 0}},
-    {"id": 7, "contact": "k@l.com", "score": 1, "meta": {"tier": 2}},
-    {"id": 8, "contact": "m@n.com", "score": 1, "meta": {"tier": "2"}}
+    {"id": 6, "contact": "i@j.com", "score": 1, "meta": {"tier": 0, "label": "a"}},
+    {"id": 7, "contact": "k@l.com", "score": 1, "meta": {"tier": 2, "label": "b"}},
+    {"id": 8, "contact": "m@n.com", "score": 1, "meta": {"tier": "2", "label": "c"}},
+    {"id": 9, "contact": "o@p.com", "score": 1, "meta": "oops"},
+    {"id": 10, "contact": "q@r.com", "score": 1, "meta": {"tier": 3}}
   ],
   "cases": [
-    {"expression": "contact = 'not-an-email'", "matches": [], "xfail": {"python": "custom type validators are not run during decision validation, so the field is kept"}},
-    {"expression": "score = -1", "matches": []},
-    {"expression": "score = 5", "matches": [1, 2]},
-    {"expression": "score = 1", "matches": [6, 7, 8]},
-    {"expression": "meta.tier = 0", "matches": [], "xfail": {"python": "does not validate fields inside structs", "go": "does not validate fields inside structs", "typescript": "does not validate fields inside structs"}},
-    {"expression": "meta.tier = 2", "matches": [7]},
-    {"expression": "meta.tier > 0 or score = 1", "matches": [6, 7, 8], "xfail": {"python": "does not validate fields inside structs, and the TypeError from '2' > 0 escapes or and fails the whole rule"}}
-  ]
+    {"expression": "contact = 'not-an-email'", "matches": [], "unknown": [2], "xfail": {"python": "custom type validators are not run during decision validation, so the field is kept"}},
+    {"expression": "score = -1", "matches": [], "unknown": [3, 4, 5]},
+    {"expression": "score = 5", "matches": [1, 2], "unknown": [3, 4, 5]},
+    {"expression": "score = 1", "matches": [6, 7, 8, 9, 10], "unknown": [3, 4, 5]},
+    {"expression": "meta.tier = 0", "matches": [], "unknown": [1, 2, 3, 4, 5, 6, 8, 9], "xfail": {"python": "does not validate fields inside structs", "go": "does not validate fields inside structs", "typescript": "does not validate fields inside structs"}},
+    {"expression": "meta.tier = 2", "matches": [7], "unknown": [1, 2, 3, 4, 5, 6, 8, 9]},
+    {"expression": "meta.tier > 0 or score = 1", "matches": [6, 7, 8, 9, 10], "unknown": [1, 2, 3, 4, 5], "xfail": {"python": "does not validate fields inside structs, and the TypeError from '2' > 0 escapes or and fails the whole rule"}},
+    {"expression": "meta.label = 'a'", "matches": [6], "unknown": [1, 2, 3, 4, 5, 9, 10]},
+    {"expression": "meta.tier = 3", "matches": [10], "unknown": [1, 2, 3, 4, 5, 6, 8, 9]},
+    {"expression": "meta is missing", "matches": [1, 2, 3, 4, 5, 6, 8, 9, 10], "xfail": {"python": "no presence test", "go": "no presence test", "typescript": "no presence test", "python/postgres": "the Python parser has no presence test", "python/clickhouse": "the Python parser has no presence test"}}
+  ],
+  "nonconforming": [2, 3, 4, 5, 6, 8, 9, 10]
 }
