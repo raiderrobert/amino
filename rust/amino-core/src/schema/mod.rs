@@ -54,6 +54,12 @@ impl Pattern {
             (self.matcher.0)(&self.ecma, value)
         }
     }
+
+    /// The pattern translated for an ECMAScript `RegExp` with the `u` flag, in builds that match with one.
+    #[cfg(all(feature = "eval", not(feature = "regex")))]
+    pub fn ecma_source(&self) -> &str {
+        &self.ecma
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -150,6 +156,19 @@ impl Schema {
             Ty::Custom(i) => Some(self.custom_types[*i].base),
             _ => None,
         }
+    }
+
+    /// Every `pattern` constraint of the schema, on top-level and struct fields.
+    pub fn patterns(&self) -> Vec<&Pattern> {
+        self.fields
+            .iter()
+            .chain(self.structs.iter().flat_map(|s| s.fields.iter()))
+            .flat_map(|f| f.constraints.iter())
+            .filter_map(|c| match c {
+                Constraint::Pattern(p) => Some(p),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The name of a type as SPEC.md §7.6 reports it.

@@ -128,9 +128,14 @@ impl P<'_> {
         }
     }
 
+    /// Four hexadecimal digits, exactly, as RFC 8259 §7 requires after `\\u`.
     fn hex4(&mut self) -> Result<u32, String> {
-        let digits = self.src.get(self.pos..self.pos + 4).ok_or_else(|| self.error("short \\u escape"))?;
-        let v = u32::from_str_radix(digits, 16).map_err(|_| self.error("bad \\u escape"))?;
+        let digits = self.b.get(self.pos..self.pos + 4).ok_or_else(|| self.error("short \\u escape"))?;
+        let mut v = 0;
+        for &d in digits {
+            let n = (d as char).to_digit(16).ok_or_else(|| self.error("bad \\u escape"))?;
+            v = v * 16 + n;
+        }
         self.pos += 4;
         Ok(v)
     }
@@ -253,9 +258,13 @@ mod tests {
         assert!(n.float.is_infinite() && n.exact.is_none());
         assert_eq!(parse(r#""a\ud800""#).unwrap(), Json::NotScalar);
         assert_eq!(parse(r#""\udc00\ud800""#).unwrap(), Json::NotScalar);
-        for bad in ["", "[1,]", "{\"a\" 1}", "01", "1.", "\"\u{1}\"", "[1] 2", "tru", "\"\\x\""] {
+        for bad in
+            ["", "[1,]", "{\"a\" 1}", "01", "1.", "\"\u{1}\"", "[1] 2", "tru", "\"\\x\"", r#""\u+041""#, r#""\u004""#]
+        {
             assert!(parse(bad).is_err(), "{bad:?} should be rejected");
         }
         assert!(parse(&"[".repeat(200)).is_err());
+        let Json::Number(zero) = parse("0e99999999999999999999").unwrap() else { panic!() };
+        assert_eq!(zero.exact, Some(0));
     }
 }

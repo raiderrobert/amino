@@ -3,8 +3,12 @@
 //! `level` implements `level_k` for each precedence level, so for the standard operator set it implements
 //! `or_expr`, `and_expr`, `not_expr`, and `cmp_expr` (with `presence`); `operand`, `group`, `call`, `arguments`, and
 //! `field` are the rules of the same names. Nesting depth (SPEC.md §6.6) is tracked as the parse goes: the parse
-//! stops with `depth_exceeded` when it consumes a token deeper than the maximum, which is the decision of SPEC.md
-//! §7.7 step 3, since every prefix of a well-formed text can be completed.
+//! stops with `depth_exceeded` when it reads text, a token or whitespace, deeper than the maximum, which is the
+//! decision of SPEC.md §7.7 step 3, since every prefix of a well-formed text can be completed.
+//!
+//! The applications of one left- or right-associative level are kept in one [`Kind::Chain`] node, read with a
+//! loop, so that the parser, the checker, and the evaluator recurse only as deep as the text nests, never as long
+//! as a chain such as `a or b or c or …` runs.
 
 use crate::error::{Code, Error, Result};
 use crate::expr::ops::{Fixity, Level, Matcher, OperatorSet};
@@ -21,6 +25,34 @@ pub struct Node {
     pub grouped: bool,
 }
 
+impl Drop for Node {
+    /// Drops the tree with a loop, so that dropping never recurses as deep as the tree.
+    fn drop(&mut self) {
+        let mut pending: Vec<Node> = Vec::new();
+        take_children(&mut self.kind, &mut pending);
+        while let Some(mut n) = pending.pop() {
+            take_children(&mut n.kind, &mut pending);
+        }
+    }
+}
+
+fn take_children(kind: &mut Kind, out: &mut Vec<Node>) {
+    match kind {
+        Kind::Lit(_) | Kind::Field(_) => {}
+        Kind::Call(_, args) => out.append(args),
+        Kind::Chain { operands, .. } => out.append(operands),
+        Kind::Prefix(_, x) | Kind::Presence { operand: x, .. } => out.push(std::mem::replace(&mut **x, leaf())),
+        Kind::Infix(_, l, r) => {
+            out.push(std::mem::replace(&mut **l, leaf()));
+            out.push(std::mem::replace(&mut **r, leaf()));
+        }
+    }
+}
+
+fn leaf() -> Node {
+    Node { kind: Kind::Field(Vec::new()), start: 0, end: 0, grouped: false }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
     Lit(Lit),
@@ -28,8 +60,15 @@ pub enum Kind {
     Call(String, Vec<Node>),
     /// A prefix operator application: the index of its token entry, and the operand.
     Prefix(usize, Box<Node>),
-    /// An infix operator application: the index of its token entry, and the operands.
+    /// One application of a non-associative infix operator: the index of its token entry, and the operands.
     Infix(usize, Box<Node>, Box<Node>),
+    /// The applications of one left- or right-associative level: `operands[0] tokens[0] operands[1] …`, grouped
+    /// from the left when `right` is false and from the right when it is true. Never fewer than two operands.
+    Chain {
+        tokens: Vec<usize>,
+        operands: Vec<Node>,
+        right: bool,
+    },
     /// `is missing`, or `is not missing` when `negated`.
     Presence {
         negated: bool,
@@ -47,21 +86,14 @@ pub fn parse_expression(text: &str, ops: &OperatorSet, max_length: usize, max_de
         ));
     }
     let mut p = Parser { c: Cursor::new(text, max_depth), ops };
-    p.c.ws();
-    match p.level(0) {
-        Ok(node) => {
-            p.c.ws();
-            if !p.c.at_end() {
-                p.c.miss();
-                let (at, msg) = p.c.unexpected();
-                return Err(Error::at(Code::Syntax, at, msg));
-            }
+    match p.expression() {
+        Ok(Some(node)) => {
             if let Some((at, msg)) = p.c.first_range_error() {
                 return Err(Error::at(Code::Syntax, *at, msg.clone()));
             }
             Ok(node)
         }
-        Err(Fail::NoMatch) => {
+        Ok(None) | Err(Fail::NoMatch) => {
             let (at, msg) = p.c.unexpected();
             Err(Error::at(Code::Syntax, at, msg))
         }
@@ -69,17 +101,11 @@ pub fn parse_expression(text: &str, ops: &OperatorSet, max_length: usize, max_de
     }
 }
 
-/// Whether text matches the grammar's start rule, ignoring limits and literal ranges. For tests against the PEG files.
-pub fn matches_grammar(text: &str, ops: &OperatorSet) -> bool {
-    let mut p = Parser { c: Cursor::new(text, usize::MAX), ops };
-    p.c.ws();
-    match p.level(0) {
-        Ok(_) => {
-            p.c.ws();
-            p.c.at_end()
-        }
-        Err(_) => false,
-    }
+/// The parse tree of a well-formed text, ignoring literal ranges, with nesting bounded by `max_depth`. For tests
+/// that compare the parser with the PEG files; not part of the API.
+#[cfg(feature = "testing")]
+pub fn parse_for_tests(text: &str, ops: &OperatorSet, max_depth: usize) -> Option<Node> {
+    Parser { c: Cursor::new(text, max_depth), ops }.expression().ok().flatten()
 }
 
 struct Parser<'a> {
@@ -96,6 +122,18 @@ impl<'a> Parser<'a> {
         &self.ops.levels
     }
 
+    /// `expression <- s level_1 s eof`.
+    fn expression(&mut self) -> PResult<Option<Node>> {
+        self.c.ws()?;
+        let n = self.level(0)?;
+        self.c.ws()?;
+        if !self.c.at_end() {
+            self.c.miss();
+            return Ok(None);
+        }
+        Ok(Some(n))
+    }
+
     /// `level_k` of SPEC.md §6.5. `k == levels.len()` is `level_n1 <- operand`. Each form of level is its own
     /// function, so that the frames of this recursion, one per level for each nesting, stay small.
     #[inline(always)]
@@ -103,8 +141,8 @@ impl<'a> Parser<'a> {
         let Some(level) = self.levels().get(k) else { return self.operand() };
         match level.fixity {
             Fixity::Prefix => self.prefix_level(k),
-            Fixity::InfixLeft => self.left_level(k),
-            Fixity::InfixRight => self.right_level(k),
+            Fixity::InfixLeft => self.chain_level(k, false),
+            Fixity::InfixRight => self.chain_level(k, true),
             Fixity::InfixNone => self.none_level(k, level.presence),
         }
     }
@@ -126,35 +164,29 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// `level_k <- level_k1 (s op_k s level_k1)*`.
+    /// `level_k <- level_k1 (s op_k s level_k1)*` for a left-associative level, and
+    /// `level_k <- level_k1 (s op_k s level_k)?` for a right-associative one. Both recognise the same texts as the
+    /// loop, which differ only in how the applications group; [`Kind::Chain`] records which.
     #[inline(never)]
-    fn left_level(&mut self, k: usize) -> PResult<Node> {
-        let mut left = self.level(k + 1)?;
-        while let Some((tok, right)) = self.infix_tail(k, k + 1)? {
-            let (start, end) = (left.start, right.end);
-            left = node(Kind::Infix(tok, Box::new(left), Box::new(right)), start, end);
+    fn chain_level(&mut self, k: usize, right: bool) -> PResult<Node> {
+        let first = self.level(k + 1)?;
+        let Some((tok, second)) = self.infix_tail(k)? else { return Ok(first) };
+        let start = first.start;
+        let mut tokens = vec![tok];
+        let mut operands = vec![first, second];
+        while let Some((tok, next)) = self.infix_tail(k)? {
+            tokens.push(tok);
+            operands.push(next);
         }
-        Ok(left)
-    }
-
-    /// `level_k <- level_k1 (s op_k s level_k)?`.
-    #[inline(never)]
-    fn right_level(&mut self, k: usize) -> PResult<Node> {
-        let left = self.level(k + 1)?;
-        match self.infix_tail(k, k)? {
-            Some((tok, right)) => {
-                let (start, end) = (left.start, right.end);
-                Ok(node(Kind::Infix(tok, Box::new(left), Box::new(right)), start, end))
-            }
-            None => Ok(left),
-        }
+        let end = operands.last().map_or(start, |n| n.end);
+        Ok(node(Kind::Chain { tokens, operands, right }, start, end))
     }
 
     /// `level_k <- level_k1 (s op_k s level_k1)?`, with `/ s presence` at binding power 40.
     #[inline(never)]
     fn none_level(&mut self, k: usize, presence: bool) -> PResult<Node> {
         let left = self.level(k + 1)?;
-        if let Some((tok, right)) = self.infix_tail(k, k + 1)? {
+        if let Some((tok, right)) = self.infix_tail(k)? {
             let (start, end) = (left.start, right.end);
             return Ok(node(Kind::Infix(tok, Box::new(left), Box::new(right)), start, end));
         }
@@ -165,17 +197,17 @@ impl<'a> Parser<'a> {
         Ok(left)
     }
 
-    /// `s op_k s level_j`, restoring the position when it does not match.
+    /// `s op_k s level_k1`, restoring the position when it does not match.
     #[inline(never)]
-    fn infix_tail(&mut self, k: usize, j: usize) -> PResult<Option<(usize, Node)>> {
+    fn infix_tail(&mut self, k: usize) -> PResult<Option<(usize, Node)>> {
         let save = self.c.pos;
-        self.c.ws();
+        self.c.ws()?;
         let Some(tok) = self.op_token(k)? else {
             self.c.restore(save);
             return Ok(None);
         };
-        self.c.ws();
-        match self.level(j) {
+        self.c.ws()?;
+        match self.level(k + 1) {
             Ok(right) => Ok(Some((tok, right))),
             Err(Fail::NoMatch) => {
                 self.c.restore(save);
@@ -189,13 +221,13 @@ impl<'a> Parser<'a> {
     #[inline(never)]
     fn presence(&mut self) -> PResult<Option<(bool, usize)>> {
         let save = self.c.pos;
-        self.c.ws();
-        if !self.c.keyword("is")? || !self.c.ws1() {
+        self.c.ws()?;
+        if !self.c.keyword("is")? || !self.c.ws1()? {
             self.c.restore(save);
             return Ok(None);
         }
         let before_not = self.c.pos;
-        let negated = self.c.keyword("not")? && self.c.ws1();
+        let negated = self.c.keyword("not")? && self.c.ws1()?;
         if !negated {
             self.c.restore(before_not);
         }
@@ -211,10 +243,15 @@ impl<'a> Parser<'a> {
     fn prefix_application(&mut self, k: usize) -> PResult<Option<(usize, Node)>> {
         let Some(tok) = self.op_token(k)? else { return Ok(None) };
         self.c.depth += 1;
-        self.c.ws();
-        let inner = self.level(k);
+        let inner = crate::stack::guard(|| self.prefix_operand(k));
         self.c.depth -= 1;
         Ok(Some((tok, inner?)))
+    }
+
+    #[inline(always)]
+    fn prefix_operand(&mut self, k: usize) -> PResult<Node> {
+        self.c.ws()?;
+        self.level(k)
     }
 
     /// `op_k` or `pre_k`: the first token of level `k` that matches here.
@@ -275,6 +312,10 @@ impl<'a> Parser<'a> {
     /// `operand <- group / literal / call / field`.
     #[inline(never)]
     fn operand(&mut self) -> PResult<Node> {
+        crate::stack::guard(|| self.operand_inner())
+    }
+
+    fn operand_inner(&mut self) -> PResult<Node> {
         let start = self.c.pos;
         match self.c.peek() {
             Some(b'(') => self.group(),
@@ -338,14 +379,14 @@ impl<'a> Parser<'a> {
 
     #[inline(always)]
     fn group_inner(&mut self) -> PResult<Node> {
-        self.c.ws();
+        self.c.ws()?;
         let inner = self.level(0)?;
-        self.c.ws();
+        self.c.ws()?;
         Ok(inner)
     }
 
     /// The rest of `call <- identifier '(' s arguments? s ')'` after the identifier. The argument list covers the
-    /// text between the parentheses, so `f()` adds no depth.
+    /// text between the parentheses, so `f()` adds no depth and `f( )` adds one level.
     #[inline(never)]
     fn call_rest(&mut self, name: &'a str, start: usize) -> PResult<Node> {
         if !self.c.eat(b'(')? {
@@ -363,7 +404,7 @@ impl<'a> Parser<'a> {
 
     #[inline(never)]
     fn call_inner(&mut self) -> PResult<Vec<Node>> {
-        self.c.ws();
+        self.c.ws()?;
         let mut args = Vec::new();
         let before_args = self.c.pos;
         match self.arguments(&mut args) {
@@ -374,7 +415,7 @@ impl<'a> Parser<'a> {
             }
             Err(e) => return Err(e),
         }
-        self.c.ws();
+        self.c.ws()?;
         Ok(args)
     }
 
@@ -384,12 +425,12 @@ impl<'a> Parser<'a> {
         args.push(self.level(0)?);
         loop {
             let save = self.c.pos;
-            self.c.ws();
+            self.c.ws()?;
             if !self.c.eat(b',')? {
                 self.c.restore(save);
                 return Ok(());
             }
-            self.c.ws();
+            self.c.ws()?;
             match self.level(0) {
                 Ok(a) => args.push(a),
                 Err(Fail::NoMatch) => {

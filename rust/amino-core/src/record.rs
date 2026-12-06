@@ -42,13 +42,17 @@ fn exact_integer(text: &str) -> Option<i64> {
         Some(r) => (true, r),
         None => (false, text),
     };
-    let (mantissa, exp) = match rest.find(['e', 'E']) {
-        Some(i) => (&rest[..i], rest[i + 1..].parse::<i64>().ok()?),
-        None => (rest, 0),
+    let (mantissa, exp_text) = match rest.find(['e', 'E']) {
+        Some(i) => (&rest[..i], Some(&rest[i + 1..])),
+        None => (rest, None),
     };
     let (int, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
     let digits: Vec<u8> = int.bytes().chain(frac.bytes()).collect();
     let Some(first) = digits.iter().position(|&d| d != b'0') else { return Some(0) };
+    let exp = match exp_text {
+        Some(t) => t.parse::<i64>().ok()?,
+        None => 0,
+    };
     let last = digits.iter().rposition(|&d| d != b'0').expect("a nonzero digit");
     let point = (int.len() as i64).checked_add(exp)?;
     if last as i64 >= point || point - first as i64 > 19 {
@@ -105,10 +109,13 @@ impl Json {
     }
 }
 
-/// A record after validation: top-level field values in schema order, `None` where the path is missing.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// A record after validation by one engine: top-level field values in schema order, `None` where the path is
+/// missing. It is bound to that engine, and every other engine refuses it, since its values were checked against
+/// that engine's schema, constraints, and mode.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Record {
-    pub fields: Vec<Option<Value>>,
+    pub(crate) engine: u64,
+    pub(crate) fields: Vec<Option<Value>>,
 }
 
 /// The value a literal denotes.
@@ -125,10 +132,10 @@ pub fn lit_value(l: &Lit) -> Value {
 impl Schema {
     /// Validates a record in loose mode (SPEC.md §8.5): each innermost non-conforming field path becomes missing
     /// and is named in the returned warnings. A record conforms when there are no warnings.
-    pub fn validate_record(&self, record: &Json) -> (Record, Vec<String>) {
+    pub(crate) fn validate_fields(&self, record: &Json) -> (Vec<Option<Value>>, Vec<String>) {
         let mut warnings = Vec::new();
         let (fields, _) = self.object_fields(&self.fields, record, "", &mut warnings);
-        (Record { fields }, warnings)
+        (fields, warnings)
     }
 
     /// The values of an object's declared fields, and whether every required field kept a value whole.
@@ -241,11 +248,13 @@ impl Schema {
         constraints.iter().all(|c| constraint_holds(val, c))
     }
 
-    /// A value converted to a declared type, as a function argument or result is (SPEC.md §9.5 step 4): an `Int`
-    /// becomes a `Float` where one is declared, list elements take the first union member they conform to, and
-    /// custom type validators run. `None` when the value does not conform, without constraints.
+    /// A value converted to a declared type, as a function argument or result is (SPEC.md §9.5 steps 4 and 6): an
+    /// `Int` becomes a `Float` where one is declared, a `Float` with no fractional part in the `Int` range becomes
+    /// an `Int` (§8.2), list elements take the first union member they conform to, and custom type validators run.
+    /// `None` when the value does not conform, without constraints.
     pub fn convert(&self, val: &Value, ty: &Ty) -> Option<Value> {
         match (ty, val) {
+            (Ty::Prim(Prim::Int), Value::Float(f)) => Number::from_f64(*f).exact.map(Value::Int),
             (Ty::Prim(Prim::Int), Value::Int(_))
             | (Ty::Prim(Prim::Str), Value::Str(_))
             | (Ty::Prim(Prim::Bool), Value::Bool(_)) => Some(val.clone()),

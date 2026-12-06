@@ -29,12 +29,13 @@ pub mod literal;
 #[cfg(feature = "eval")]
 pub mod record;
 pub mod schema;
+mod stack;
 pub mod types;
 pub mod value;
 
-#[cfg(feature = "eval")]
-pub use engine::Compiled;
 pub use engine::{Checked, Engine, EngineBuilder, LANGUAGE_VERSION, Mode};
+#[cfg(feature = "eval")]
+pub use engine::{Compiled, Loaded};
 pub use error::{Code, Error, Result};
 #[cfg(feature = "eval")]
 pub use eval::Outcome;

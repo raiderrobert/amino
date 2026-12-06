@@ -140,7 +140,8 @@ fn conflict(msg: impl Into<String>) -> Error {
     Error::new(Code::OperatorConflict, msg)
 }
 
-/// Checks a custom operator against SPEC.md §6.5 and the definitions registered before it.
+/// Checks a custom operator against SPEC.md §6.5 and the definitions registered before it. Rule 5's comparison of
+/// input types needs the schema to resolve them, so the engine makes it when it is built.
 pub fn check_registration(def: &OperatorDef, earlier: &[OperatorDef]) -> Result<()> {
     let t = def.token.as_str();
     let builtin = Op::from_token(t);
@@ -185,9 +186,6 @@ pub fn check_registration(def: &OperatorDef, earlier: &[OperatorDef]) -> Result<
         }
     }
     for d in earlier.iter().filter(|d| d.token == def.token && d.fixity.is_prefix() == def.fixity.is_prefix()) {
-        if d.input_types == def.input_types {
-            return Err(conflict(format!("\"{t}\" is already registered for these input types")));
-        }
         if d.binding_power != def.binding_power || d.fixity != def.fixity {
             return Err(conflict(format!("\"{t}\" is already registered with another binding power or associativity")));
         }
@@ -223,8 +221,10 @@ pub fn operator_set(customs: &[OperatorDef]) -> OperatorSet {
     OperatorSet { entries, levels }
 }
 
-fn is_symbol(text: &str) -> bool {
-    !text.bytes().any(|b| b.is_ascii_alphabetic() || b == b' ')
+/// Whether a token is a symbol: every character is in the alphabet of SPEC.md §6.5. A token of name characters,
+/// such as `_` or `_1`, is a keyword.
+pub fn is_symbol(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(|c| SYMBOL_ALPHABET.contains(c))
 }
 
 /// Derives the levels of SPEC.md §6.5, lowest binding power first, with each level's tokens in the order §6.5
@@ -357,15 +357,22 @@ mod tests {
         assert_eq!(code(def("near", Fixity::Prefix, 10, &["Int"]), &[]), Some(Code::OperatorConflict));
         let first = def("|", Fixity::InfixLeft, 60, &["Int", "Int"]);
         assert_eq!(
-            code(def("|", Fixity::InfixLeft, 60, &["Int", "Int"]), std::slice::from_ref(&first)),
-            Some(Code::OperatorConflict)
-        );
-        assert_eq!(
             code(def("|", Fixity::InfixLeft, 70, &["Str", "Str"]), std::slice::from_ref(&first)),
             Some(Code::OperatorConflict)
         );
         assert_eq!(code(def("|", Fixity::InfixLeft, 60, &["Str", "Str"]), std::slice::from_ref(&first)), None);
         assert_eq!(code(def("+", Fixity::InfixLeft, 60, &["Int", "Int"]), &[]), Some(Code::Config));
         assert_eq!(code(def("$", Fixity::Prefix, 60, &["Int"]), &[]), Some(Code::Config));
+        assert_eq!(code(def("_", Fixity::Prefix, 60, &["Int"]), &[]), None);
+        assert!(!is_symbol("_") && !is_symbol("_1") && is_symbol("~") && is_symbol("<=>"));
+    }
+
+    #[test]
+    fn name_tokens_are_keywords() {
+        let set =
+            operator_set(&[def("_", Fixity::Prefix, 50, &["Int"]), def("_1", Fixity::InfixLeft, 60, &["Int", "Int"])]);
+        let matchers: Vec<&Matcher> = set.levels.iter().flat_map(|l| l.tokens.iter().map(|(m, _)| m)).collect();
+        assert!(matchers.contains(&&Matcher::Keyword { text: "_".into(), not_before_paren: true }));
+        assert!(matchers.contains(&&Matcher::Keyword { text: "_1".into(), not_before_paren: false }));
     }
 }

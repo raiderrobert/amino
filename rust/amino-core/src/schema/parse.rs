@@ -86,7 +86,9 @@ pub fn parse_schema(text: &str) -> Result<Vec<Decl>> {
     }
 }
 
-/// Whether text matches `schema`, ignoring literal ranges and the nesting bound. For tests against the PEG files.
+/// Whether text matches `schema`, ignoring literal ranges and the nesting bound. For tests that compare the parser
+/// with the PEG files; not part of the API.
+#[cfg(feature = "testing")]
 pub fn matches_grammar(text: &str) -> bool {
     let mut p = SchemaParser { c: Cursor::new(text, usize::MAX) };
     matches!(p.schema(), Ok(Some(_)))
@@ -112,11 +114,11 @@ impl<'a> SchemaParser<'a> {
     fn schema(&mut self) -> PResult<Option<Vec<Decl>>> {
         let mut decls = Vec::new();
         loop {
-            self.c.ws();
+            self.c.ws()?;
             let save = self.c.pos;
             match self.declaration()? {
                 Some(d) => {
-                    self.c.ws();
+                    self.c.ws()?;
                     decls.push(d);
                 }
                 None => self.c.restore(save),
@@ -155,14 +157,14 @@ impl<'a> SchemaParser<'a> {
     fn field_def(&mut self) -> PResult<Option<FieldDecl>> {
         let offset = self.c.pos;
         let Some(name) = self.c.identifier()? else { return Ok(None) };
-        self.c.ws();
+        self.c.ws()?;
         if !self.c.eat(b':')? {
             return Ok(None);
         }
-        self.c.ws();
+        self.c.ws()?;
         let Some(ty) = self.type_expr()? else { return Ok(None) };
         let save = self.c.pos;
-        self.c.ws();
+        self.c.ws()?;
         let constraints = match self.constraints()? {
             Some(cs) => cs,
             None => {
@@ -210,17 +212,17 @@ impl<'a> SchemaParser<'a> {
         if !self.c.eat(b'[')? {
             return Ok(None);
         }
-        self.c.ws();
+        self.c.ws()?;
         let Some(first) = self.type_expr()? else { return Ok(None) };
         let mut items = vec![first];
         loop {
             let save = self.c.pos;
-            self.c.ws();
+            self.c.ws()?;
             if !self.c.eat(b'|')? {
                 self.c.restore(save);
                 break;
             }
-            self.c.ws();
+            self.c.ws()?;
             match self.type_expr()? {
                 Some(t) => items.push(t),
                 None => {
@@ -229,7 +231,7 @@ impl<'a> SchemaParser<'a> {
                 }
             }
         }
-        self.c.ws();
+        self.c.ws()?;
         if !self.c.eat(b']')? {
             return Ok(None);
         }
@@ -242,11 +244,11 @@ impl<'a> SchemaParser<'a> {
         if !self.c.keyword("struct")? {
             return Ok(None);
         }
-        if !self.c.ws1() {
+        if !self.c.ws1()? {
             return Ok(None);
         }
         let Some(name) = self.c.identifier()? else { return Ok(None) };
-        self.c.ws();
+        self.c.ws()?;
         if !self.c.eat(b'{')? {
             return Ok(None);
         }
@@ -280,7 +282,7 @@ impl<'a> SchemaParser<'a> {
                     }
                 }
                 let save = self.c.pos;
-                self.c.ws();
+                self.c.ws()?;
                 if !self.c.eat(b',')? {
                     self.c.restore(save);
                 }
@@ -294,13 +296,13 @@ impl<'a> SchemaParser<'a> {
     /// `field_sep <- s ',' gap / s comment? newline gap`.
     fn field_sep(&mut self) -> PResult<bool> {
         let save = self.c.pos;
-        self.c.ws();
+        self.c.ws()?;
         if self.c.eat(b',')? {
             self.gap();
             return Ok(true);
         }
         self.c.restore(save);
-        self.c.ws();
+        self.c.ws()?;
         self.comment();
         if self.newline() {
             self.gap();
@@ -331,15 +333,15 @@ impl<'a> SchemaParser<'a> {
     fn func_def(&mut self) -> PResult<Option<FuncDecl>> {
         let offset = self.c.pos;
         let Some(name) = self.c.identifier()? else { return Ok(None) };
-        self.c.ws();
+        self.c.ws()?;
         if !self.c.eat(b':')? {
             return Ok(None);
         }
-        self.c.ws();
+        self.c.ws()?;
         if !self.c.eat(b'(')? {
             return Ok(None);
         }
-        self.c.ws();
+        self.c.ws()?;
         let save = self.c.pos;
         let params = match self.params()? {
             Some(ps) => ps,
@@ -348,15 +350,15 @@ impl<'a> SchemaParser<'a> {
                 Vec::new()
             }
         };
-        self.c.ws();
+        self.c.ws()?;
         if !self.c.eat(b')')? {
             return Ok(None);
         }
-        self.c.ws();
+        self.c.ws()?;
         if !self.c.eat_str("->")? {
             return Ok(None);
         }
-        self.c.ws();
+        self.c.ws()?;
         let Some(result) = self.type_expr()? else { return Ok(None) };
         Ok(Some(FuncDecl { name: name.to_owned(), params, result, offset }))
     }
@@ -367,12 +369,12 @@ impl<'a> SchemaParser<'a> {
         let mut params = vec![first];
         loop {
             let save = self.c.pos;
-            self.c.ws();
+            self.c.ws()?;
             if !self.c.eat(b',')? {
                 self.c.restore(save);
                 break;
             }
-            self.c.ws();
+            self.c.ws()?;
             match self.param()? {
                 Some(p) => params.push(p),
                 None => {
@@ -388,12 +390,12 @@ impl<'a> SchemaParser<'a> {
     fn param(&mut self) -> PResult<Option<ParamDecl>> {
         let save = self.c.pos;
         let Some(name) = self.c.identifier()? else { return Ok(None) };
-        self.c.ws();
+        self.c.ws()?;
         if !self.c.eat(b':')? {
             self.c.restore(save);
             return Ok(None);
         }
-        self.c.ws();
+        self.c.ws()?;
         match self.type_expr()? {
             Some(ty) => Ok(Some(ParamDecl { name: name.to_owned(), ty })),
             None => {
@@ -408,17 +410,17 @@ impl<'a> SchemaParser<'a> {
         if !self.c.eat(b'{')? {
             return Ok(None);
         }
-        self.c.ws();
+        self.c.ws()?;
         let Some(first) = self.constraint()? else { return Ok(None) };
         let mut out = vec![first];
         loop {
             let save = self.c.pos;
-            self.c.ws();
+            self.c.ws()?;
             if !self.c.eat(b',')? {
                 self.c.restore(save);
                 break;
             }
-            self.c.ws();
+            self.c.ws()?;
             match self.constraint()? {
                 Some(c) => out.push(c),
                 None => {
@@ -427,7 +429,7 @@ impl<'a> SchemaParser<'a> {
                 }
             }
         }
-        self.c.ws();
+        self.c.ws()?;
         if !self.c.eat(b'}')? {
             return Ok(None);
         }
@@ -438,12 +440,12 @@ impl<'a> SchemaParser<'a> {
     fn constraint(&mut self) -> PResult<Option<ConstraintExpr>> {
         let save = self.c.pos;
         let Some(key) = self.c.identifier()? else { return Ok(None) };
-        self.c.ws();
+        self.c.ws()?;
         if !self.c.eat(b':')? {
             self.c.restore(save);
             return Ok(None);
         }
-        self.c.ws();
+        self.c.ws()?;
         match self.c.element()? {
             Some(value) => Ok(Some(ConstraintExpr { key: key.to_owned(), value, offset: save })),
             None => {

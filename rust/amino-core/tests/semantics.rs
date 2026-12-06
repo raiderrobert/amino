@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use amino_core::eval::Outcome;
 use amino_core::record::Json;
+use amino_core::types::Prim;
 use amino_core::value::Value;
 use amino_core::{Code, Engine, Fixity, LANGUAGE_VERSION, Mode, OperatorDef};
 
@@ -116,8 +117,8 @@ fn record_validation_modes() {
             .unwrap();
     let (rec, warnings) = loose.validate_record(&r).unwrap();
     assert_eq!(warnings, vec!["tags", "p.x", "ps"]);
-    assert_eq!(rec.fields[0], Some(Value::Int(5)));
-    assert_eq!(rec.fields[2], Some(Value::Float(1.0)));
+    assert!(loose.compile("id = 5").unwrap().matches(&rec).unwrap());
+    assert!(loose.compile("ratio = 1.0").unwrap().matches(&rec).unwrap());
     assert_eq!(strict.validate_record(&r).unwrap_err().code, Code::RecordValidation);
     let ok = Json::parse(r#"{"id": 1, "tags": [], "ratio": 0.5, "p": {"x": 1, "y": null}}"#).unwrap();
     assert!(strict.validate_record(&ok).is_ok());
@@ -165,7 +166,7 @@ fn outcomes_follow_section_9() {
     .build()
     .unwrap();
     let rec = |t: &str| engine.validate_record(&Json::parse(t).unwrap()).unwrap().0;
-    let outcome = |expr: &str, r: &str| engine.compile(expr).unwrap().outcome(&rec(r));
+    let outcome = |expr: &str, r: &str| engine.compile(expr).unwrap().outcome(&rec(r)).unwrap();
     assert_eq!(outcome("ratio(score)", r#"{"id": 1, "score": 3}"#), Outcome::Value(Value::Float(3.0)));
     assert_eq!(outcome("score > 1", r#"{"id": 1}"#), Outcome::Unknown);
     assert!(matches!(outcome("boom(score) > 1", r#"{"id": 1, "score": 3}"#), Outcome::Error(_)));
@@ -216,9 +217,9 @@ fn custom_operators_register_parse_and_evaluate() {
         .unwrap();
     let rec = |t: &str| engine.validate_record(&Json::parse(t).unwrap()).unwrap().0;
     assert!(engine.compile("a near b").unwrap().matches(&rec(r#"{"a": 2, "b": 3}"#)).unwrap());
-    assert_eq!(engine.compile("a near b").unwrap().outcome(&rec(r#"{"b": 3}"#)), Outcome::Unknown);
+    assert_eq!(engine.compile("a near b").unwrap().outcome(&rec(r#"{"b": 3}"#)).unwrap(), Outcome::Unknown);
     assert_eq!(code(&engine, "a near b near a"), "syntax");
-    let twice = Engine::builder("a: Int").operator(near.clone()).unwrap().operator(near);
+    let twice = Engine::builder("a: Int").operator(near.clone()).unwrap().operator(near).unwrap().build();
     assert_eq!(twice.err().map(|e| e.code), Some(Code::OperatorConflict));
 }
 
@@ -228,5 +229,161 @@ fn text_must_be_scalar_values() {
     assert_eq!(engine.check_bytes(b"name = 'a\xffb'").unwrap_err().code, Code::Syntax);
     assert_eq!(engine.check_bytes(b"name = 'ab'").unwrap().type_name, "Bool");
     assert_eq!(Engine::builder_from_bytes(b"name: \xff").err().map(|e| e.code), Some(Code::SchemaParse));
-    assert_eq!(LANGUAGE_VERSION, "0.1");
+    assert_eq!(LANGUAGE_VERSION, "0.2");
+}
+
+fn op(token: &str, fixity: Fixity, bp: u32, inputs: &[&str], result: &str) -> OperatorDef {
+    OperatorDef {
+        token: token.into(),
+        fixity,
+        binding_power: bp,
+        input_types: inputs.iter().map(|t| t.to_string()).collect(),
+        result_type: result.into(),
+    }
+}
+
+#[test]
+fn records_are_bound_to_the_engine_that_validated_them() {
+    let x = Engine::new("x: Int").unwrap();
+    let y = Engine::new("y: Int").unwrap();
+    let min = Engine::new("x: Int {min: 5}").unwrap();
+    let strict = Engine::builder("x: Int {min: 5}").mode(Mode::Strict).build().unwrap();
+    let json = [Json::parse(r#"{"x": 3}"#).unwrap()];
+    let loaded = x.load(&json);
+    let config = |r: amino_core::Result<Vec<bool>>| r.unwrap_err().code;
+    assert_eq!(config(y.compile("y = 3").unwrap().filter_loaded(&loaded)), Code::Config);
+    assert_eq!(config(min.compile("x = 3").unwrap().filter_loaded(&loaded)), Code::Config);
+    assert_eq!(config(strict.compile("x = 3").unwrap().filter_loaded(&loaded)), Code::Config);
+    assert_eq!(x.compile("x = 3").unwrap().filter_loaded(&loaded).unwrap(), vec![true]);
+    assert_eq!(min.compile("x = 3").unwrap().filter(&json).unwrap(), vec![false]);
+    let (record, _) = x.validate_record(&json[0]).unwrap();
+    assert_eq!(min.compile("x = 3").unwrap().outcome(&record).unwrap_err().code, Code::Config);
+    assert_eq!(x.clone().compile("x = 3").unwrap().outcome(&record).unwrap(), Outcome::Value(Value::Bool(true)));
+    let strict_loaded = strict.load(&json);
+    assert_eq!(strict_loaded.reports()[0].as_ref().unwrap_err().code, Code::RecordValidation);
+    let outcomes = strict.compile("x = 3").unwrap().outcomes_loaded(&strict_loaded).unwrap();
+    assert_eq!(outcomes[0].as_ref().unwrap_err().code, Code::RecordValidation);
+    assert_eq!(min.load(&json).reports()[0].as_ref().unwrap(), &vec!["x".to_owned()]);
+}
+
+#[test]
+fn a_missing_required_argument_wins_over_conversion() {
+    let engine = Engine::builder("y: Int?\nf: (x: email, y: Int) -> Bool\nfive: () -> Int\nhalf: () -> Int")
+        .function("f", Arc::new(|_| Ok(Some(Value::Bool(true)))))
+        .function("five", Arc::new(|_| Ok(Some(Value::Float(5.0)))))
+        .function("half", Arc::new(|_| Ok(Some(Value::Float(5.5)))))
+        .build()
+        .unwrap();
+    let rec = |t: &str| engine.validate_record(&Json::parse(t).unwrap()).unwrap().0;
+    let outcome = |expr: &str, r: &str| engine.compile(expr).unwrap().outcome(&rec(r)).unwrap();
+    assert_eq!(outcome("f('x', y)", "{}"), Outcome::Unknown);
+    assert!(matches!(outcome("f('x', y)", r#"{"y": 1}"#), Outcome::Error(_)));
+    assert_eq!(outcome("f('a@b.co', y)", r#"{"y": 1}"#), Outcome::Value(Value::Bool(true)));
+    assert_eq!(outcome("five()", "{}"), Outcome::Value(Value::Int(5)));
+    assert!(matches!(outcome("half()", "{}"), Outcome::Error(_)));
+}
+
+#[test]
+fn name_tokens_are_keyword_operators() {
+    let engine = Engine::builder("x: Int\n_x: Str\n_: (x: Int) -> Str")
+        .operator(op("_", Fixity::Prefix, 50, &["Int"], "Bool"))
+        .unwrap()
+        .operator(op("_1", Fixity::InfixLeft, 60, &["Int", "Int"], "Int"))
+        .unwrap()
+        .build()
+        .unwrap();
+    let ty = |t: &str| engine.check(t).map(|c| c.type_name).unwrap_or_else(|e| e.code.as_str().to_owned());
+    assert_eq!(ty("_(x)"), "Str");
+    assert_eq!(ty("_x"), "Str");
+    assert_eq!(ty("_ x"), "Bool");
+    assert_eq!(ty("_ (x)"), "Bool");
+    assert_eq!(ty("x _1 x"), "Int");
+    assert_eq!(ty("x _1x"), "syntax");
+}
+
+#[test]
+fn operator_signatures_compare_resolved_types() {
+    let b = Engine::builder("xs: List[Int]")
+        .operator(op("~", Fixity::Prefix, 50, &["List[Int]"], "Bool"))
+        .unwrap()
+        .operator(op("~", Fixity::Prefix, 50, &["List[ Int ]"], "Bool"))
+        .unwrap();
+    assert_eq!(b.build().err().map(|e| e.code), Some(Code::OperatorConflict));
+}
+
+#[test]
+fn only_bool_itself_can_match() {
+    let engine =
+        Engine::builder("flag: Flag").custom_type("Flag", Prim::Bool, Arc::new(|_| true)).unwrap().build().unwrap();
+    let rec = engine.validate_record(&Json::parse(r#"{"flag": true}"#).unwrap()).unwrap().0;
+    let flag = engine.compile("flag").unwrap();
+    assert_eq!(flag.type_name(), "Flag");
+    assert_eq!(flag.matches(&rec).unwrap_err().code, Code::TypeMismatch);
+    assert_eq!(flag.outcome(&rec).unwrap(), Outcome::Value(Value::Bool(true)));
+    assert!(engine.compile("flag and true").unwrap().matches(&rec).unwrap());
+    assert!(
+        engine
+            .compile("not flag")
+            .unwrap()
+            .matches(&Engine::validate_record(&engine, &Json::parse(r#"{"flag": false}"#).unwrap()).unwrap().0)
+            .unwrap()
+    );
+}
+
+#[test]
+fn whitespace_inside_a_construct_counts_toward_depth() {
+    let engine = Engine::builder("a: Bool\nf: () -> Bool\ng: (x: List[Int]) -> Bool").max_depth(1).build().unwrap();
+    assert_eq!(code(&engine, "(f())"), "ok");
+    assert_eq!(code(&engine, "(f( ))"), "depth_exceeded");
+    assert_eq!(code(&engine, "f( )"), "ok");
+    assert_eq!(code(&engine, "g([])"), "ok");
+    assert_eq!(code(&engine, "g([ ])"), "depth_exceeded");
+    assert_eq!(code(&engine, "( a )"), "ok");
+}
+
+#[test]
+fn configured_limits_fit_a_small_stack() {
+    const TOKENS: [&str; 12] = ["~", "|", "&", "^", "#", ";", "<=>", "||", "&&", "^^", "##", ";;"];
+    std::thread::Builder::new()
+        .stack_size(128 * 1024)
+        .spawn(|| {
+            let mut b = Engine::builder("a: Bool").max_depth(1000).max_length(1_000_000);
+            for (i, t) in TOKENS.iter().enumerate() {
+                let fixity = if i % 2 == 0 { Fixity::InfixRight } else { Fixity::InfixLeft };
+                b = b
+                    .operator_with(
+                        op(t, fixity, 50 + 5 * i as u32, &["Bool", "Bool"], "Bool"),
+                        Arc::new(|v| Ok(v[0].clone())),
+                    )
+                    .unwrap();
+            }
+            let engine = b.build().unwrap();
+            let rec = engine.validate_record(&Json::parse(r#"{"a": true}"#).unwrap()).unwrap().0;
+            let chain = |op: &str| {
+                let mut s = String::from("a");
+                while s.len() < 999_990 {
+                    s.push_str(op);
+                }
+                s
+            };
+            let mut deep = String::new();
+            for _ in 0..500 {
+                deep.push_str("a or a and not a = ");
+                for t in TOKENS {
+                    deep.push_str(&format!("a {t} "));
+                }
+                deep.push('(');
+            }
+            deep.push('a');
+            deep.push_str(&")".repeat(500));
+            for text in [chain(" or a"), chain(" ~ a"), chain(" | a"), deep] {
+                let rule = engine.compile(&text).unwrap();
+                assert!(matches!(rule.outcome(&rec).unwrap(), Outcome::Value(Value::Bool(_))));
+            }
+            let too_deep = format!("{}a{}", "(".repeat(1001), ")".repeat(1001));
+            assert_eq!(engine.check(&too_deep).unwrap_err().code, Code::DepthExceeded);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }

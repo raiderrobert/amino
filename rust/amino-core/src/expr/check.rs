@@ -108,6 +108,10 @@ impl<'s> Checker<'s> {
 
     /// The static type of a subexpression, or the first error in post-order.
     pub fn type_of(&self, n: &Node) -> Result<Ty> {
+        crate::stack::guard(|| self.type_of_inner(n))
+    }
+
+    fn type_of_inner(&self, n: &Node) -> Result<Ty> {
         match &n.kind {
             Kind::Lit(l) => Ok(lit_type(l)),
             Kind::Field(segments) => match resolve_field(self.schema, segments) {
@@ -151,26 +155,50 @@ impl<'s> Checker<'s> {
             }
             Kind::Prefix(tok, operand) => {
                 let t = self.type_of(operand)?;
-                let (selected, ty) = self.select(*tok, &[operand], &[t], n)?;
+                let (selected, ty) = self.select(*tok, &[t], None, n.start)?;
                 self.selections.borrow_mut().push(selected);
                 Ok(ty)
             }
             Kind::Infix(tok, l, r) => {
                 let lt = self.type_of(l)?;
                 let rt = self.type_of(r)?;
-                let (selected, ty) = self.select(*tok, &[l, r], &[lt, rt], n)?;
+                let (selected, ty) = self.select(*tok, &[lt, rt], Some(r), n.start)?;
                 self.selections.borrow_mut().push(selected);
+                Ok(ty)
+            }
+            Kind::Chain { tokens, operands, right: false } => {
+                let mut ty = self.type_of(&operands[0])?;
+                for (tok, operand) in tokens.iter().zip(&operands[1..]) {
+                    let rt = self.type_of(operand)?;
+                    let (selected, result) = self.select(*tok, &[ty, rt], Some(operand), n.start)?;
+                    self.selections.borrow_mut().push(selected);
+                    ty = result;
+                }
+                Ok(ty)
+            }
+            Kind::Chain { tokens, operands, right: true } => {
+                let types = operands.iter().map(|o| self.type_of(o)).collect::<Result<Vec<Ty>>>()?;
+                let mut types = types.into_iter();
+                let mut ty = types.next_back().expect("a chain has operands");
+                for (i, tok) in tokens.iter().enumerate().rev() {
+                    let lt = types.next_back().expect("one operand per token");
+                    let (selected, result) = self.select(*tok, &[lt, ty], None, operands[i].start)?;
+                    self.selections.borrow_mut().push(selected);
+                    ty = result;
+                }
                 Ok(ty)
             }
         }
     }
 
     /// Selects the definition for an operator application (SPEC.md §7.5) and returns it with its result type.
-    pub fn select(&self, tok: usize, operands: &[&Node], types: &[Ty], n: &Node) -> Result<(Selected, Ty)> {
+    /// `right_operand` is the right operand's node when it is written in the application, for the list-literal
+    /// rule of `in`; `at` is the application's position, for errors.
+    pub fn select(&self, tok: usize, types: &[Ty], right_operand: Option<&Node>, at: usize) -> Result<(Selected, Ty)> {
         let entry = &self.ops.entries[tok];
         let builtin = entry.builtin.filter(|op| self.preset.enables(*op));
         if builtin.is_none() && entry.customs.is_empty() {
-            return Err(Error::at(Code::UnknownOperator, n.start, format!("operator {} is not enabled", entry.text)));
+            return Err(Error::at(Code::UnknownOperator, at, format!("operator {} is not enabled", entry.text)));
         }
         let names: Vec<String> = types.iter().map(|t| self.schema.type_name(t)).collect();
         for &c in &entry.customs {
@@ -180,7 +208,7 @@ impl<'s> Checker<'s> {
             }
         }
         if let Some(op) = builtin
-            && self.builtin_rule(op, operands, types)
+            && self.builtin_rule(op, right_operand, types)
         {
             return Ok((Selected::Builtin(op), Ty::Prim(Prim::Bool)));
         }
@@ -190,11 +218,11 @@ impl<'s> Checker<'s> {
                 return Ok((Selected::Custom(c), sig.result.clone()));
             }
         }
-        Err(mismatch(n, format!("{} cannot apply to {}", entry.text, names.join(" and "))))
+        Err(Error::at(Code::TypeMismatch, at, format!("{} cannot apply to {}", entry.text, names.join(" and "))))
     }
 
     /// The operand rules of SPEC.md §7.3.
-    fn builtin_rule(&self, op: Op, operands: &[&Node], types: &[Ty]) -> bool {
+    fn builtin_rule(&self, op: Op, right_operand: Option<&Node>, types: &[Ty]) -> bool {
         match op {
             Op::Not => self.base_is(&types[0], Prim::Bool),
             Op::And | Op::Or => self.base_is(&types[0], Prim::Bool) && self.base_is(&types[1], Prim::Bool),
@@ -204,8 +232,8 @@ impl<'s> Checker<'s> {
                     && !self.base_is(&types[0], Prim::Bool)
                     && !self.base_is(&types[1], Prim::Bool)
             }
-            Op::In | Op::NotIn => match (&operands[1].kind, &types[1]) {
-                (Kind::Lit(Lit::List(_)), Ty::List(elems)) => {
+            Op::In | Op::NotIn => match (right_operand.map(|n| &n.kind), &types[1]) {
+                (Some(Kind::Lit(Lit::List(_))), Ty::List(elems)) => {
                     self.schema.prim(&types[0]).is_some() && elems.iter().all(|e| self.comparable(&types[0], &e.ty))
                 }
                 _ => false,

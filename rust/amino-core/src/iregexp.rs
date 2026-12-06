@@ -4,16 +4,41 @@
 //! whose matcher runs in time linear in the input as SPEC.md §12 recommends, or an ECMAScript `RegExp` with the `u`
 //! flag, as RFC 9485 §5.3 describes. Both rewrites anchor the pattern at both ends.
 //!
-//! A pattern whose expansion costs more than [`MAX_COST`] is rejected, so that every build accepts the same
-//! patterns whatever its matcher: RFC 9485 §8 lets implementations limit range quantifiers, and the `regex` crate
-//! refuses automata over 10 MB. Each `\p` or `\P` escape costs 100, `.` costs 2, a character class costs 2 plus its
-//! items, other atoms cost 1, and a quantifier multiplies the cost of its atom by its largest count.
+//! It also applies the limits of SPEC.md §5.11, so that every build, and every conforming host, accepts the same
+//! patterns whatever its matcher: every range quantifier bound is at most [`MAX_BOUND`]; groups nest at most
+//! [`MAX_GROUP_DEPTH`] deep; the product of the counts of nested range quantifiers is at most [`MAX_BOUND`], as RE2
+//! and Go require; and the cost is at most [`MAX_COST`], so that the `regex` crate's size limit is never reached.
+//! Each `\p` or `\P` escape costs 100, `.` costs 2, a character class costs 2 plus its items, other atoms cost 1, and
+//! a quantifier multiplies the cost of its atom by the number of copies it asks for.
 
-/// The largest expansion cost a pattern may have.
+/// The largest number in a range quantifier, and the largest product of nested range quantifier counts.
+pub const MAX_BOUND: u64 = 1_000;
+/// The deepest nesting of groups.
+pub const MAX_GROUP_DEPTH: usize = 32;
+/// The largest cost a pattern may have.
 pub const MAX_COST: u64 = 10_000;
 
 const CATEGORY_COST: u64 = 100;
-const MAX_GROUP_DEPTH: usize = 64;
+
+/// The cost of a piece of a pattern, and the largest product of range quantifier counts on a path inside it.
+#[derive(Clone, Copy)]
+struct Size {
+    cost: u64,
+    product: u64,
+}
+
+impl Size {
+    const ONE: Size = Size { cost: 1, product: 1 };
+
+    fn atom(cost: u64) -> Size {
+        Size { cost, product: 1 }
+    }
+
+    /// Two sizes side by side, in a branch or as alternatives: costs add, and the largest product stays.
+    fn beside(self, other: Size) -> Size {
+        Size { cost: self.cost.saturating_add(other.cost), product: self.product.max(other.product) }
+    }
+}
 
 /// The regular expression syntax to translate an I-Regexp into.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,12 +60,15 @@ struct P {
 /// Checks that `pattern` is an I-Regexp within [`MAX_COST`] and returns an equivalent pattern in `dialect`.
 pub fn translate(pattern: &str, dialect: Dialect) -> Result<String, String> {
     let mut p = P { chars: pattern.chars().collect(), pos: 0, out: String::from("^(?:"), depth: 0, dialect };
-    let cost = p.regexp()?;
+    let size = p.regexp()?;
     if p.pos != p.chars.len() {
         return Err(format!("unexpected '{}' at character {}", p.chars[p.pos], p.pos));
     }
-    if cost > MAX_COST {
-        return Err(format!("it expands to a cost of {cost}; the limit is {MAX_COST}"));
+    if size.product > MAX_BOUND {
+        return Err(format!("nested range quantifiers multiply to {}; the limit is {MAX_BOUND}", size.product));
+    }
+    if size.cost > MAX_COST {
+        return Err(format!("it has a cost of {}; the limit is {MAX_COST}", size.cost));
     }
     p.out.push_str(")$");
     Ok(p.out)
@@ -114,33 +142,39 @@ impl P {
         self.out.push('}');
     }
 
-    /// `i-regexp = branch *( "|" branch )`. Returns the expansion cost.
-    fn regexp(&mut self) -> Result<u64, String> {
-        let mut cost = self.branch()?;
+    /// `i-regexp = branch *( "|" branch )`.
+    fn regexp(&mut self) -> Result<Size, String> {
+        let mut size = self.branch()?;
         while self.peek() == Some('|') {
             self.pos += 1;
             self.out.push('|');
-            cost = cost.saturating_add(self.branch()?);
+            size = size.beside(self.branch()?);
         }
-        Ok(cost)
+        Ok(size)
     }
 
     /// `branch = *piece`, with `piece = atom [ quantifier ]`.
-    fn branch(&mut self) -> Result<u64, String> {
-        let mut cost = 0u64;
+    fn branch(&mut self) -> Result<Size, String> {
+        let mut size = Size { cost: 0, product: 1 };
         while let Some(atom) = self.atom()? {
-            cost = cost.saturating_add(atom.saturating_mul(self.quantifier()?));
+            let (copies, count) = self.quantifier()?;
+            let product = match count {
+                Some(c) if c > 0 => atom.product.saturating_mul(c),
+                _ => atom.product,
+            };
+            size = size.beside(Size { cost: atom.cost.saturating_mul(copies), product });
         }
-        Ok(cost)
+        Ok(size)
     }
 
-    /// A quantifier, if one follows. Returns how many copies of its atom the expansion needs.
-    fn quantifier(&mut self) -> Result<u64, String> {
+    /// A quantifier, if one follows. Returns how many copies of its atom the cost counts, and the count SPEC.md
+    /// §5.11 multiplies along nested range quantifiers: m for `{n,m}`, n for `{n}` and `{n,}`, none for `?`, `*`, `+`.
+    fn quantifier(&mut self) -> Result<(u64, Option<u64>), String> {
         match self.peek() {
             Some(c @ ('*' | '+' | '?')) => {
                 self.pos += 1;
                 self.out.push(c);
-                Ok(if c == '+' { 2 } else { 1 })
+                Ok((if c == '+' { 2 } else { 1 }, None))
             }
             Some('{') => {
                 self.pos += 1;
@@ -154,13 +188,17 @@ impl P {
                     return Err("expected } to close the quantifier".into());
                 }
                 self.pos += 1;
+                let too_big = |b: u64| b > MAX_BOUND;
+                if too_big(n) || matches!(m, Some(Some(m)) if too_big(m)) {
+                    return Err(format!("a range quantifier bound is over {MAX_BOUND}"));
+                }
                 self.out.push('{');
                 self.out.push_str(&n.to_string());
-                let copies = match m {
-                    None => n,
+                let (copies, count) = match m {
+                    None => (n, n),
                     Some(None) => {
                         self.out.push(',');
-                        n.saturating_add(1)
+                        (n + 1, n)
                     }
                     Some(Some(m)) => {
                         if m < n {
@@ -168,13 +206,13 @@ impl P {
                         }
                         self.out.push(',');
                         self.out.push_str(&m.to_string());
-                        m
+                        (m, m)
                     }
                 };
                 self.out.push('}');
-                Ok(copies)
+                Ok((copies, Some(count)))
             }
-            _ => Ok(1),
+            _ => Ok((1, None)),
         }
     }
 
@@ -188,8 +226,8 @@ impl P {
         (self.pos > start).then_some(n)
     }
 
-    /// `atom = NormalChar / charClass / ( "(" i-regexp ")" )`. Returns its cost, or `None` when no atom starts here.
-    fn atom(&mut self) -> Result<Option<u64>, String> {
+    /// `atom = NormalChar / charClass / ( "(" i-regexp ")" )`. Returns its size, or `None` when no atom starts here.
+    fn atom(&mut self) -> Result<Option<Size>, String> {
         let Some(c) = self.peek() else { return Ok(None) };
         match c {
             '(' => {
@@ -199,29 +237,29 @@ impl P {
                 }
                 self.pos += 1;
                 self.out.push_str("(?:");
-                let cost = self.regexp()?;
+                let size = self.regexp()?;
                 if self.peek() != Some(')') {
                     return Err("expected ) to close the group".into());
                 }
                 self.pos += 1;
                 self.out.push(')');
                 self.depth -= 1;
-                Ok(Some(cost))
+                Ok(Some(size))
             }
             '.' => {
                 self.pos += 1;
                 self.out.push_str("[^\\n\\r]");
-                Ok(Some(2))
+                Ok(Some(Size::atom(2)))
             }
             '\\' => {
                 let (_, cost) = self.escape(false)?;
-                Ok(Some(cost))
+                Ok(Some(Size::atom(cost)))
             }
-            '[' => self.class_expr().map(Some),
+            '[' => self.class_expr().map(|c| Some(Size::atom(c))),
             c if is_normal_char(c) => {
                 self.pos += 1;
                 self.lit(c);
-                Ok(Some(1))
+                Ok(Some(Size::ONE))
             }
             _ => Ok(None),
         }
@@ -350,7 +388,7 @@ mod tests {
     use super::{Dialect, translate};
 
     #[test]
-    fn accepts_i_regexps() {
+    fn accepts_i_regexps_within_the_limits() {
         for p in [
             "[A-Z]{2}",
             "",
@@ -367,14 +405,19 @@ mod tests {
             "[\\p{L}\\-]",
             "^$",
             "\\p{L}{100}",
-            "a{10000}",
+            "a{1000}",
+            "a{0001000}",
+            "(a{10}){100}",
+            "((a{1000}){0}){1}",
+            "(\\p{L}{50})+",
+            "((((((((((((((((((((((((((((((((a))))))))))))))))))))))))))))))))",
         ] {
             assert!(translate(p, Dialect::Regex).is_ok(), "{p}: {:?}", translate(p, Dialect::Regex));
         }
     }
 
     #[test]
-    fn rejects_other_syntax_and_costly_patterns() {
+    fn rejects_other_syntax_and_patterns_over_the_limits() {
         for p in [
             "(?=a)a",
             "\\d",
@@ -391,9 +434,16 @@ mod tests {
             "a**",
             "[[]",
             "\\p{L}{101}",
-            "a{10001}",
-            "(a{1000}){11}",
+            "a{1001}",
+            "a{0,1001}",
+            "a{1001,}",
+            "(){4294967296}",
             "a{99999999999999999999999}",
+            "(a{100}){100}",
+            "(a{10}){101}",
+            "((a{100}){0}){11}",
+            "(\\p{L}{50})+a",
+            "(((((((((((((((((((((((((((((((((a)))))))))))))))))))))))))))))))))",
         ] {
             assert!(translate(p, Dialect::Regex).is_err(), "{p} should be rejected");
         }
@@ -409,19 +459,23 @@ mod tests {
 
     #[cfg(feature = "regex")]
     #[test]
-    fn every_pattern_within_the_cost_limit_compiles_with_the_regex_crate() {
+    fn every_pattern_within_the_limits_compiles_with_the_regex_crate() {
         for p in [
             "\\P{C}{100}",
             "\\P{L}{100}",
             "\\p{Cn}{100}",
             "[\\P{L}\\P{N}]{49}",
+            "[^\\p{L}]{98}",
             "(\\P{C}|\\P{L}){50}",
+            "(\\p{L}|\\p{N}){50}",
             "((\\p{L}){10}){10}",
-            "[^a]{3333}",
-            ".{5000}",
-            "a{10000}",
+            "(\\P{C}{10}){10}",
+            "[^a]{1000}[^a]{1000}[^a]{1000}",
+            ".{1000}.{1000}.{1000}.{1000}.{1000}",
+            "a{1000}a{1000}a{1000}a{1000}a{1000}a{1000}a{1000}a{1000}a{1000}a{1000}",
             "(\\P{C}{50})+",
             "(\\P{C}{99})*",
+            "(a{10}){100}",
         ] {
             let translated = translate(p, Dialect::Regex).unwrap_or_else(|e| panic!("{p}: {e}"));
             assert!(regex::Regex::new(&translated).is_ok(), "{p} did not compile");

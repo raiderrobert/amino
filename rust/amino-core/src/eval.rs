@@ -11,7 +11,7 @@ use crate::expr::ops::Op;
 use crate::expr::parse::{Kind, Node};
 use crate::record::{Record, lit_value};
 use crate::schema::Schema;
-use crate::types::Ty;
+use crate::types::{Prim, Ty};
 use crate::value::{Value, compare, equal};
 
 /// A function implementation: receives one argument per parameter (`None` for an optional parameter whose argument
@@ -38,6 +38,14 @@ impl Outcome {
     }
 }
 
+/// How one application in a chain combines its operands.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Step {
+    And,
+    Or,
+    Custom(usize),
+}
+
 /// A checked expression lowered for evaluation.
 #[derive(Clone, Debug)]
 pub(crate) enum Ir {
@@ -45,8 +53,10 @@ pub(crate) enum Ir {
     Field(Box<[usize]>),
     Call(usize, Vec<Ir>),
     Not(Box<Ir>),
-    And(Box<Ir>, Box<Ir>),
-    Or(Box<Ir>, Box<Ir>),
+    /// `first step[0] operands[0] step[1] operands[1] …`, grouped from the left.
+    LeftChain(Box<Ir>, Vec<(Step, Ir)>),
+    /// `operands[0] steps[0] operands[1] …`, grouped from the right.
+    RightChain(Vec<Ir>, Vec<Step>),
     Cmp(Op, Box<Ir>, Box<Ir>),
     In(bool, Box<Ir>, Vec<Value>),
     Contains(Box<Ir>, Box<Ir>),
@@ -54,8 +64,52 @@ pub(crate) enum Ir {
     Custom(usize, Vec<Ir>),
 }
 
-/// Lowers a parse tree that has passed type checking, with the definitions the check selected, in post-order.
+impl Drop for Ir {
+    /// Drops the tree with a loop, so that dropping never recurses as deep as the tree.
+    fn drop(&mut self) {
+        let mut pending: Vec<Ir> = Vec::new();
+        self.take_children(&mut pending);
+        while let Some(mut ir) = pending.pop() {
+            ir.take_children(&mut pending);
+        }
+    }
+}
+
+impl Ir {
+    fn take_children(&mut self, out: &mut Vec<Ir>) {
+        let leaf = || Ir::Const(Value::Bool(false));
+        match self {
+            Ir::Const(_) | Ir::Field(_) => {}
+            Ir::Call(_, args) | Ir::Custom(_, args) | Ir::RightChain(args, _) => out.append(args),
+            Ir::Not(x) | Ir::Presence(_, x) | Ir::In(_, x, _) => out.push(std::mem::replace(&mut **x, leaf())),
+            Ir::LeftChain(first, rest) => {
+                out.push(std::mem::replace(&mut **first, leaf()));
+                out.extend(rest.drain(..).map(|(_, ir)| ir));
+            }
+            Ir::Cmp(_, l, r) | Ir::Contains(l, r) => {
+                out.push(std::mem::replace(&mut **l, leaf()));
+                out.push(std::mem::replace(&mut **r, leaf()));
+            }
+        }
+    }
+}
+
+fn step(selected: Selected) -> Step {
+    match selected {
+        Selected::Builtin(Op::And) => Step::And,
+        Selected::Builtin(Op::Or) => Step::Or,
+        Selected::Custom(c) => Step::Custom(c),
+        Selected::Builtin(_) => unreachable!("only and and or are associative built-in operators"),
+    }
+}
+
+/// Lowers a parse tree that has passed type checking, with the definitions the check selected, in the post-order
+/// the check visited them.
 pub(crate) fn lower(schema: &Schema, n: &Node, selections: &mut impl Iterator<Item = Selected>) -> Ir {
+    crate::stack::guard(|| lower_inner(schema, n, selections))
+}
+
+fn lower_inner(schema: &Schema, n: &Node, selections: &mut impl Iterator<Item = Selected>) -> Ir {
     match &n.kind {
         Kind::Lit(l) => Ir::Const(lit_value(l)),
         Kind::Field(segments) => {
@@ -73,23 +127,37 @@ pub(crate) fn lower(schema: &Schema, n: &Node, selections: &mut impl Iterator<It
                 Selected::Builtin(_) => Ir::Not(Box::new(xi)),
             }
         }
+        Kind::Chain { operands, right: false, .. } => {
+            let first = lower(schema, &operands[0], selections);
+            let mut rest = Vec::with_capacity(operands.len() - 1);
+            for o in &operands[1..] {
+                let oi = lower(schema, o, selections);
+                rest.push((step(selections.next().expect("checked operator")), oi));
+            }
+            Ir::LeftChain(Box::new(first), rest)
+        }
+        Kind::Chain { operands, right: true, .. } => {
+            let irs: Vec<Ir> = operands.iter().map(|o| lower(schema, o, selections)).collect();
+            let mut steps: Vec<Step> =
+                (1..operands.len()).map(|_| step(selections.next().expect("checked operator"))).collect();
+            steps.reverse();
+            Ir::RightChain(irs, steps)
+        }
         Kind::Infix(_, l, r) => {
             let (li, ri) = (lower(schema, l, selections), lower(schema, r, selections));
             match selections.next().expect("checked operator") {
                 Selected::Custom(c) => Ir::Custom(c, vec![li, ri]),
-                Selected::Builtin(op) => {
-                    let (l, r) = (Box::new(li), Box::new(ri));
-                    match op {
-                        Op::And => Ir::And(l, r),
-                        Op::Or => Ir::Or(l, r),
-                        Op::In | Op::NotIn => {
-                            let Ir::Const(Value::List(items)) = *r else { unreachable!("checked list literal") };
-                            Ir::In(op == Op::NotIn, l, items.into_iter().flatten().collect())
-                        }
-                        Op::Contains => Ir::Contains(l, r),
-                        _ => Ir::Cmp(op, l, r),
+                Selected::Builtin(op) => match op {
+                    Op::And => Ir::LeftChain(Box::new(li), vec![(Step::And, ri)]),
+                    Op::Or => Ir::LeftChain(Box::new(li), vec![(Step::Or, ri)]),
+                    Op::In | Op::NotIn => {
+                        let Ir::Const(Value::List(items)) = &ri else { unreachable!("checked list literal") };
+                        let items = items.iter().flatten().cloned().collect();
+                        Ir::In(op == Op::NotIn, Box::new(li), items)
                     }
-                }
+                    Op::Contains => Ir::Contains(Box::new(li), Box::new(ri)),
+                    _ => Ir::Cmp(op, Box::new(li), Box::new(ri)),
+                },
             }
         }
     }
@@ -118,6 +186,21 @@ fn truth(o: &O<'_>) -> Result<Option<bool>, ()> {
     }
 }
 
+/// `a and b` and `a or b` under SPEC.md §9.3, given `a`, with `b` evaluated only when `a` does not decide.
+fn logic<'a>(and: bool, a: O<'a>, b: impl FnOnce() -> O<'a>) -> O<'a> {
+    let a = truth(&a);
+    let decided = Ok(Some(!and));
+    if a == decided {
+        return boolean(!and);
+    }
+    match (a, truth(&b())) {
+        (_, b) if b == decided => boolean(!and),
+        (Err(()), _) | (_, Err(())) => O::Error,
+        (Ok(Some(_)), Ok(Some(_))) => boolean(and),
+        _ => O::Unknown,
+    }
+}
+
 pub(crate) struct Ctx<'e> {
     pub schema: &'e Schema,
     pub functions: &'e [Option<FunctionImpl>],
@@ -129,6 +212,42 @@ impl Ctx<'_> {
     fn fail<'a>(&self, msg: String) -> O<'a> {
         self.error.borrow_mut().get_or_insert(msg);
         O::Error
+    }
+
+    /// Applies one step of a chain to its operands' outcomes.
+    fn apply<'a>(&self, s: Step, a: O<'a>, b: impl FnOnce() -> O<'a>) -> O<'a> {
+        match s {
+            Step::And => logic(true, a, b),
+            Step::Or => logic(false, a, b),
+            Step::Custom(c) => self.custom(c, vec![a, b()]),
+        }
+    }
+
+    /// A custom operator application (SPEC.md §9.6).
+    fn custom<'a>(&self, c: usize, outcomes: Vec<O<'_>>) -> O<'a> {
+        if outcomes.iter().any(|o| matches!(o, O::Error)) {
+            return O::Error;
+        }
+        if outcomes.iter().any(|o| matches!(o, O::Unknown)) {
+            return O::Unknown;
+        }
+        let (sig, imp) = &self.operators[c];
+        let mut converted = Vec::with_capacity(outcomes.len());
+        for (o, ty) in outcomes.iter().zip(&sig.inputs) {
+            let O::V(v) = o else { unreachable!("errors and unknowns were handled") };
+            match self.schema.convert(v, ty) {
+                Some(cv) => converted.push(cv),
+                None => return self.fail("an operand does not conform to the operator's input type".into()),
+            }
+        }
+        let Some(imp) = imp else { return self.fail("the custom operator has no implementation".into()) };
+        match imp(&converted) {
+            Ok(v) => match self.schema.convert(&v, &sig.result) {
+                Some(v) => O::V(Cow::Owned(v)),
+                None => self.fail("the custom operator returned a value of the wrong type".into()),
+            },
+            Err(e) => self.fail(e),
+        }
     }
 }
 
@@ -143,6 +262,10 @@ impl Ir {
     }
 
     fn eval<'a>(&'a self, rec: &'a Record, ctx: &Ctx<'_>) -> O<'a> {
+        crate::stack::guard(|| self.eval_inner(rec, ctx))
+    }
+
+    fn eval_inner<'a>(&'a self, rec: &'a Record, ctx: &Ctx<'_>) -> O<'a> {
         match self {
             Ir::Const(v) => O::V(Cow::Borrowed(v)),
             Ir::Field(path) => {
@@ -168,31 +291,21 @@ impl Ir {
                 Ok(None) => O::Unknown,
                 Err(()) => O::Error,
             },
-            Ir::And(l, r) => {
-                let a = truth(&l.eval(rec, ctx));
-                if a == Ok(Some(false)) {
-                    return boolean(false);
+            Ir::LeftChain(first, rest) => {
+                let mut acc = first.eval(rec, ctx);
+                for (s, operand) in rest {
+                    acc = ctx.apply(*s, acc, || operand.eval(rec, ctx));
                 }
-                let b = truth(&r.eval(rec, ctx));
-                match (a, b) {
-                    (_, Ok(Some(false))) => boolean(false),
-                    (Err(()), _) | (_, Err(())) => O::Error,
-                    (Ok(Some(true)), Ok(Some(true))) => boolean(true),
-                    _ => O::Unknown,
-                }
+                acc
             }
-            Ir::Or(l, r) => {
-                let a = truth(&l.eval(rec, ctx));
-                if a == Ok(Some(true)) {
-                    return boolean(true);
+            Ir::RightChain(operands, steps) => {
+                let (last, init) = operands.split_last().expect("a chain has operands");
+                let mut acc = last.eval(rec, ctx);
+                for (operand, s) in init.iter().zip(steps).rev() {
+                    let a = operand.eval(rec, ctx);
+                    acc = ctx.apply(*s, a, || acc);
                 }
-                let b = truth(&r.eval(rec, ctx));
-                match (a, b) {
-                    (_, Ok(Some(true))) => boolean(true),
-                    (Err(()), _) | (_, Err(())) => O::Error,
-                    (Ok(Some(false)), Ok(Some(false))) => boolean(false),
-                    _ => O::Unknown,
-                }
+                acc
             }
             Ir::Cmp(op, l, r) => {
                 let (a, b) = match both(l.eval(rec, ctx), r.eval(rec, ctx)) {
@@ -234,45 +347,21 @@ impl Ir {
                 O::V(_) => boolean(*negated),
             },
             Ir::Call(i, args) => self.call(*i, args, rec, ctx),
-            Ir::Custom(c, operands) => {
-                let mut values = Vec::with_capacity(operands.len());
-                let mut unknown = false;
-                for o in operands {
-                    match o.eval(rec, ctx) {
-                        O::Error => return O::Error,
-                        O::Unknown => unknown = true,
-                        O::V(v) => values.push(v.into_owned()),
-                    }
-                }
-                if unknown {
-                    return O::Unknown;
-                }
-                let (sig, imp) = &ctx.operators[*c];
-                let mut converted = Vec::with_capacity(values.len());
-                for (v, ty) in values.iter().zip(&sig.inputs) {
-                    match ctx.schema.convert(v, ty) {
-                        Some(cv) => converted.push(cv),
-                        None => return ctx.fail("an operand does not conform to the operator's input type".into()),
-                    }
-                }
-                let Some(imp) = imp else { return ctx.fail("the custom operator has no implementation".into()) };
-                match imp(&converted) {
-                    Ok(v) => match ctx.schema.convert(&v, &sig.result) {
-                        Some(v) => O::V(Cow::Owned(v)),
-                        None => ctx.fail("the custom operator returned a value of the wrong type".into()),
-                    },
-                    Err(e) => ctx.fail(e),
-                }
-            }
+            Ir::Custom(c, operands) => ctx.custom(*c, operands.iter().map(|o| o.eval(rec, ctx)).collect()),
         }
     }
 
-    /// A function call (SPEC.md §9.5).
+    /// A function call (SPEC.md §9.5): errors first, then missing required arguments, then conversion.
     fn call<'a>(&'a self, i: usize, args: &'a [Ir], rec: &'a Record, ctx: &Ctx<'_>) -> O<'a> {
         let f = &ctx.schema.functions[i];
         let outcomes: Vec<O<'_>> = args.iter().map(|a| a.eval(rec, ctx)).collect();
         if outcomes.iter().any(|o| matches!(o, O::Error)) {
             return O::Error;
+        }
+        let missing_required =
+            f.params.iter().enumerate().any(|(k, p)| !p.ty.optional && !matches!(outcomes.get(k), Some(O::V(_))));
+        if missing_required {
+            return O::Unknown;
         }
         let mut values: Vec<Option<Value>> = Vec::with_capacity(f.params.len());
         for (k, p) in f.params.iter().enumerate() {
@@ -283,9 +372,7 @@ impl Ir {
                         return ctx.fail(format!("argument {} of {} does not conform to its type", p.name, f.name));
                     }
                 },
-                Some(O::Unknown) | None if p.ty.optional => values.push(None),
-                Some(O::Unknown) | None => return O::Unknown,
-                Some(O::Error) => unreachable!("errors were handled"),
+                _ => values.push(None),
             }
         }
         let Some(Some(imp)) = ctx.functions.get(i) else {
@@ -312,7 +399,8 @@ fn both<'a>(a: O<'a>, b: O<'a>) -> Result<(Cow<'a, Value>, Cow<'a, Value>), O<'a
     }
 }
 
-/// Whether a resolved type is `Bool`-based, for the matching rule of SPEC.md §9.8.
-pub(crate) fn is_bool(schema: &Schema, ty: &Ty) -> bool {
-    schema.prim(ty) == Some(crate::types::Prim::Bool)
+/// Whether an expression of this result type can match: its result type is `Bool` itself, not a custom type based
+/// on `Bool` (SPEC.md §7.6, §9.8).
+pub(crate) fn is_bool(ty: &Ty) -> bool {
+    *ty == Ty::Prim(Prim::Bool)
 }

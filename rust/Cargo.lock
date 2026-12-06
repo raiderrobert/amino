@@ -21,11 +21,13 @@ checksum = "c880a97d28a3681c0267bd29cff89621202715b065127cd445fa0f0fe0aa2880"
 name = "amino-core"
 version = "0.1.0"
 dependencies = [
+ "amino-core",
  "pest",
  "pest_meta",
  "pest_vm",
  "regex",
  "serde_json",
+ "stacker",
 ]
 
 [[package]]

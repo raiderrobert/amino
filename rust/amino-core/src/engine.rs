@@ -15,15 +15,24 @@ use crate::eval::{Ctx, FunctionImpl, Ir, OperatorImpl, Outcome, is_bool, lower};
 use crate::record::{Json, Record};
 
 /// The version of SPEC.md this implementation follows (SPEC.md §3.5).
-pub const LANGUAGE_VERSION: &str = "0.1";
+pub const LANGUAGE_VERSION: &str = "0.2";
 /// Default maximum expression length in octets (SPEC.md §6.6).
 pub const DEFAULT_MAX_LENGTH: usize = 10_000;
 /// Default maximum nesting depth (SPEC.md §6.6).
 pub const DEFAULT_MAX_DEPTH: usize = 100;
-/// The largest maximum depth a deployer can configure (SPEC.md §6.6 allows refusing more than 1,000).
+/// The largest maximum depth a deployer can configure (SPEC.md §6.6 allows refusing more than 1,000). On
+/// WebAssembly the engine's call stack, not the core, bounds recursion; V8 overflows it at about 870 levels of
+/// parentheses when its code is fully optimized, and an overflow leaves the instance unusable, so the WebAssembly
+/// builds stop at 250, a margin of more than three.
+#[cfg(not(target_family = "wasm"))]
 pub const MAX_CONFIGURABLE_DEPTH: usize = 1_000;
+/// The largest maximum depth a deployer can configure on WebAssembly; see the native constant.
+#[cfg(target_family = "wasm")]
+pub const MAX_CONFIGURABLE_DEPTH: usize = 250;
 /// The largest maximum length a deployer can configure (SPEC.md §6.6 allows refusing more than 1,000,000).
 pub const MAX_CONFIGURABLE_LENGTH: usize = 1_000_000;
+
+static NEXT_ENGINE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// Record validation mode (SPEC.md §8.5). The default is loose.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -37,6 +46,8 @@ pub enum Mode {
 type OperatorImpl = ();
 
 struct Inner {
+    #[cfg_attr(not(feature = "eval"), allow(dead_code))]
+    id: u64,
     schema: Schema,
     ops: OperatorSet,
     preset: Preset,
@@ -144,7 +155,7 @@ impl EngineBuilder {
         }
         let schema = Schema::with_matcher(&self.schema, self.custom_types, self.matcher)?;
         let defs: Vec<OperatorDef> = self.operators.iter().map(|(d, _)| d.clone()).collect();
-        let mut signatures = Vec::with_capacity(defs.len());
+        let mut signatures: Vec<CustomSignature> = Vec::with_capacity(defs.len());
         for d in &defs {
             let inputs = d
                 .input_types
@@ -156,6 +167,14 @@ impl EngineBuilder {
                 .resolve_type_text(&d.result_type)
                 .map_err(|e| Error::new(Code::Config, format!("operator \"{}\": {}", d.token, e.message)))?
                 .ty;
+            if defs.iter().zip(&signatures).any(|(e, sig)| {
+                e.token == d.token && e.fixity.is_prefix() == d.fixity.is_prefix() && sig.inputs == inputs
+            }) {
+                return Err(Error::new(
+                    Code::OperatorConflict,
+                    format!("\"{}\" is already registered for these input types", d.token),
+                ));
+            }
             signatures.push(CustomSignature { inputs, result });
         }
         #[cfg(feature = "eval")]
@@ -173,6 +192,7 @@ impl EngineBuilder {
             table
         };
         Ok(Engine(Arc::new(Inner {
+            id: NEXT_ENGINE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             schema,
             ops: operator_set(&defs),
             preset: self.preset,
@@ -266,31 +286,80 @@ impl Engine {
         let ty = checker.check(&node)?;
         let selections = checker.selections.take();
         let ir = lower(&inner.schema, &node, &mut selections.into_iter());
-        let condition = is_bool(&inner.schema, &ty);
+        let condition = is_bool(&ty);
         Ok(Compiled { engine: self.clone(), ir, type_name: inner.schema.type_name(&ty), condition })
     }
 
-    /// Validates a record in the engine's mode (SPEC.md §8.5). Returns the record and the paths loose mode made
-    /// missing, each a warning with the code `record_validation`.
+    /// Validates a record in the engine's mode (SPEC.md §8.5). Returns the record, bound to this engine, and the
+    /// paths loose mode made missing, each a warning with the code `record_validation`. In strict mode a record that
+    /// does not conform is an error with that code.
     #[cfg(feature = "eval")]
     pub fn validate_record(&self, record: &Json) -> Result<(Record, Vec<String>)> {
         if !matches!(record, Json::Object(_)) {
             return Err(Error::new(Code::RecordValidation, "a record must be an object"));
         }
-        let (rec, warnings) = self.0.schema.validate_record(record);
+        let (fields, warnings) = self.0.schema.validate_fields(record);
         if self.0.mode == Mode::Strict && !warnings.is_empty() {
             return Err(Error::new(
                 Code::RecordValidation,
                 format!("record does not conform: {}", warnings.join(", ")),
             ));
         }
-        Ok((rec, warnings))
+        Ok((Record { engine: self.0.id, fields }, warnings))
     }
 
-    /// Validates records once for evaluation by many expressions. A record that fails strict validation is `None`.
+    /// Validates records once, for evaluation by many expressions of this engine.
     #[cfg(feature = "eval")]
-    pub fn load(&self, records: &[Json]) -> Vec<Option<Record>> {
-        records.iter().map(|r| self.validate_record(r).ok().map(|(rec, _)| rec)).collect()
+    pub fn load(&self, records: &[Json]) -> Loaded {
+        let mut out = Loaded { engine: self.0.id, records: Vec::with_capacity(records.len()), reports: Vec::new() };
+        for r in records {
+            match self.validate_record(r) {
+                Ok((rec, warnings)) => {
+                    out.records.push(Some(rec));
+                    out.reports.push(Ok(warnings));
+                }
+                Err(e) => {
+                    out.records.push(None);
+                    out.reports.push(Err(e));
+                }
+            }
+        }
+        out
+    }
+
+    #[cfg(feature = "eval")]
+    fn owns(&self, engine: u64) -> Result<()> {
+        if engine == self.0.id {
+            Ok(())
+        } else {
+            Err(Error::new(Code::Config, "the records were validated by another engine"))
+        }
+    }
+}
+
+/// Records validated once by [`Engine::load`], bound to that engine.
+#[cfg(feature = "eval")]
+#[derive(Clone, Debug)]
+pub struct Loaded {
+    engine: u64,
+    records: Vec<Option<Record>>,
+    reports: Vec<Result<Vec<String>>>,
+}
+
+#[cfg(feature = "eval")]
+impl Loaded {
+    pub fn len(&self) -> usize {
+        self.records.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.records.is_empty()
+    }
+
+    /// What validation reported for each record (SPEC.md §8.5): the paths loose mode made missing, each a warning
+    /// with the code `record_validation`, or the `record_validation` error strict mode rejected it with.
+    pub fn reports(&self) -> &[Result<Vec<String>>] {
+        &self.reports
     }
 }
 
@@ -323,8 +392,14 @@ impl Compiled {
         }
     }
 
-    /// The expression's outcome for a validated record (SPEC.md §9.1, §9.7).
-    pub fn outcome(&self, record: &Record) -> Outcome {
+    /// The expression's outcome for a record this engine validated (SPEC.md §9.1, §9.7). A record validated by
+    /// another engine is an error.
+    pub fn outcome(&self, record: &Record) -> Result<Outcome> {
+        self.engine.owns(record.engine)?;
+        Ok(self.eval(record))
+    }
+
+    fn eval(&self, record: &Record) -> Outcome {
         let inner = &*self.engine.0;
         let ctx = Ctx {
             schema: &inner.schema,
@@ -339,13 +414,13 @@ impl Compiled {
     /// `type_mismatch` for an expression whose type is not `Bool`.
     pub fn matches(&self, record: &Record) -> Result<bool> {
         self.require_condition()?;
-        Ok(self.outcome(record).is_true())
+        Ok(self.outcome(record)?.is_true())
     }
 
-    /// Validates each record, then reports its outcome. A record that fails strict validation reports
-    /// `record_validation` instead.
+    /// Validates each record, then reports its outcome, for an expression of any type. A record that fails strict
+    /// validation reports its `record_validation` error instead.
     pub fn outcomes(&self, records: &[Json]) -> Vec<Result<Outcome>> {
-        records.iter().map(|r| self.engine.validate_record(r).map(|(rec, _)| self.outcome(&rec))).collect()
+        records.iter().map(|r| self.engine.validate_record(r).map(|(rec, _)| self.eval(&rec))).collect()
     }
 
     /// Validates each record, then reports whether the expression matches it. A record that fails strict
@@ -355,14 +430,25 @@ impl Compiled {
         Ok(self.outcomes(records).into_iter().map(|o| o.is_ok_and(|o| o.is_true())).collect())
     }
 
-    /// Like [`Compiled::filter`], for records validated by [`Engine::load`].
-    pub fn filter_loaded(&self, records: &[Option<Record>]) -> Result<Vec<bool>> {
+    /// Like [`Compiled::filter`], for records this engine validated with [`Engine::load`].
+    pub fn filter_loaded(&self, records: &Loaded) -> Result<Vec<bool>> {
         self.require_condition()?;
-        Ok(records.iter().map(|r| r.as_ref().is_some_and(|r| self.outcome(r).is_true())).collect())
+        self.engine.owns(records.engine)?;
+        Ok(records.records.iter().map(|r| r.as_ref().is_some_and(|r| self.eval(r).is_true())).collect())
     }
 
-    /// The outcome for each record validated by [`Engine::load`]; `None` for a record strict validation rejected.
-    pub fn outcomes_loaded(&self, records: &[Option<Record>]) -> Vec<Option<Outcome>> {
-        records.iter().map(|r| r.as_ref().map(|r| self.outcome(r))).collect()
+    /// Like [`Compiled::outcomes`], for records this engine validated with [`Engine::load`].
+    pub fn outcomes_loaded(&self, records: &Loaded) -> Result<Vec<Result<Outcome>>> {
+        self.engine.owns(records.engine)?;
+        Ok(records
+            .records
+            .iter()
+            .zip(&records.reports)
+            .map(|(r, report)| match (r, report) {
+                (Some(r), _) => Ok(self.eval(r)),
+                (None, Err(e)) => Err(e.clone()),
+                (None, Ok(_)) => unreachable!("a record without a value has an error"),
+            })
+            .collect())
     }
 }

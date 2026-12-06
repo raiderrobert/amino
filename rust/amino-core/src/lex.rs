@@ -171,28 +171,33 @@ impl<'a> Cursor<'a> {
     }
 
     /// Rule `s`: `[ \t]*`. Remembers the last run it skipped, because every precedence level tries `s` before an
-    /// operator at the same position.
+    /// operator at the same position. Whitespace is text too: inside more open constructs than the maximum depth,
+    /// it ends the parse with `depth_exceeded` (SPEC.md §6.6), so `f( )` adds a level where `f()` does not.
     #[inline]
-    pub fn ws(&mut self) {
-        if self.pos == self.ws_cache.0 {
-            self.pos = self.ws_cache.1;
-            return;
-        }
+    pub fn ws(&mut self) -> PResult<()> {
         let start = self.pos;
-        self.pos += self.b[start..].iter().take_while(|&&c| c == b' ' || c == b'\t').count();
-        self.ws_cache = (start, self.pos);
+        if start == self.ws_cache.0 {
+            self.pos = self.ws_cache.1;
+        } else {
+            self.pos += self.b[start..].iter().take_while(|&&c| c == b' ' || c == b'\t').count();
+            self.ws_cache = (start, self.pos);
+        }
+        if self.pos > start && self.depth > self.max_depth {
+            return Err(Fail::Depth(start));
+        }
+        Ok(())
     }
 
     /// Rule `S`: `[ \t]+`.
     #[inline]
-    pub fn ws1(&mut self) -> bool {
+    pub fn ws1(&mut self) -> PResult<bool> {
         let start = self.pos;
-        self.ws();
+        self.ws()?;
         if self.pos == start {
             self.miss();
-            false
+            Ok(false)
         } else {
-            true
+            Ok(true)
         }
     }
 
@@ -359,7 +364,7 @@ impl<'a> Cursor<'a> {
             return Ok(None);
         }
         self.depth += 1;
-        let r = self.list_body();
+        let r = crate::stack::guard(|| self.list_body());
         self.depth -= 1;
         match r {
             Ok(Some(items)) if self.eat(b']')? => Ok(Some(Lit::List(items))),
@@ -372,18 +377,18 @@ impl<'a> Cursor<'a> {
     }
 
     fn list_body(&mut self) -> PResult<Option<Vec<Lit>>> {
-        self.ws();
+        self.ws()?;
         let mut items = Vec::new();
         if let Some(first) = self.element()? {
             items.push(first);
             loop {
                 let save = self.pos;
-                self.ws();
+                self.ws()?;
                 if !self.eat(b',')? {
                     self.restore(save);
                     break;
                 }
-                self.ws();
+                self.ws()?;
                 match self.element()? {
                     Some(e) => items.push(e),
                     None => {
@@ -393,7 +398,7 @@ impl<'a> Cursor<'a> {
                 }
             }
         }
-        self.ws();
+        self.ws()?;
         Ok(Some(items))
     }
 
