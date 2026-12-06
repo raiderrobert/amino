@@ -65,7 +65,7 @@ Always:
 
 ## Implementation status
 
-### Python (reference implementation)
+### Python
 
 Probed on 2026-09-05 against the `feat/sql-backends` branch. This table is the honest state and is updated as gaps close.
 
@@ -86,11 +86,11 @@ Guarantees 1 and 3 close together with one parser change. Guarantee 5 is a depth
 
 ### Go
 
-The Go host was written against the corpus after the gaps above were known, and enforces all six guarantees: undeclared functions and mismatched built-in comparisons are parse errors, expression length and nesting depth are capped by default (10,000 bytes and 100 levels, configurable), truncated input is a `syntax` error rather than a crash, and custom type validators run during record validation. Its SQL backends produce the same SQL as Python's, verified by tests that assert the exact strings. It has not yet been run through a parity suite against live databases; that is the next step for it.
+The Go host was written against the corpus after the gaps above were known, and enforces guarantees 1 to 5: undeclared functions and mismatched built-in comparisons are parse errors, expression length and nesting depth are capped by default (10,000 bytes and 100 levels, configurable), truncated input is a `syntax` error rather than a crash, and custom type validators run during record validation. Guarantee 6 is partial: its evaluator does not yet use the three-valued logic for missing values that SPEC.md §9 requires, it compares large integers as float64, and it does not validate struct fields. The `go` entries in the corpus's `xfail` maps list every known gap. Its SQL backends produce the same SQL as Python's, verified by tests that assert the exact strings. It has not yet been run through a parity suite against live databases; that is the next step for it.
 
 ### TypeScript
 
-Same position as Go: written against the corpus, enforces all six guarantees at parse time and in record validation, passes every case. It has no SQL targets, so guarantee 3 does not apply to it. Its `validate()` is the browser-side feedback described under "What amino does not guarantee": a convenience, re-parsed by the server.
+Same position as Go: written against the corpus, and enforces guarantees 1, 2, 4, and 5. Guarantee 6 is partial for the same reasons as Go, plus two of its own: it orders strings by UTF-16 code unit rather than by code point, and it reads every number as a JavaScript number. The `typescript` entries in the corpus's `xfail` maps list every known gap. It has no SQL targets, so guarantee 3 does not apply to it. Its `validate()` is the browser-side feedback described under "What amino does not guarantee": a convenience, re-parsed by the server.
 
 ## Reporting
 

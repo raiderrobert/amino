@@ -2,7 +2,7 @@
 
 The schema is the contract between a developer and the people who write expressions. It declares every field, type, struct, constraint, and function an expression may reference. Anything not declared cannot be named, which is the foundation of the [security model](security.md).
 
-Schema files use the `.amn` extension by convention and are passed to `amino.load_schema()` as a path or as text. The formal grammar is [spec/grammar/schema.peg](../spec/grammar/schema.peg).
+Schema files use the `.amn` extension by convention and are passed to `amino.load_schema()` as a path or as text. This guide explains the schema language with examples. The normative definition is [spec/SPEC.md §5](../spec/SPEC.md#5-schema-language) and the grammar [spec/grammar/schema.peg](../spec/grammar/schema.peg). Where this guide and the spec disagree, the spec governs.
 
 ```
 # Loan application
@@ -30,7 +30,7 @@ One per line, `name: Type`. Comments start with `#`.
 
 ## Lists
 
-`List[T]`. Used with `in` and `not in` in expressions, and validated for element type and count on the Python target.
+`List[T]`. An expression cannot test membership in a list field yet: the right side of `in` and `not in` is always a list literal, and membership in a list field is an open issue ([SPEC.md §15](../spec/SPEC.md#15-open-issues)). A list field can be passed to a function or tested with `is missing`. Records are validated for element type and count.
 
 ```
 tags: List[Str]
@@ -48,7 +48,7 @@ age: Int? {min: 13}        # constraint applies only when present
 
 A required field that is missing from a record is rejected in strict decisions mode, or dropped with a warning in loose mode. See [targets.md](targets.md#decision-validation).
 
-On SQL targets an optional field maps naturally to a nullable column, and comparisons against NULL follow SQL's three-valued logic, which differs from the Python target. See [targets.md](targets.md#divergence-from-the-python-evaluator).
+On SQL targets an optional field maps naturally to a nullable column, and comparisons against NULL follow SQL's three-valued logic. [SPEC.md §9](../spec/SPEC.md#9-evaluation) gives every target that logic: a comparison with a missing value is unknown, and an expression matches only when it is true. The in-process evaluators do not implement this yet. See [targets.md](targets.md#divergence-from-the-python-evaluator).
 
 ## Constraints
 
@@ -56,8 +56,8 @@ A block after the type. All constraints in a block must hold. They are enforced 
 
 ```
 age: Int {min: 18, max: 120}
-username: Str {minLength: 3, maxLength: 20, pattern: "^[a-zA-Z0-9_]+$"}
-status: Str {oneOf: ["active", "inactive", "pending"]}
+username: Str {minLength: 3, maxLength: 20, pattern: '[a-zA-Z0-9_]+'}
+status: Str {oneOf: ['active', 'inactive', 'pending']}
 tags: List[Str] {minItems: 1, maxItems: 10, unique: true}
 ```
 
@@ -68,13 +68,13 @@ Implemented constraint keys:
 | `min`, `max` | `Int`, `Float` | inclusive bounds |
 | `exclusiveMin`, `exclusiveMax` | `Int`, `Float` | exclusive bounds |
 | `minLength`, `maxLength`, `exactLength` | `Str` | character count |
-| `pattern` | `Str` | regex the whole value must match |
-| `oneOf` | any | value is one of the listed literals |
-| `const` | any | value equals this literal |
+| `pattern` | `Str` | an I-Regexp (RFC 9485) the whole value must match |
+| `oneOf` | any primitive or custom type | value is one of the listed literals |
+| `const` | any primitive or custom type | value equals this literal |
 | `minItems`, `maxItems` | `List` | element count |
 | `unique` | `List` | elements are distinct |
 
-The schema parser accepts any key, so `format` and `exactItems` parse but are not enforced. They appeared in earlier design documents and are not implemented. Cross-field constraints, such as `end_date` after `start_date`, are out of scope; write them as expressions.
+Strings in constraints are single-quoted, as in expressions. The set of keys is closed ([SPEC.md §5.6](../spec/SPEC.md#56-constraints)): any other key, including `format` and `exactItems` from earlier design documents, is rejected. The hosts accept any key today. Cross-field constraints, such as `end_date` after `start_date`, are out of scope; write them as expressions.
 
 ## Structs
 
@@ -118,7 +118,7 @@ engine.register_type("ipv4", base="Str", validator=is_valid_ipv4)
 source_ip: ipv4
 ```
 
-Built in: `ipv4`, `ipv6`, `cidr`, `email`, `uuid`, all with base `Str`. The validator runs during record validation on the Python target. The base type is what SQL targets use to choose a parameter type, and what operators fall back to when no overload is registered for the custom type itself.
+Built in: `ipv4`, `ipv6`, `cidr`, `email`, `uuid`, all with base `Str`. The validator runs during record validation ([SPEC.md §8](../spec/SPEC.md#8-records)); the Python host does not run it yet. The base type is what SQL targets use to choose a parameter type, and what operators fall back to when no overload is registered for the custom type itself.
 
 ## Type enforcement modes
 

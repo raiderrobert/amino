@@ -1,6 +1,6 @@
 # amino for Python
 
-The reference implementation. Its behaviour is the specification that other hosts must match, and it is the only host today with an in-process evaluator and SQL targets.
+The reference implementation: a complete host kept current as a working example. It conforms to [`../spec/SPEC.md`](../spec/SPEC.md) like every other host and does not decide what the language means ([ADR 007](../docs/adr/007-the-specification-is-normative.md)); where it falls short, the conformance corpus marks the case as an expected failure for Python.
 
 ## Install
 

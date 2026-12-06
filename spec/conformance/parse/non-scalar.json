@@ -1,0 +1,7 @@
+{
+  "schema": "name: Str",
+  "cases": [
+    {"name": "lone surrogate inside a string", "expression_text": {"utf16": [110, 97, 109, 101, 32, 61, 32, 39, 97, 55296, 98, 39], "utf8": "6e616d65203d202761eda0806227"}, "expect": "reject", "error": "syntax", "grammar": "reject", "xfail": {"python": "accepts text that is not a sequence of Unicode scalar values", "go": "accepts invalid UTF-8 inside a string", "typescript": "accepts text that is not a sequence of Unicode scalar values"}},
+    {"name": "invalid UTF-8 byte inside a string", "expression_text": {"utf8": "6e616d65203d202761ff6227"}, "expect": "reject", "error": "syntax", "grammar": "reject", "xfail": {"go": "accepts invalid UTF-8 inside a string"}}
+  ]
+}

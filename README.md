@@ -17,7 +17,7 @@ Amino is that language, built once, so the feature on top of it can be small. It
 - **Checked against a schema.** An expression can only name fields, functions, and operators you declared. Unknown names are rejected before anything runs.
 - **Safe to accept from people you don't trust.** Nothing a user types executes, and the language has no loops, assignment, or way to reach past the schema. See [docs/security.md](docs/security.md).
 - **Runs in more than one place.** The same expression decides for one record in process and selects all matching records in the database, with a test suite that keeps the answers identical.
-- **Small enough to reimplement.** Two grammar files and a conformance corpus. There are Python, Go, and TypeScript hosts, and the TypeScript one validates in the browser as the user types.
+- **Small enough to reimplement.** A written [specification](spec/SPEC.md), two grammar files, and a conformance corpus. There are Python, Go, and TypeScript hosts, and the TypeScript one validates in the browser as the user types.
 
 It borrows GraphQL's central move, a schema that decides what a client can say, and points it at a different problem. GraphQL lets clients choose which fields come back. Amino lets users choose which records do.
 
@@ -107,15 +107,20 @@ Not on PyPI yet:
 pip install "git+https://github.com/raiderrobert/amino.git#subdirectory=python"
 ```
 
-Python 3.10 or newer. Database drivers are optional extras, `amino[postgres]` and `amino[clickhouse]`, and are only needed to execute what a backend produces. The Python package is the reference implementation. Go and TypeScript hosts exist and pass the same conformance corpus. See [ADR 006](docs/adr/006-repository-layout-for-multiple-hosts.md).
+Python 3.10 or newer. Database drivers are optional extras, `amino[postgres]` and `amino[clickhouse]`, and are only needed to execute what a backend produces.
+
+## Specification
+
+The language is defined by [spec/SPEC.md](spec/SPEC.md), its grammars, and its conformance corpus, not by any host. Python is the reference implementation, and it is held to the spec like the Go and TypeScript hosts; where a host falls short, the corpus marks the case as an expected failure for that host. See [ADR 007](docs/adr/007-the-specification-is-normative.md) and [ADR 006](docs/adr/006-repository-layout-for-multiple-hosts.md).
 
 ## Learn more
 
 Start with [docs/README.md](docs/README.md), which orders the rest. The short version:
 
+- [The specification](spec/SPEC.md): the normative definition of both languages, typing, evaluation, SQL equivalence, and error codes
 - [What amino is for and what that requires](docs/adr/005-one-language-for-user-written-conditions.md), including the GraphQL comparison
 - [Security model](docs/security.md): the threat model, the guarantees, and their current status
-- [Expression language](docs/expression-language.md) and [schema language](docs/schema-language.md)
+- Guides to the [expression language](docs/expression-language.md) and the [schema language](docs/schema-language.md)
 - [Targets](docs/targets.md): the Python evaluator with match modes, Postgres, ClickHouse, and writing your own
 - [Python API reference](python/API.md)
 - [Development](DEVELOPMENT.md), and the [conformance corpus](spec/conformance/README.md) every host must pass

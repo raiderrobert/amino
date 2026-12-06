@@ -1,5 +1,7 @@
 # Expression Language Reference
 
+This guide explains the expression language with examples. The normative definition is [spec/SPEC.md](../spec/SPEC.md): §6 for syntax and operators, §7 for typing, §9 for evaluation. Where this guide and the spec disagree, the spec governs.
+
 An amino expression is a single, side-effect-free condition over one record, written against a schema. It is the language under features like rules engines and query boxes, so it is one fixed grammar: a developer supplies vocabulary through the schema (fields, types, functions, custom operators) but not syntax. A fixed grammar is what lets features share the language, lets it be implemented in more than one host, and lets it be safe to accept from untrusted users. See [ADR 005](adr/005-one-language-for-user-written-conditions.md).
 
 The same expression can be evaluated in-process or compiled to SQL. Which happens is a property of the target, not the expression. See [targets.md](targets.md).
@@ -44,7 +46,7 @@ score_customer(id, tier)
 
 ## Operators
 
-The parser is a Pratt parser. Every operator has a binding power (higher binds tighter), an associativity, and a type signature. Built-in operators and their binding powers:
+Every operator has a binding power (higher binds tighter), an associativity, and a type signature. [SPEC.md §6.3](../spec/SPEC.md#63-standard-operator-set) has the normative table. Built-in operators and their binding powers:
 
 | Operator | Kind | Binding power | Signature |
 |---|---|---|---|
@@ -55,8 +57,9 @@ The parser is a Pratt parser. Every operator has a binding power (higher binds t
 | `=`, `!=` | infix | 40 | `(T, T) -> Bool` |
 | `>`, `<`, `>=`, `<=` | infix | 40 | `(T, T) -> Bool` |
 | `contains` | infix | 40 | `(Str, Str) -> Bool` |
+| `is missing`, `is not missing` | postfix | 40 | `(T) -> Bool` |
 
-All comparison and membership operators share binding power 40 and are left-associative, so `a = b = c` parses as `(a = b) = c`. Write parentheses when in doubt. SQL targets emit parentheses around every binary node so precedence never depends on the database.
+Comparison and membership operators share binding power 40 and do not chain: `a = b = c` and `1 < score < 10` are syntax errors. Write `1 < score and score < 10`, or `(a = b) = c` if that is really what you mean. The hosts still accept chains today; the corpus marks it. SQL targets emit parentheses around every binary node so precedence never depends on the database.
 
 `and`, `or`, `not`, parentheses, literals, field references, and function calls are the irreducible minimum. They are present in every operator preset and cannot be removed.
 
@@ -99,12 +102,14 @@ A custom operator has a Python implementation, so only the Python target can exe
 
 Parsing resolves every node's type from the schema and annotates the AST. The root's type is the expression's result type: `Bool` for a predicate, `Int` or `Float` for a scoring expression.
 
-What the parser rejects today:
+[SPEC.md §7](../spec/SPEC.md#7-typing) defines the rules every host must apply. The Go and TypeScript hosts apply most of them. The rest of this section describes the Python host.
+
+What the Python parser rejects today:
 
 - A field reference not in the schema.
 - An operator with no registration for the operand types when more than one registration exists for that token. This is how a domain can give `=` a different implementation for `cidr` operands.
 
-What the parser does **not** reject today, and should:
+What the Python parser does **not** reject today, and should:
 
 - A built-in comparison between mismatched types. `name = 5` on a `Str` field parses, and evaluates false on every target. `score contains 'x'` on an `Int` field parses. This is because built-in operators are registered with wildcard signatures, and a single registration is always accepted regardless of operand types.
 - A function call to a function not declared in the schema. It is given type `Any`. On the Python target it fails at evaluation. On SQL targets it is emitted verbatim, which is a security defect. See [security.md](security.md#implementation-status).
@@ -113,7 +118,17 @@ What the parser does **not** reject today, and should:
 
 ## Result types
 
-An expression usually has type `Bool`. Expressions of type `Int` or `Float` are valid and are used by the Python target's `score` match mode, where `Bool` results coerce to `1` and `0`. SQL targets accept only `Bool` roots since they produce a `WHERE` predicate.
+An expression usually has type `Bool`. Expressions of type `Int` or `Float` are valid and are used by the Python target's `score` match mode, where `Bool` results coerce to `1` and `0`. Only a `Bool` expression can match a record; the hosts still treat other values as true or false today. SQL targets accept only `Bool` roots since they produce a `WHERE` predicate.
+
+## Missing values and errors
+
+A comparison with a missing field is neither true nor false but unknown, as in SQL, and an expression matches a record only when it is true. So `not (score > 5)` does not match a record with no `score`, and neither does `score > 5`. Use `score is missing` or `score is not missing` to ask about the field itself:
+
+```
+status != 'closed' or status is missing
+```
+
+When a function fails, the expression's outcome is an error, never a match, and the evaluator reports it. [SPEC.md §9](../spec/SPEC.md#9-evaluation) has the full rules. The hosts do not implement these rules or the presence test yet; the corpus marks each case they fail.
 
 ## What is deliberately absent
 
@@ -122,10 +137,12 @@ These are not missing features. Leaving them out is what keeps the language smal
 - No assignment, variables, or `let`.
 - No loops or recursion.
 - No user-defined functions inside the language. Functions are declared in the schema and implemented by the developer.
-- No string escaping or interpolation.
+- No interpolation. (String escapes are missing too, but that is an open issue, not a decision: [SPEC.md §15](../spec/SPEC.md#15-open-issues).)
 - No statements. One expression is the whole program.
 - No projection, ordering, or aggregation. The expression says which records qualify, not what to return.
 
 ## Grammar
 
-The formal grammar of the irreducible minimum is [spec/grammar/rules.peg](../spec/grammar/rules.peg). With the [conformance corpus](../spec/conformance/README.md), it is the specification that every host implementation must match. Operator-level parsing is driven by the Pratt table and is described by the binding-power table above.
+[spec/grammar/rules.peg](../spec/grammar/rules.peg) is the complete, normative grammar for the standard operator set, with one rule per row of the binding-power table above. [SPEC.md §6.4 and §6.5](../spec/SPEC.md#6-expression-language) say how presets and custom operators relate to it. `just check-spec` checks the [conformance corpus](../spec/conformance/README.md) against it.
+
+The grammar is a little stricter than the hosts' tokenizers today: it rejects a space between a function name and `(`, spaces around the `.` of a field path, list elements without commas, and `not` as the operand of a comparison (`active = not done`; write `active = (not done)`).

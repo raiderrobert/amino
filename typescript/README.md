@@ -1,6 +1,6 @@
 # amino for TypeScript
 
-Parse, type-check, and evaluate amino expressions in the browser or in Node. Zero runtime dependencies. It passes every case in [`../spec/conformance/`](../spec/conformance/README.md), including the ones the Python reference implementation still marks as expected failures.
+Parse, type-check, and evaluate amino expressions in the browser or in Node. Zero runtime dependencies. It implements [`../spec/SPEC.md`](../spec/SPEC.md) and runs every case in [`../spec/conformance/`](../spec/conformance/README.md); the cases it does not pass yet carry a `typescript` entry in their `xfail` map.
 
 Not published yet. Install from the repository:
 

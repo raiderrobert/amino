@@ -3,6 +3,8 @@
 **Date**: 2026-09-06
 **Status**: Accepted
 
+> Amended by [ADR 007](007-the-specification-is-normative.md) (2026-12-06): `spec/` also holds `SPEC.md`, the normative prose, and Python is a reference implementation without authority over the specification.
+
 ## Context
 
 ADR 005 requirement 5 commits amino to more than one host implementation: Python as the reference, TypeScript for composing and validating in the browser, and Go for services. Until now the repository was the Python package, with the grammars filed under `docs/`. A second implementation would have had nowhere to sit that did not read as an add-on to the first, and nothing shared to be measured against except the Python code itself.

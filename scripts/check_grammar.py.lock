@@ -1,0 +1,29 @@
+version = 1
+requires-python = ">=3.10"
+
+[manifest]
+requirements = [{ name = "pe", specifier = "==0.6.0" }]
+
+[[package]]
+name = "pe"
+version = "0.6.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/29/75/db4b5e5e11abc751b4b0c4c0a47d26265bda403f771c5d189f8129607d0d/pe-0.6.0.tar.gz", hash = "sha256:dabec4ba7bd5fe2ab11a39a4343feaa453f002082918586a64b9216d550787e6", size = 210078 }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/36/f6/604dfe44f95925723af18e7a6bc19a5fd55800227a8941efd410ab225695/pe-0.6.0-cp310-cp310-macosx_11_0_arm64.whl", hash = "sha256:36d2058cd38c0f90bb4d4e28d87b2942fd417e7ff6a2cf29ff5a52d5f26930e1", size = 316835 },
+    { url = "https://files.pythonhosted.org/packages/cc/3a/d42708f3dd279bf19b7b8573cff1bef4b9d6594fd5d3700008858950f450/pe-0.6.0-cp310-cp310-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl", hash = "sha256:1db5386bdf0d5b5d5a1f9561e331019ff88b8eb287aa7f58fee440bdcf12f6ae", size = 1027690 },
+    { url = "https://files.pythonhosted.org/packages/0b/43/7b336a4563ea9cc2e0bf6cf653bb6eb63768aab2440e28a143f0b2574213/pe-0.6.0-cp310-cp310-musllinux_1_2_x86_64.whl", hash = "sha256:cccbc56c7a49bb52db26f49dc6abbb5c6431eda28ff8c11ca107db509f9970c3", size = 1015165 },
+    { url = "https://files.pythonhosted.org/packages/77/3c/8ca149fd548a1ca3c6c0572ac4b7f8ba7af73527f53339c28c345fbaf63f/pe-0.6.0-cp310-cp310-win_amd64.whl", hash = "sha256:28b841d0a3ec0a94231d3d326c28d6cbf0eb9b4c2e89d9433cba717f1ae649ff", size = 310196 },
+    { url = "https://files.pythonhosted.org/packages/98/46/c983a4327904c965d6d7e5fa4e42f0188229f966e65d4b033bf3f0c5f329/pe-0.6.0-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:8f5386de8727408bcdc0e61d3350d9fe47c69fb222500d04e532c001b937e17a", size = 318956 },
+    { url = "https://files.pythonhosted.org/packages/77/f3/c515b5a6da0a67c74b46339cb2915e2412fcd6b38b11f4a780c784b03827/pe-0.6.0-cp311-cp311-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl", hash = "sha256:daf9241470c1e24481e925bb7af920e6ab986400ea9bb34734b0be44dd648e0e", size = 1081031 },
+    { url = "https://files.pythonhosted.org/packages/c9/37/c03b1c658b71c36d2bfe1d1016e2824ad55eb895ac16d1cec4aa59bc2c3d/pe-0.6.0-cp311-cp311-musllinux_1_2_x86_64.whl", hash = "sha256:2e74d1d06e7d68d163ddb4576c401b1e6f4cb769bbba8f6146b340bc8bada99b", size = 1069342 },
+    { url = "https://files.pythonhosted.org/packages/13/28/be8fd4b6a42e32771cb78ac272ed2f4e15c15c5a450e3ec0282076c4d0e5/pe-0.6.0-cp311-cp311-win_amd64.whl", hash = "sha256:e005ccf5421d79c991f871f58e53ba32a0fb7a82db1a0c594ebb9e629a874775", size = 310612 },
+    { url = "https://files.pythonhosted.org/packages/98/de/33ac90ae4a0e6b8b4ff1f8ee4dc695cfc8df03996373e5ed73a9cc5491c1/pe-0.6.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:85774b7a67302e8599dc10e68d68dc383a3817512c1acfa0d13656252d68a0b5", size = 313969 },
+    { url = "https://files.pythonhosted.org/packages/87/0e/96571224d24468b480faf753f8f2a5f0812fdaab8b3f6ba866a9d8839133/pe-0.6.0-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl", hash = "sha256:cc7e284c8214d96becc17bf77b3230a55d67399cbc89551443962665754968e8", size = 1069166 },
+    { url = "https://files.pythonhosted.org/packages/cc/45/61a806fa55f0ec5e1f54d224db54c1e781eb0985faddd40f9d151434cba5/pe-0.6.0-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:e0613ed07964c6da0a0d18155009fb3b7cd189568ec228be47dda46fb5aa7e61", size = 1044402 },
+    { url = "https://files.pythonhosted.org/packages/ed/d4/f683509515a00e266ef4922a360eeb8e3e24dfdcb6dc18c24a69d1e4e7b3/pe-0.6.0-cp312-cp312-win_amd64.whl", hash = "sha256:1138d94cc3eacd194351ddf6575c3070352c868f38e59407c98434af599ba130", size = 306703 },
+    { url = "https://files.pythonhosted.org/packages/f4/ef/04d5cecf16528592422e176257bd4c040010312c2e72f1a7ecc48af76ba5/pe-0.6.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:1896d9b7f1fc6bb841c7ceb6744a43a43b158c07eeb486671b3f7bd07af6e9e5", size = 312359 },
+    { url = "https://files.pythonhosted.org/packages/90/cb/36365e2dc2b238762dccb4ed3eb659e002395f890a0732c99b593239ce01/pe-0.6.0-cp313-cp313-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl", hash = "sha256:0da30d1567ee4fc77e2c30061f089e73226f926246e4368e6442e6802aeb0f77", size = 1058094 },
+    { url = "https://files.pythonhosted.org/packages/b9/c6/ca68d5a9ab8542103c857315cc00895e5b4c7033b09f3dc2a582df156dcc/pe-0.6.0-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:1c78e9c9a7a198b03e3142e37eeab2d032c64ff38d5fa028028b1dda2afb8f18", size = 1028545 },
+    { url = "https://files.pythonhosted.org/packages/cd/8a/2ec1d45c440c990de38efdfadb160318cee1d2e09f5efc22d116a085686d/pe-0.6.0-cp313-cp313-win_amd64.whl", hash = "sha256:cc2ab8a9399f177de4fb02d20c42b7c993a2bd14d9db310d16e331112a449974", size = 306974 },
+]
