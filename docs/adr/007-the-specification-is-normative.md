@@ -1,7 +1,7 @@
 # ADR 007: The Specification Is Normative
 
 **Date**: 2026-12-06
-**Status**: Proposed. The choices Robert signed off on are marked Accepted in the tables below. This ADR becomes Accepted when the fixes made in response to the spec reviews are themselves reviewed.
+**Status**: Accepted (2026-12-06). Robert signed off on the choices below and approved merging after the review fixes were reviewed.
 **Supersedes**: ADR 002 decision 3 and its consequence "Python correctness is the specification for all other implementations"; the sentence in ADR 005 requirement 5 that makes Python the reference implementation; the rule in `spec/conformance/README.md` that disagreements between Python and the corpus are decided case by case.
 
 ## Context
@@ -93,29 +93,29 @@ These are not among the choices Robert signed off on. They close gaps the review
 
 | # | Rule | Asked by | Status |
 |---|---|---|---|
-| R1 | Only a `Bool` expression can match; asking whether another expression matches is `type_mismatch`, never truthiness (§9.8). | Fable P0-2 | Proposed |
-| R2 | Keywords are reserved in every letter case, so `AND` can name nothing, while the operators stay lowercase (§4.3). | Fable P1-7 | Proposed |
-| R3 | A number literal is not followed by a letter, digit, or `_`, so `1and` and `10m` are not two tokens (§4.4). | Fable P1-3, P1-4 | Proposed |
-| R4 | The custom operator alphabet leaves out `+ - * / %` and `$ @ : ?`; `is` cannot be a custom token; custom operators may be non-associative; their types are not optional (§6.5). | Fable P1-3, P1-4; Neon P1-6 | Proposed |
-| R5 | Overload selection: exact custom match, then the built-in rule, then an assignable custom definition; a preset disables only the built-in definition of a token (§6.4, §7.5). | Fable P1-3; Astra P1-6 | Proposed |
-| R6 | In a derived grammar, a symbol token is never read as a shorter token that has its own level (§6.5). | Fable P1-3 | Proposed |
-| R7 | `Date`, `Time`, `DateTime`, and `Duration` are reserved type names (§5.3). | Fable P1-4 | Proposed |
-| R8 | String literals exclude every Unicode Cc control character except tab, in the grammar and the prose (§4.4). | Neon P0-1; Fable P2-1; Astra P2 | Proposed |
-| R9 | Text, and record strings, that are not sequences of Unicode scalar values are rejected (§4.1, §8.2). | Astra P2; Fable P1-6 | Proposed |
-| R10 | The order of checks places decoding, length, depth against syntax, and literal ranges exactly, with depth defined for text that is cut short (§6.6, §7.7). | Astra P1-1; Fable P1-5; Neon P1-5 | Proposed |
-| R11 | Record numbers: an `Int` is any integral number in range, so `5.0` conforms; a `Float` is the nearest binary64; an infinite value does not conform; an `Int` passed as `Float` is converted (§8.2, §9.5). | Astra P1-2; Fable P1-6; Neon P2-10 | Proposed |
-| R12 | A function or custom operator receives only values of its declared types: custom-type arguments are validated, and list element optionality is kept in static types (§7.1, §7.2, §9.5, §9.6). | Astra P1-3; Neon P1-6 | Proposed |
-| R13 | A struct whose required field failed validation is missing when referenced as a whole; its other fields keep their values (§8.5, §9.2). | Astra P1-4 | Proposed |
-| R14 | `oneOf`, `const`, and `unique` use one data equality, defined for nulls, lists, and structs (§5.6). | Astra P1-5; Neon P1-6; Fable P2-9 | Proposed |
-| R15 | The default record validation mode is loose, as every host has it today; a loose-mode warning carries `record_validation` (§8.5). Fable suggested strict as the default instead. | Fable P1-8 | Proposed |
-| R16 | SQL targets emit a function only when the developer has configured it for SQL, which asserts stated equivalence conditions; string equality and containment also compare by scalar value; `Str` fields map to text columns; each target runs the eval corpus (§10). | Astra P1-7, P1-8; Fable P2-4, P2-5 | Proposed |
-| R17 | A schema is validated against a fixed set of custom types, and is not reported valid before that set is fixed (§5.7). | Neon P0-2; Astra P2 | Proposed |
-| R18 | A group, list literal, or argument list covers only the text between its brackets, so `f()` adds no depth; the right operand of `in` may be a parenthesized list literal (§6.6, §7.3). | Rust spike (PR #28) | Proposed |
-| R19 | Implementation limits: at least 32 levels of nested `List[...]` types and list literals in schema text, I-Regexp quantifier bounds up to 1,000, and a host may refuse configured limits above 1,000 levels or 1,000,000 octets (§5.11, §6.6). | Rust spike (PR #28) | Proposed |
-| R20 | `not` has no associativity and repeats freely; the non-chaining rule covers infix and postfix operators; the presence tests do not count in the registration conflict rule, so custom infix operators at binding power 40 stay valid; a custom token registered twice must keep one binding power and associativity (§6.3, §6.4, §6.5). | Neon re-check P1; Astra re-check P1-1; Fable re-check P2-1, P2-2 | Proposed |
-| R21 | A list element that conforms to more than one member of a union takes its value under the first member in the order written, in records and at function arguments, so `List[Int\|Float]` keeps integers exact and `List[Float\|Int]` rounds them (§8.2, §9.5). | Astra re-check P1-2 | Proposed |
-| R22 | A corpus run fixes the SQL configuration: leaf fields map to columns, struct and list fields have none, and no function is configured for SQL. Cases marked `sql: "unsupported"`, and every `reject` case, must fail to compile; a host that cannot load a file's schema fails that file (§10.5). | Astra re-check P1-3 | Proposed |
-| R23 | A function configured for SQL must never raise an error for argument values that conforming records can supply, and returns NULL where the in-process implementation fails, so one failing row cannot abort the rows owed for the others (§10.4). | Astra re-check P1-4 | Proposed |
+| R1 | Only a `Bool` expression can match; asking whether another expression matches is `type_mismatch`, never truthiness (§9.8). | Fable P0-2 | Accepted |
+| R2 | Keywords are reserved in every letter case, so `AND` can name nothing, while the operators stay lowercase (§4.3). | Fable P1-7 | Accepted |
+| R3 | A number literal is not followed by a letter, digit, or `_`, so `1and` and `10m` are not two tokens (§4.4). | Fable P1-3, P1-4 | Accepted |
+| R4 | The custom operator alphabet leaves out `+ - * / %` and `$ @ : ?`; `is` cannot be a custom token; custom operators may be non-associative; their types are not optional (§6.5). | Fable P1-3, P1-4; Neon P1-6 | Accepted |
+| R5 | Overload selection: exact custom match, then the built-in rule, then an assignable custom definition; a preset disables only the built-in definition of a token (§6.4, §7.5). | Fable P1-3; Astra P1-6 | Accepted |
+| R6 | In a derived grammar, a symbol token is never read as a shorter token that has its own level (§6.5). | Fable P1-3 | Accepted |
+| R7 | `Date`, `Time`, `DateTime`, and `Duration` are reserved type names (§5.3). | Fable P1-4 | Accepted |
+| R8 | String literals exclude every Unicode Cc control character except tab, in the grammar and the prose (§4.4). | Neon P0-1; Fable P2-1; Astra P2 | Accepted |
+| R9 | Text, and record strings, that are not sequences of Unicode scalar values are rejected (§4.1, §8.2). | Astra P2; Fable P1-6 | Accepted |
+| R10 | The order of checks places decoding, length, depth against syntax, and literal ranges exactly, with depth defined for text that is cut short (§6.6, §7.7). | Astra P1-1; Fable P1-5; Neon P1-5 | Accepted |
+| R11 | Record numbers: an `Int` is any integral number in range, so `5.0` conforms; a `Float` is the nearest binary64; an infinite value does not conform; an `Int` passed as `Float` is converted (§8.2, §9.5). | Astra P1-2; Fable P1-6; Neon P2-10 | Accepted |
+| R12 | A function or custom operator receives only values of its declared types: custom-type arguments are validated, and list element optionality is kept in static types (§7.1, §7.2, §9.5, §9.6). | Astra P1-3; Neon P1-6 | Accepted |
+| R13 | A struct whose required field failed validation is missing when referenced as a whole; its other fields keep their values (§8.5, §9.2). | Astra P1-4 | Accepted |
+| R14 | `oneOf`, `const`, and `unique` use one data equality, defined for nulls, lists, and structs (§5.6). | Astra P1-5; Neon P1-6; Fable P2-9 | Accepted |
+| R15 | The default record validation mode is loose, as every host has it today; a loose-mode warning carries `record_validation` (§8.5). Fable suggested strict as the default instead. | Fable P1-8 | Accepted |
+| R16 | SQL targets emit a function only when the developer has configured it for SQL, which asserts stated equivalence conditions; string equality and containment also compare by scalar value; `Str` fields map to text columns; each target runs the eval corpus (§10). | Astra P1-7, P1-8; Fable P2-4, P2-5 | Accepted |
+| R17 | A schema is validated against a fixed set of custom types, and is not reported valid before that set is fixed (§5.7). | Neon P0-2; Astra P2 | Accepted |
+| R18 | A group, list literal, or argument list covers only the text between its brackets, so `f()` adds no depth; the right operand of `in` may be a parenthesized list literal (§6.6, §7.3). | Rust spike (PR #28) | Accepted |
+| R19 | Implementation limits: at least 32 levels of nested `List[...]` types and list literals in schema text, I-Regexp quantifier bounds up to 1,000, and a host may refuse configured limits above 1,000 levels or 1,000,000 octets (§5.11, §6.6). | Rust spike (PR #28) | Accepted |
+| R20 | `not` has no associativity and repeats freely; the non-chaining rule covers infix and postfix operators; the presence tests do not count in the registration conflict rule, so custom infix operators at binding power 40 stay valid; a custom token registered twice must keep one binding power and associativity (§6.3, §6.4, §6.5). | Neon re-check P1; Astra re-check P1-1; Fable re-check P2-1, P2-2 | Accepted |
+| R21 | A list element that conforms to more than one member of a union takes its value under the first member in the order written, in records and at function arguments, so `List[Int\|Float]` keeps integers exact and `List[Float\|Int]` rounds them (§8.2, §9.5). | Astra re-check P1-2 | Accepted |
+| R22 | A corpus run fixes the SQL configuration: leaf fields map to columns, struct and list fields have none, and no function is configured for SQL. Cases marked `sql: "unsupported"`, and every `reject` case, must fail to compile; a host that cannot load a file's schema fails that file (§10.5). | Astra re-check P1-3 | Accepted |
+| R23 | A function configured for SQL must never raise an error for argument values that conforming records can supply, and returns NULL where the in-process implementation fails, so one failing row cannot abort the rows owed for the others (§10.4). | Astra re-check P1-4 | Accepted |
 
 ## Consequences
 
