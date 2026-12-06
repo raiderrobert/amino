@@ -22,15 +22,15 @@ Python stops being the reference implementation. It stays a host, with its own e
 
 ### 2. The parsers are hand-written and checked against the grammars
 
-The schema and expression parsers are recursive descent, one function per rule of `schema.peg` and `rules.peg`. A test translates both grammar files into pest syntax, runs them on pest's grammar VM, and requires the parsers to agree on every corpus text and on generated ones. For parse files with custom operators, it builds the grammar SPEC.md §6.5 derives, written from the spec independently of the parser, and checks the parser against that too.
+The schema and expression parsers are recursive descent, one function per rule of `schema.peg` and `rules.peg`. A test translates both grammar files into pest syntax and runs them on pest's grammar VM. On every corpus text and on generated ones, the expression parser must accept exactly the texts the grammar accepts and, for each, build the same tree: the same operators on the same operands, grouped the same way. The test does the same for the grammar SPEC.md §6.5 derives for the corpus's custom operators and for forty randomly drawn operator sets, with the derivation written from the spec independently of the parser. The schema parser is compared on which texts it accepts.
 
-**Why not a parser generator at runtime**: §6.5 derives a new grammar per engine from its operator table, while generators compile one grammar at build time; and §7.7 reports `depth_exceeded` on text that is cut short, by a depth defined on the text, which a hand-written parser checks as it consumes each token. The oracle test gives the assurance a generator would, that the parser is the grammar.
+**Why not a parser generator at runtime**: §6.5 derives a new grammar per engine from its operator table, while generators compile one grammar at build time; and §7.7 reports `depth_exceeded` on text that is cut short, by a depth defined on the text, which a hand-written parser checks as it reads each token and each run of whitespace. The comparison is differential testing: strong evidence that the parser is the grammar, not the proof a generated parser would carry. Planted bugs in associativity and in how a token is classified each made it fail.
 
 ### 3. One core, thin bindings, and SDKs on top
 
 | Path | What it is | Builds on |
 |---|---|---|
-| `rust/amino-core` | Schema processor, expression validator, and evaluator. No FFI. Features: `eval` (records and evaluation), `regex` (the `regex` crate for `pattern`), `json` (a JSON reader that keeps numbers exact) | stable |
+| `rust/amino-core` | Schema processor, expression validator, and evaluator. No bindings; on native targets it uses `stacker`, as rustc does, to keep deep recursion off the end of the stack. Features: `eval` (records and evaluation), `regex` (the `regex` crate for `pattern`), `json` (a JSON reader that keeps numbers exact) | stable |
 | `rust/amino-py` | PyO3 bindings, built with maturin as one abi3 wheel per platform for Python 3.10 and later | stable |
 | `rust/amino-wasm` | wasm-bindgen bindings in three builds, and a thin TypeScript wrapper in `js/` with an entry point for each | pinned nightly |
 | `rust/amino-ffi` (later) | A C ABI for wazero and cgo | stable |
@@ -40,7 +40,7 @@ The schema and expression parsers are recursive descent, one function per rule o
 
 The core does what SPEC.md specifies. Host APIs, such as rule sets and match modes (SPEC.md §3.7), stay in each SDK.
 
-The move happens in phases, one pull request each: this one (the core, the bindings as crates, the spec's pattern cost limit, and CI); the Python package onto the core; the npm package onto WebAssembly; Go through wazero with an `amino-ffi` crate, after measuring per-call overhead and startup; and custom operator and function registration through the bindings, with schema export (SPEC.md §5.10).
+The move happens in phases, one pull request each: this one (the core, the bindings as crates, the spec's `pattern` limits, which make this language version 0.2, and CI); the Python package onto the core; the npm package onto WebAssembly; Go through wazero with an `amino-ffi` crate, after measuring per-call overhead and startup; and custom operator and function registration through the bindings, with schema export (SPEC.md §5.10).
 
 ### 4. The WebAssembly builds use a pinned nightly toolchain, and nothing else does
 
@@ -52,21 +52,27 @@ The pin moves deliberately: change it in `rust/justfile` and `.github/workflows/
 
 | Build | Evaluates | `pattern` matcher | gzip, with its JavaScript | Use |
 |---|---|---|---|---|
-| `validator` | no | none needed | 35.5 KB | the browser composer: validation as the user types |
-| `browser` | yes | the browser's `RegExp` | 66.3 KB | apps that evaluate records in the browser |
-| `full` | yes | the `regex` crate | 172.5 KB | Node services |
+| `validator` | no | none needed | 38.8 KB | the browser composer: validation as the user types |
+| `browser` | yes | the browser's `RegExp` | 77.8 KB | apps that evaluate records in the browser |
+| `full` | yes | the `regex` crate | 183.0 KB | Node services; the package's default entry point |
 
 The TypeScript host is 7.5 KB gzipped, so the validator is about 5 times its size. Robert chose it for the browser, since it gives the same answers as the server, because it is the same code, and validates about 6 times faster.
 
-**The `browser` build must not evaluate untrusted records on a server.** `RegExp` backtracks, so a pathological pattern such as `(a|a)*b` can take exponential time on a crafted value, and SPEC.md §12 recommends a linear-time matcher because records come from users. Schemas are trusted and records are not, so a server that evaluates records uses the `full` build, the Python extension, or the core. The `browser` build's own documentation says so.
+**The `browser` build must not evaluate untrusted records on a server.** `RegExp` backtracks, so a pathological pattern such as `(a|a)*b` can take exponential time on a crafted value, and SPEC.md §12 recommends a linear-time matcher because records come from users. Schemas are trusted and records are not, so a server that evaluates records uses the `full` build, the Python extension, or the core. Nothing stops a server from importing the `browser` entry point, so its documentation says so, and the default entry point is the `full` build.
+
+The routing is not a sandbox. The SPEC.md §5.11 limits bound a pattern's size, not how long a backtracking match takes, and `RegExp.test` runs synchronously on the caller's thread, so in a browser too a record the user did not write can stall the page. An app that evaluates such records in the browser runs the `browser` build in a Web Worker it can terminate. The build compiles each schema's patterns with the browser's `RegExp` when the engine is created and refuses the schema with `schema_validation` if one fails, so a matcher error never surfaces during evaluation, and it keeps at most 256 compiled patterns.
 
 ### 6. Every build accepts the same patterns
 
-The two matchers bound the patterns they will compile differently: the `regex` crate refuses an automaton past 10 MB, such as `\p{L}{1000}`, which `RegExp` compiles. So that every build, and every host, accepts and rejects the same schemas, SPEC.md §5.11 now gives a pattern a cost computed from its text and rejects a cost over 10,000, a limit both matchers meet. This is a spec change, made in the same pull request as this ADR, with corpus cases that the Python, Go, and TypeScript hosts mark as expected failures.
+Regular expression engines bound what they compile differently: the `regex` crate refuses an automaton past 10 MB, such as `\p{L}{1000}`, which `RegExp` compiles, and RE2 and Go refuse nested repetition whose counts multiply past 1,000, such as `(a{100}){100}`. So that every build, and every host, accepts and rejects the same schemas, SPEC.md §5.11 now states exact limits computed from a pattern's text: every range quantifier bound at most 1,000, groups nested at most 32 deep, nested range quantifier counts multiplying to at most 1,000 (RE2's rule), and a cost of at most 10,000. A processor rejects a pattern that breaks one and accepts every other I-Regexp, and a test compiles the worst patterns within the limits with the `regex` crate. This is a spec change, made in the same pull request as this ADR, with corpus cases that the Python, Go, and TypeScript hosts mark as expected failures. It changes which schemas are accepted, so the language version becomes 0.2 (SPEC.md §3.5).
 
-### 7. Continuous integration checks the spec and the Rust crates
+### 7. The bindings report what the spec requires
 
-Amino had no CI, so merging relied on running `just test` by hand. A GitHub Actions workflow now runs on every pull request and on `main`: the grammar check (`just check-spec`); formatting, lints, and tests of the Rust crates, which include the conformance corpus and the grammar oracle; and a job that builds the three WebAssembly builds with the pinned nightly and the Python extension, runs the corpus through each, and requires identical answers. The workflow does not run the Python, Go, or TypeScript hosts' suites yet.
+A validated record is bound to the engine that validated it, and every other engine refuses it with a host error, since its values were checked against that engine's schema, constraints, and mode. Both bindings expose record validation, with the paths loose mode made missing and the `record_validation` error strict mode reports (SPEC.md §8.5), and each record's outcome, for an expression of any type, with `evaluation` for an error (§9.7), apart from the Boolean filter that only matching uses (§9.8). The WebAssembly wrapper writes records with their exact numbers, so `2 ** 60` reaches the core as 1152921504606846976 and not as the different integer `JSON.stringify` writes.
+
+### 8. Continuous integration checks the spec and the Rust crates
+
+Amino had no CI, so merging relied on running `just test` by hand. A GitHub Actions workflow now runs on every pull request and on `main`: the grammar check (`just check-spec`); formatting, lints, and tests of the Rust crates, which include the conformance corpus, the grammar oracle, and the stack limits; the same tests on Rust 1.88, the minimum the crates claim; and a job that builds the three WebAssembly builds with the pinned nightly and the Python extension, runs the corpus and generated inputs through each and through the core, and requires identical answers, with each binding leaving out exactly the cases it cannot run yet. Actions are pinned to commits, toolchains and tools to versions, the `wasm-opt` download to a checksum, and Cargo to its lock file. The workflow does not run the Python, Go, or TypeScript hosts' suites yet, and the WebAssembly builds run in Node, not in a browser.
 
 **Why**: the reference implementation is only a reference while it passes the corpus, and the corpus only means something while the grammar check passes.
 
@@ -77,7 +83,7 @@ Amino had no CI, so merging relied on running `just test` by hand. A GitHub Acti
 - Phases 2 and 3 replace the internals of the published Python and npm packages, so their own conformance runners start passing what the core passes. Until then the published packages behave as they do today.
 - The Go host stays separate until phase 4 has measured wazero. Its expected failures stay.
 - The JavaScript glue copies a string into WebAssembly memory one character at a time, so validating a 10,000-octet expression takes about 25 µs through WebAssembly against 6 µs in the TypeScript host. Shorter expressions are about 6 times faster.
-- Parsing at the maximum configurable depth of 1,000 needs about 1.4 MB of stack in a release build, and fits WebAssembly's 1 MB default because its frames are smaller. A debug build needs about 7 KB per level, so a deployer who raises the depth limit should not run debug builds on small thread stacks.
+- The applications of a left- or right-associative level are stored and evaluated as one chain, so a million-octet `a or a or …` needs no more stack than `a or a`. Nesting still recurses. On native targets `stacker` moves that recursion to a new stack segment when the current one runs low, so at the maximum depth of 1,000, with 16 custom operator levels, parsing, checking, evaluating, and dropping fit a 128 KB thread. On WebAssembly the engine's own call stack bounds it; V8 overflowed at about 870 levels of parentheses once its code was optimized, and an overflow leaves the instance unusable, so the WebAssembly builds refuse a configured maximum depth above 250. Phase 5, which lets the bindings register custom operators, must measure again, since each operator level adds a frame per level of nesting.
 - Contributors to the WebAssembly builds need the pinned nightly with `rust-src`, `wasm-bindgen-cli` at the version in `Cargo.lock`, and `wasm-opt`. Contributors to the core need only stable Rust.
 
 ## Open Questions

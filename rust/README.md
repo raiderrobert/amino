@@ -2,15 +2,17 @@
 
 The reference implementation of [`../spec/SPEC.md`](../spec/SPEC.md) ([ADR 008](../docs/adr/008-the-rust-core-is-the-reference-implementation.md)), with Python and WebAssembly bindings. It passes every case in [`../spec/conformance/`](../spec/conformance/README.md), including each eval case's `unknown` and `error` lists.
 
-- `amino-core/`: schema processor, expression validator, and evaluator. Stable Rust, no FFI. `tests/conformance.rs` runs the corpus; `tests/grammar_oracle.rs` checks the parsers against `spec/grammar/*.peg` and the grammars SPEC.md §6.5 derives for custom operators.
+- `amino-core/`: schema processor, expression validator, and evaluator, on stable Rust. `tests/conformance.rs` runs the corpus; `tests/grammar_oracle.rs` compares the parsers, accepted texts and parse trees, with `spec/grammar/*.peg` and the grammars SPEC.md §6.5 derives for custom operators; `tests/semantics.rs` covers what the corpus cannot, including the stack limits.
 - `amino-py/`: PyO3 bindings, built with maturin as one abi3 wheel for Python 3.10 and later, and a thin Python wrapper, `amino_rs`.
 - `amino-wasm/`: wasm-bindgen bindings in three builds, and a thin TypeScript wrapper in `js/` with an entry point for each:
 
   | Build | Entry point | Evaluates | `pattern` matcher | gzip, with its JavaScript | For |
   |---|---|---|---|---|---|
-  | `validator` | `validator.js` | no | none needed | 35.5 KB | the browser composer |
-  | `browser` | `browser.js` | yes | the browser's `RegExp`, which backtracks | 66.3 KB | evaluating in the browser, never on a server |
-  | `full` | `index.js` | yes | the `regex` crate, linear time | 172.5 KB | Node services |
+  | `validator` | `validator.js` | no | none needed | 38.8 KB | the browser composer |
+  | `browser` | `browser.js` | yes | the browser's `RegExp`, which backtracks | 77.8 KB | evaluating in the browser, in a Web Worker for records the user did not write; never on a server |
+  | `full` | `index.js` | yes | the `regex` crate, linear time | 183.0 KB | Node services |
+
+  The WebAssembly builds refuse a configured maximum depth above 250, since the JavaScript engine's call stack, not the core, bounds their recursion (ADR 008).
 
 - `bench/`: checks that the bindings give the same answers as the core, and benchmarks them against the TypeScript and Python hosts. Results are in `bench/results/`.
 
