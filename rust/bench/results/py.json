@@ -4,31 +4,31 @@
   "implementations": {
     "python-host": {
       "keystrokes": 1806,
-      "keystrokeMeanUs": 8.191920689206084,
-      "keystrokeP50Us": 5.875,
-      "keystrokeP99Us": 63.417,
-      "keystrokeMaxUs": 275.333,
-      "wholeExpressionMeanUs": 11.023388764145844,
-      "long10000Us": 11.225826586741283,
-      "deep100Us": 208.89955764384163,
-      "engineConstructUs": 45.8572466067249,
-      "evalCorpusUsPerRecordExpression": 2.3400800368513277,
-      "eval1200RecordsMs": 3.590239285715922
+      "keystrokeMeanUs": 6.593003068477479,
+      "keystrokeP50Us": 5.083,
+      "keystrokeP99Us": 22.125,
+      "keystrokeMaxUs": 63.75,
+      "wholeExpressionMeanUs": 9.929392039310562,
+      "long10000Us": 10.706559645386546,
+      "deep100Us": 193.96308494964887,
+      "engineConstructUs": 41.342011161394275,
+      "evalCorpusUsPerRecordExpression": 1.9856052740114505,
+      "eval1200RecordsMs": 2.801338223465354
     },
     "rust-pyo3": {
       "keystrokes": 1806,
-      "keystrokeMeanUs": 0.7269405492192109,
+      "keystrokeMeanUs": 0.6847419451991684,
       "keystrokeP50Us": 0.625,
       "keystrokeP99Us": 1.458,
-      "keystrokeMaxUs": 16.75,
-      "wholeExpressionMeanUs": 0.793157518952367,
-      "long10000Us": 5.500137503166297,
-      "deep100Us": 12.262851326826972,
-      "engineConstructUs": 4.344940778775185,
-      "evalCorpusUsPerRecordExpression": 0.9775134782787278,
-      "eval1200RecordsMs": 1.303357096356687,
-      "eval1200LoadedMs": 0.07220876649826292,
-      "load1200Ms": 1.3318292340432465
+      "keystrokeMaxUs": 9.125,
+      "wholeExpressionMeanUs": 0.742377198099468,
+      "long10000Us": 4.82208827276562,
+      "deep100Us": 12.069969149818519,
+      "engineConstructUs": 4.112247919202553,
+      "evalCorpusUsPerRecordExpression": 0.8566663926501352,
+      "eval1200RecordsMs": 1.2261531862760404,
+      "eval1200LoadedMs": 0.0652466509652256,
+      "load1200Ms": 1.1624914918779186
     }
   }
 }

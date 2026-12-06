@@ -2,6 +2,9 @@
 # RUSTUP_TOOLCHAIN=stable-aarch64-apple-darwin so the Python extension matches the interpreter.
 
 wasm_features := "--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue"
+wasm_toolchain := env("AMINO_WASM_TOOLCHAIN", "nightly")
+wasm_build_std := "-Zbuild-std=std,panic_abort"
+wasm_rustflags := "-Zunstable-options -Cpanic=immediate-abort"
 
 # List the available recipes.
 default:
@@ -13,17 +16,19 @@ test:
     cargo clippy --workspace --all-targets -- -D warnings
     cargo test --release -p amino-core -- --nocapture
 
-# Build both WebAssembly variants into amino-wasm/js/pkg/ and compile the TypeScript wrapper.
+# Build the three WebAssembly variants into amino-wasm/js/pkg/ and compile the TypeScript wrapper. Uses a nightly
+# toolchain with rust-src; `just wasm_toolchain=stable wasm_build_std= wasm_rustflags= build-wasm` builds on stable.
 build-wasm:
     just _wasm full ""
+    just _wasm browser "--no-default-features --features eval"
     just _wasm validator --no-default-features
     cd amino-wasm/js && pnpm install --frozen-lockfile && pnpm build
 
 _wasm variant flags:
-    cargo build -p amino-wasm --target wasm32-unknown-unknown --profile wasm --target-dir target/{{variant}} {{flags}}
+    RUSTUP_TOOLCHAIN={{wasm_toolchain}} RUSTFLAGS="{{wasm_rustflags}}" cargo build -p amino-wasm --target wasm32-unknown-unknown --profile wasm --target-dir target/{{variant}} {{wasm_build_std}} {{flags}}
     rm -rf amino-wasm/js/pkg/{{variant}}
     wasm-bindgen --target web --out-dir amino-wasm/js/pkg/{{variant}} target/{{variant}}/wasm32-unknown-unknown/wasm/amino_wasm.wasm
-    wasm-opt -Oz --strip-debug --strip-producers {{wasm_features}} -o amino-wasm/js/pkg/{{variant}}/amino_wasm_bg.wasm amino-wasm/js/pkg/{{variant}}/amino_wasm_bg.wasm
+    wasm-opt -Oz --converge --strip-debug --strip-producers {{wasm_features}} -o amino-wasm/js/pkg/{{variant}}/amino_wasm_bg.wasm amino-wasm/js/pkg/{{variant}}/amino_wasm_bg.wasm
 
 # Build the Python wheel and install it into bench/.venv.
 build-py:
@@ -35,13 +40,17 @@ build-py:
 conformance: build-wasm build-py
     mkdir -p bench/.build
     AMINO_RESULTS_OUT=$PWD/bench/.build/rust.jsonl cargo test --release -p amino-core --test conformance -- --nocapture
-    node amino-wasm/js/test/conformance.mjs bench/.build/wasm.jsonl
+    node amino-wasm/js/test/conformance.mjs index bench/.build/wasm.jsonl
+    node amino-wasm/js/test/conformance.mjs browser bench/.build/browser.jsonl
+    node amino-wasm/js/test/conformance.mjs validator bench/.build/validator.jsonl
     bench/.venv/bin/python -I amino-py/tests/conformance.py bench/.build/py.jsonl
-    python3 -I bench/compare_results.py bench/.build/rust.jsonl bench/.build/wasm.jsonl bench/.build/py.jsonl
+    python3 -I bench/compare_results.py bench/.build/rust.jsonl bench/.build/wasm.jsonl bench/.build/browser.jsonl bench/.build/py.jsonl
+    python3 -I bench/compare_results.py --only schema/ --only parse/ bench/.build/rust.jsonl bench/.build/validator.jsonl
     python3 -I bench/gen_cases.py bench/.build/cases.json
-    node bench/diff_wasm.mjs bench/.build/cases.json bench/.build/diff-wasm.jsonl
+    node bench/diff_wasm.mjs index bench/.build/cases.json bench/.build/diff-wasm.jsonl
+    node bench/diff_wasm.mjs browser bench/.build/cases.json bench/.build/diff-browser.jsonl
     bench/.venv/bin/python -I bench/diff_py.py bench/.build/cases.json bench/.build/diff-py.jsonl
-    python3 -I bench/compare_results.py bench/.build/diff-wasm.jsonl bench/.build/diff-py.jsonl
+    python3 -I bench/compare_results.py bench/.build/diff-wasm.jsonl bench/.build/diff-browser.jsonl bench/.build/diff-py.jsonl
 
 # Measure sizes and speed against the TypeScript and Python hosts; writes bench/results/.
 bench: build-wasm build-py

@@ -1,17 +1,19 @@
 /**
- * Runs the generated differential inputs through the WebAssembly wrapper and writes JSON lines.
+ * Runs the generated differential inputs through one entry point of the WebAssembly wrapper and writes JSON lines.
  *
- * Usage: node diff_wasm.mjs cases.json out.jsonl
+ * Usage: node diff_wasm.mjs index|browser cases.json out.jsonl
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { AminoError, Engine, init } from "../amino-wasm/js/dist/index.js";
+const [entry, casesPath, outPath] = process.argv.slice(2);
+const pkg = { index: "full", browser: "browser" }[entry];
+const { AminoError, Engine, init } = await import(`../amino-wasm/js/dist/${entry}.js`);
 
 const here = dirname(fileURLToPath(import.meta.url));
-await init(readFileSync(join(here, "..", "amino-wasm", "js", "pkg", "full", "amino_wasm_bg.wasm")));
-const doc = JSON.parse(readFileSync(process.argv[2], "utf8"));
+await init(readFileSync(join(here, "..", "amino-wasm", "js", "pkg", pkg, "amino_wasm_bg.wasm")));
+const doc = JSON.parse(readFileSync(casesPath, "utf8"));
 const engine = new Engine(doc.schema);
 const loaded = engine.load(doc.records);
 const lines = [];
@@ -34,4 +36,4 @@ doc.eval_expressions.forEach((text, i) => {
   }
   lines.push(JSON.stringify({ file: "filter", case: i, result }));
 });
-writeFileSync(process.argv[3], lines.join("\n") + "\n");
+writeFileSync(outPath, lines.join("\n") + "\n");

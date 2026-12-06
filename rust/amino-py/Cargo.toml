@@ -13,5 +13,5 @@ name = "_native"
 crate-type = ["cdylib"]
 
 [dependencies]
-amino-core = { path = "../amino-core", default-features = false, features = ["eval"] }
+amino-core = { path = "../amino-core", default-features = false, features = ["eval", "regex"] }
 pyo3 = { version = "0.30", features = ["abi3-py310"] }

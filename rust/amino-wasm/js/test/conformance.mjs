@@ -1,18 +1,21 @@
 /**
- * Runs spec/conformance through the WebAssembly wrapper, prints the pass count per file, and writes each case's
- * outcome as JSON lines to the path in argv[2], in the format amino-core's conformance test writes.
+ * Runs spec/conformance through one entry point of the WebAssembly wrapper, prints the pass count per file, and
+ * writes each case's outcome as JSON lines, in the format amino-core's conformance test writes. The validator entry
+ * point runs the schema and parse cases only.
  *
- * Usage: node test/conformance.mjs [results.jsonl]
+ * Usage: node test/conformance.mjs index|browser|validator [results.jsonl]
  */
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { AminoError, Engine, init } from "../dist/index.js";
+const entry = process.argv[2] ?? "index";
+const pkg = { index: "full", browser: "browser", validator: "validator" }[entry];
+const { AminoError, Engine, init } = await import(`../dist/${entry}.js`);
 
 const here = dirname(fileURLToPath(import.meta.url));
 const corpus = join(here, "..", "..", "..", "..", "spec", "conformance");
-await init(readFileSync(join(here, "..", "pkg", "full", "amino_wasm_bg.wasm")));
+await init(readFileSync(join(here, "..", "pkg", pkg, "amino_wasm_bg.wasm")));
 
 function expand(expr) {
   if (expr.startsWith("@deep:")) {
@@ -32,7 +35,7 @@ function errorResult(e) {
 }
 
 const outcomes = [];
-for (const kind of ["schema", "parse", "eval"]) {
+for (const kind of entry === "validator" ? ["schema", "parse"] : ["schema", "parse", "eval"]) {
   for (const name of readdirSync(join(corpus, kind)).filter((f) => f.endsWith(".json")).sort()) {
     const file = `${kind}/${name}`;
     const doc = JSON.parse(readFileSync(join(corpus, kind, name), "utf8"));
@@ -80,7 +83,7 @@ for (const f of files) {
 }
 console.log(`${"total".padEnd(32)} ${String(passed).padStart(3)}/${outcomes.length}`);
 for (const o of outcomes.filter((o) => !o.pass)) console.log(`FAIL ${o.file} :: ${o.case} -> ${JSON.stringify(o.result)}`);
-if (process.argv[2]) {
-  writeFileSync(process.argv[2], outcomes.map(({ file, case: c, result }) => JSON.stringify({ file, case: c, result })).join("\n") + "\n");
+if (process.argv[3]) {
+  writeFileSync(process.argv[3], outcomes.map(({ file, case: c, result }) => JSON.stringify({ file, case: c, result })).join("\n") + "\n");
 }
 process.exitCode = passed === outcomes.length ? 0 : 1;

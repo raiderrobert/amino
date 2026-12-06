@@ -1,5 +1,7 @@
 //! Behaviour the corpus cannot express yet: SPEC.md Appendix A, nesting depth, functions, and record validation.
 
+#![cfg(all(feature = "json", feature = "regex"))]
+
 use std::sync::Arc;
 
 use amino_core::record::Json;

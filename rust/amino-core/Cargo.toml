@@ -8,8 +8,9 @@ repository.workspace = true
 rust-version.workspace = true
 
 [features]
-default = ["eval", "json"]
-eval = ["dep:regex"]
+default = ["eval", "regex", "json"]
+eval = []
+regex = ["eval", "dep:regex"]
 json = ["eval", "dep:serde_json"]
 
 [dependencies]

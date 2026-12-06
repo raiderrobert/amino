@@ -65,6 +65,20 @@ impl Elem {
 /// A validator for a custom type's values, given a value of its base type.
 pub type Validator = Arc<dyn Fn(&Value) -> bool + Send + Sync>;
 
+/// Matches a value against a `pattern` translated to ECMAScript (RFC 9485 §5.3): called with the translated source
+/// and the value. Builds without the `regex` feature need one to evaluate records against `pattern` constraints.
+#[derive(Clone)]
+pub struct PatternMatcher(pub Arc<MatchFn>);
+
+/// The function inside a [`PatternMatcher`]: translated source, then value.
+pub type MatchFn = dyn Fn(&str, &str) -> bool + Send + Sync;
+
+impl std::fmt::Debug for PatternMatcher {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PatternMatcher")
+    }
+}
+
 /// A custom type registered with an engine (SPEC.md §5.7).
 #[derive(Clone)]
 pub struct CustomType {

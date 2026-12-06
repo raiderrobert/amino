@@ -6,7 +6,7 @@ use crate::error::{Code, Error, Result};
 use crate::index::Map;
 use crate::lex::is_reserved;
 use crate::literal::Lit;
-use crate::types::{CustomType, Elem, Prim, Ty};
+use crate::types::{CustomType, Elem, PatternMatcher, Prim, Ty};
 
 use parse::{ConstraintExpr, FieldDecl, TypeExpr, TypeKind};
 pub use parse::{Decl, parse_schema};
@@ -29,12 +29,31 @@ pub enum Constraint {
     Unique(bool),
 }
 
-/// A `pattern` constraint: the I-Regexp as written, and its compiled matcher when the `eval` feature is on.
+/// A `pattern` constraint: the I-Regexp as written, and how to match it when the `eval` feature is on.
 #[derive(Clone, Debug)]
 pub struct Pattern {
     pub source: String,
+    #[cfg(feature = "regex")]
+    regex: regex::Regex,
+    #[cfg(all(feature = "eval", not(feature = "regex")))]
+    ecma: String,
+    #[cfg(all(feature = "eval", not(feature = "regex")))]
+    matcher: PatternMatcher,
+}
+
+impl Pattern {
+    /// Whether the whole value matches the pattern (SPEC.md §8.3).
     #[cfg(feature = "eval")]
-    pub regex: regex::Regex,
+    pub fn is_match(&self, value: &str) -> bool {
+        #[cfg(feature = "regex")]
+        {
+            self.regex.is_match(value)
+        }
+        #[cfg(not(feature = "regex"))]
+        {
+            (self.matcher.0)(&self.ecma, value)
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -86,6 +105,7 @@ pub struct Schema {
     pub custom_types: Vec<CustomType>,
     field_index: Map<String, usize>,
     function_index: Map<String, usize>,
+    matcher: Option<PatternMatcher>,
 }
 
 fn invalid(offset: usize, msg: impl Into<String>) -> Error {
@@ -95,8 +115,13 @@ fn invalid(offset: usize, msg: impl Into<String>) -> Error {
 impl Schema {
     /// Parses and validates schema text against the given custom types.
     pub fn new(text: &str, custom_types: Vec<CustomType>) -> Result<Schema> {
+        Self::with_matcher(text, custom_types, None)
+    }
+
+    /// Like [`Schema::new`], with the matcher `pattern` constraints use in builds without the `regex` feature.
+    pub fn with_matcher(text: &str, custom_types: Vec<CustomType>, matcher: Option<PatternMatcher>) -> Result<Schema> {
         let decls = parse_schema(text)?;
-        Self::from_decls(decls, custom_types)
+        Self::from_decls(decls, custom_types, matcher)
     }
 
     pub fn field(&self, name: &str) -> Option<(usize, &Field)> {
@@ -132,7 +157,7 @@ impl Schema {
         }
     }
 
-    fn from_decls(decls: Vec<Decl>, custom_types: Vec<CustomType>) -> Result<Schema> {
+    fn from_decls(decls: Vec<Decl>, custom_types: Vec<CustomType>, matcher: Option<PatternMatcher>) -> Result<Schema> {
         let mut names: Map<&str, usize> = Map::default();
         let mut struct_names: Map<String, usize> = Map::default();
         let mut struct_count = 0;
@@ -211,7 +236,7 @@ impl Schema {
         let field_index = fields.iter().enumerate().map(|(i, f)| (f.name.clone(), i)).collect();
         let function_index = functions.iter().enumerate().map(|(i, f)| (f.name.clone(), i)).collect();
         let mut schema =
-            Schema { fields, structs: schema_structs, functions, custom_types, field_index, function_index };
+            Schema { fields, structs: schema_structs, functions, custom_types, field_index, function_index, matcher };
         schema.attach_constraints(&decls)?;
         Ok(schema)
     }
@@ -311,7 +336,7 @@ impl Schema {
                 "pattern" => {
                     applies(string)?;
                     let Lit::Str(src) = value else { return Err(wrong("a Str")) };
-                    Constraint::Pattern(compile_pattern(src, *offset)?)
+                    Constraint::Pattern(compile_pattern(src, *offset, self.matcher.as_ref())?)
                 }
                 "oneOf" => {
                     let Base::P(p) = base else { return Err(not_applicable()) };
@@ -346,18 +371,29 @@ impl Schema {
     }
 }
 
-fn compile_pattern(src: &str, offset: usize) -> Result<Pattern> {
-    let translated = crate::iregexp::translate(src)
-        .map_err(|e| invalid(offset, format!("pattern '{src}' is not an I-Regexp: {e}")))?;
-    #[cfg(feature = "eval")]
+fn compile_pattern(src: &str, offset: usize, matcher: Option<&PatternMatcher>) -> Result<Pattern> {
+    use crate::iregexp::{Dialect, translate};
+    let not_i_regexp = |e: String| invalid(offset, format!("pattern '{src}' is not an I-Regexp: {e}"));
+    #[cfg(feature = "regex")]
     {
+        let _ = matcher;
+        let translated = translate(src, Dialect::Regex).map_err(not_i_regexp)?;
         let regex = regex::Regex::new(&translated)
             .map_err(|e| invalid(offset, format!("pattern '{src}' cannot be compiled: {e}")))?;
         Ok(Pattern { source: src.to_owned(), regex })
     }
+    #[cfg(all(feature = "eval", not(feature = "regex")))]
+    {
+        let ecma = translate(src, Dialect::EcmaScript).map_err(not_i_regexp)?;
+        let Some(matcher) = matcher.cloned() else {
+            return Err(Error::new(Code::Config, "this build has no regex engine; register a pattern matcher"));
+        };
+        Ok(Pattern { source: src.to_owned(), ecma, matcher })
+    }
     #[cfg(not(feature = "eval"))]
     {
-        let _ = translated;
+        let _ = matcher;
+        translate(src, Dialect::Regex).map_err(not_i_regexp)?;
         Ok(Pattern { source: src.to_owned() })
     }
 }

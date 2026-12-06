@@ -15,6 +15,52 @@ from pathlib import Path
 
 CORPUS = Path(__file__).resolve().parents[2] / "spec" / "conformance"
 
+PATTERNS = {
+    "p_code": "[A-Z]{2}[0-9]+",
+    "p_word": "\\p{Lu}\\p{Ll}*",
+    "p_line": ".{0,5}",
+    "p_alt": "(ab|cd)*e?",
+    "p_class": "[^\\p{N}\\-]+",
+    "p_symbol": "\\P{L}*\\p{So}",
+    "p_other": "\\p{C}?[\\p{Cn}\\p{Co}]*",
+    "p_range": "[a-cu-z]{1,3}|\\.\\|",
+}
+
+PATTERN_VALUES = [
+    "",
+    "AB",
+    "AB1",
+    "ab12",
+    "ZZ0099",
+    "\u00c9a",
+    "\u01c5x",
+    "Ab\n",
+    "abcde",
+    "abcdef",
+    "a\rb",
+    "\U0001f600",
+    "x\U0001f600",
+    "\u0661\u0662",
+    "x-y",
+    "xy",
+    "\u216b",
+    "\u0378",
+    "\ue000",
+    "\U0001fae8",
+    "\U0001fac6",
+    "\U00016d40",
+    "\U000323af",
+    "abab",
+    "cde",
+    "e",
+    "abce",
+    "\\u",
+    ".|",
+    "a\\u",
+    "\u00ad",
+    "z",
+]
+
 SCHEMA = "\n".join(
     [
         "score: Int",
@@ -29,6 +75,7 @@ SCHEMA = "\n".join(
         "nick: Str? {maxLength: 3}",
         "lower: (s: Str) -> Str",
     ]
+    + [f"{name}: Str? {{pattern: '{pattern}'}}" for name, pattern in PATTERNS.items()]
 )
 
 TOKENS = [
@@ -87,6 +134,7 @@ BOUNDARY = [
     "ratio > 1" + "0" * 400 + ".5",
     "ratio > 0." + "0" * 400 + "1",
     "nick = 'ééé'",
+    "p_word = 'Éa' or p_code contains 'Z'",
 ]
 
 
@@ -133,6 +181,9 @@ def records(rng: random.Random, n: int) -> list[dict]:
         r["meta"] = rng.choice([{"tier": 1}, {"tier": 0}, {"tier": "2"}, {}, None, 5])
         if rng.random() > 0.5:
             r["nick"] = rng.choice(["ab", "abcd", "ééé", None])
+        for name in PATTERNS:
+            if rng.random() > 0.2:
+                r[name] = rng.choice(PATTERN_VALUES)
         out.append(r)
     return out
 
@@ -146,7 +197,8 @@ def main() -> None:
         "schema": SCHEMA,
         "expressions": exprs,
         "records": records(rng, 500),
-        "eval_expressions": [e for e in base if "lower" not in e and "f(" not in e],
+        "eval_expressions": [e for e in base if "lower" not in e and "f(" not in e]
+        + [f"{name} != '~none~'" for name in PATTERNS],
     }
     Path(sys.argv[1]).write_text(json.dumps(doc))
 

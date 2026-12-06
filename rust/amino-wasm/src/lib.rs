@@ -3,9 +3,30 @@
 //! The TypeScript wrapper in `js/` is the public API. These exports pass results as tab-separated strings,
 //! `ok\t<type>` or `err\t<code>\t<offset>\t<message>`, which keeps the generated glue small and needs no
 //! JavaScript object construction on the Rust side. Offsets count Unicode scalar values.
+//!
+//! Three builds come from the features: `full` (default: evaluation, with the `regex` crate for `pattern`),
+//! `browser` (`eval` without `regex`: `pattern` is matched by the host's `RegExp`), and `validator` (no features).
 
 use amino_core::{Engine as CoreEngine, Error, Mode, Preset};
 use wasm_bindgen::prelude::*;
+
+#[cfg(all(not(target_feature = "atomics"), target_family = "wasm"))]
+#[global_allocator]
+static TALC: talc::wasm::WasmDynamicTalc = talc::wasm::new_wasm_dynamic_allocator();
+
+#[cfg(all(feature = "eval", not(feature = "regex")))]
+#[wasm_bindgen(inline_js = "const cache = new Map();
+export function pattern_test(source, value) {
+  let re = cache.get(source);
+  if (re === undefined) {
+    re = new RegExp(source, 'u');
+    cache.set(source, re);
+  }
+  return re.test(value);
+}")]
+extern "C" {
+    fn pattern_test(source: &str, value: &str) -> bool;
+}
 
 fn encode_error(e: &Error, text: &str) -> String {
     let offset = e.char_offset(text).map(|o| o.to_string()).unwrap_or_default();
@@ -38,12 +59,14 @@ impl Engine {
         strict: bool,
     ) -> Result<Engine, JsValue> {
         let build = || {
-            CoreEngine::builder(schema)
+            let builder = CoreEngine::builder(schema)
                 .preset(preset(operators)?)
                 .max_length(max_length as usize)
                 .max_depth(max_depth as usize)
-                .mode(if strict { Mode::Strict } else { Mode::Loose })
-                .build()
+                .mode(if strict { Mode::Strict } else { Mode::Loose });
+            #[cfg(all(feature = "eval", not(feature = "regex")))]
+            let builder = builder.pattern_matcher(amino_core::types::PatternMatcher(std::sync::Arc::new(pattern_test)));
+            builder.build()
         };
         build().map(|inner| Engine { inner }).map_err(|e| JsValue::from_str(&encode_error(&e, schema)))
     }

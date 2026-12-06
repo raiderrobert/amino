@@ -1,34 +1,66 @@
 {
   "node": "v26.8.1",
-  "wasmInitMs": 12.145416999999995,
+  "wasmInitMs": {
+    "full": 13.906999999999996,
+    "browser": 0.865208999999993,
+    "validator": 0.4008749999999992
+  },
   "implementations": {
     "ts-host": {
       "keystrokes": 1806,
-      "keystrokeMeanUs": 6.140504387085783,
-      "keystrokeP50Us": 7.583,
-      "keystrokeP99Us": 14.792,
-      "keystrokeMaxUs": 115.084,
-      "wholeExpressionMeanUs": 3.9121495692520205,
-      "long10000Us": 6.521961520902627,
-      "deep100Us": 99.8803678428762,
-      "engineConstructUs": 7.3105693154957665,
-      "evalCorpusUsPerRecordExpression": 1.6728680596582348,
-      "eval1200RecordsMs": 1.0826516798561152
+      "keystrokeMeanUs": 6.174288384397688,
+      "keystrokeP50Us": 8.083,
+      "keystrokeP99Us": 27.083,
+      "keystrokeMaxUs": 191.583,
+      "wholeExpressionMeanUs": 3.8863649148682926,
+      "long10000Us": 6.456515785664103,
+      "deep100Us": 99.64055396878116,
+      "engineConstructUs": 6.359649587687879,
+      "evalCorpusUsPerRecordExpression": 1.549675094327953,
+      "eval1200RecordsMs": 1.0250578771331058
     },
     "rust-wasm": {
       "keystrokes": 1806,
-      "keystrokeMeanUs": 0.8818327249578543,
-      "keystrokeP50Us": 0.833,
-      "keystrokeP99Us": 1.75,
-      "keystrokeMaxUs": 20.708,
-      "wholeExpressionMeanUs": 0.8355450274843103,
-      "long10000Us": 23.468146980600753,
-      "deep100Us": 12.670768720699394,
-      "engineConstructUs": 8.608615464065402,
-      "evalCorpusUsPerRecordExpression": 1.8982502586750802,
-      "eval1200RecordsMs": 2.5505003474576275,
-      "eval1200LoadedMs": 0.09987856458055903,
-      "load1200Ms": 2.8620535714285715
+      "keystrokeMeanUs": 1.0150742265302066,
+      "keystrokeP50Us": 0.959,
+      "keystrokeP99Us": 2.292,
+      "keystrokeMaxUs": 59.875,
+      "wholeExpressionMeanUs": 0.9610346522290376,
+      "long10000Us": 24.80329241071422,
+      "deep100Us": 12.062215181730473,
+      "engineConstructUs": 9.537212010427258,
+      "evalCorpusUsPerRecordExpression": 2.3797876765531143,
+      "eval1200RecordsMs": 3.17764210526316,
+      "eval1200LoadedMs": 0.10311529209621983,
+      "load1200Ms": 3.634067771084338,
+      "patternLoad1200Ms": 1.8956551383647844
+    },
+    "rust-wasm-browser": {
+      "keystrokes": 1806,
+      "keystrokeMeanUs": 0.974113293512934,
+      "keystrokeP50Us": 0.958,
+      "keystrokeP99Us": 2.167,
+      "keystrokeMaxUs": 107.584,
+      "wholeExpressionMeanUs": 0.9857501790277972,
+      "long10000Us": 27.227232507487006,
+      "deep100Us": 12.597848576467658,
+      "engineConstructUs": 9.34230415966128,
+      "evalCorpusUsPerRecordExpression": 2.3728013249211393,
+      "eval1200RecordsMs": 3.1099694948453482,
+      "eval1200LoadedMs": 0.10599050688802535,
+      "load1200Ms": 3.3953010337078586,
+      "patternLoad1200Ms": 2.2380074074074163
+    },
+    "rust-wasm-validator": {
+      "keystrokes": 1806,
+      "keystrokeMeanUs": 0.939379016273438,
+      "keystrokeP50Us": 0.917,
+      "keystrokeP99Us": 2.083,
+      "keystrokeMaxUs": 90.542,
+      "wholeExpressionMeanUs": 0.9382417617811657,
+      "long10000Us": 26.72649968819598,
+      "deep100Us": 11.73070470008602,
+      "engineConstructUs": 8.866370711816321
     }
   }
 }

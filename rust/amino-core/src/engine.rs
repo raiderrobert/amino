@@ -7,7 +7,7 @@ use crate::expr::check::Checker;
 use crate::expr::ops::{Level, Preset, STANDARD, derive_levels};
 use crate::expr::parse::{Node, parse_expression};
 use crate::schema::{Schema, check_custom_type_name};
-use crate::types::{CustomType, Prim, Ty, Validator, builtin_custom_types};
+use crate::types::{CustomType, PatternMatcher, Prim, Ty, Validator, builtin_custom_types};
 
 #[cfg(feature = "eval")]
 use crate::eval::{Ctx, FunctionImpl, Ir, lower};
@@ -55,6 +55,7 @@ pub struct EngineBuilder {
     max_depth: usize,
     mode: Mode,
     custom_types: Vec<CustomType>,
+    matcher: Option<PatternMatcher>,
     #[cfg(feature = "eval")]
     functions: Vec<(String, FunctionImpl)>,
 }
@@ -87,6 +88,13 @@ impl EngineBuilder {
         Ok(self)
     }
 
+    /// Supplies the matcher for `pattern` constraints. Used only by builds without the `regex` feature, such as the
+    /// browser's WebAssembly build, which matches with the host's `RegExp`.
+    pub fn pattern_matcher(mut self, matcher: PatternMatcher) -> Self {
+        self.matcher = Some(matcher);
+        self
+    }
+
     /// Supplies the implementation of a function the schema declares (SPEC.md §5.5).
     #[cfg(feature = "eval")]
     pub fn function(mut self, name: &str, f: FunctionImpl) -> Self {
@@ -101,7 +109,7 @@ impl EngineBuilder {
         if self.max_depth > MAX_CONFIGURABLE_DEPTH {
             return Err(Error::new(Code::Config, format!("max depth cannot exceed {MAX_CONFIGURABLE_DEPTH}")));
         }
-        let schema = Schema::new(&self.schema, self.custom_types)?;
+        let schema = Schema::with_matcher(&self.schema, self.custom_types, self.matcher)?;
         #[cfg(feature = "eval")]
         let functions = {
             let mut table: Vec<Option<FunctionImpl>> = vec![None; schema.functions.len()];
@@ -149,6 +157,7 @@ impl Engine {
             max_depth: DEFAULT_MAX_DEPTH,
             mode: Mode::Loose,
             custom_types: builtin_custom_types(),
+            matcher: None,
             #[cfg(feature = "eval")]
             functions: Vec::new(),
         }

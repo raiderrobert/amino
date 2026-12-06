@@ -58,15 +58,42 @@ export function wellFormed(s: string): boolean {
 
 export const ILL_FORMED = "text contains a lone surrogate, which is not a Unicode scalar value";
 
-/** The raw constructor's arguments for a schema and options. Throws AminoError for a schema with a lone surrogate. */
-export function engineArgs(schema: string, options: Options): [string, string, number, number, boolean] {
+type EngineArgs = [string, string, number, number, boolean];
+
+/** The raw engine every WebAssembly build exports. */
+export interface RawEngine {
+  check(text: string): string;
+  free(): void;
+}
+
+/** Builds a raw engine for a schema and options. Throws AminoError. */
+export function construct<R>(Raw: new (...args: EngineArgs) => R, schema: string, options: Options): R {
   if (!wellFormed(schema)) throw new AminoError("schema_parse", ILL_FORMED, null);
   const ops = options.operators ?? "standard";
-  return [
-    schema,
-    Array.isArray(ops) ? ops.join("\n") || "minimal" : ops,
-    options.maxLength ?? 10_000,
-    options.maxDepth ?? 100,
-    options.mode === "strict",
-  ];
+  try {
+    return new Raw(
+      schema,
+      Array.isArray(ops) ? ops.join("\n") || "minimal" : ops,
+      options.maxLength ?? 10_000,
+      options.maxDepth ?? 100,
+      options.mode === "strict",
+    );
+  } catch (e) {
+    throw toError(e);
+  }
+}
+
+/** Validation, which every build has. */
+export class Validator<R extends RawEngine = RawEngine> {
+  protected constructor(protected readonly raw: R) {}
+
+  /** Parses and type-checks an expression without throwing: the call a composer makes on every keystroke. */
+  validate(text: string): Validation {
+    if (!wellFormed(text)) return { ok: false, code: "syntax", message: ILL_FORMED, offset: null };
+    return decode(this.raw.check(text));
+  }
+
+  free(): void {
+    this.raw.free();
+  }
 }

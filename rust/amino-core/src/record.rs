@@ -244,7 +244,7 @@ fn constraint_holds(val: &Value, c: &Constraint) -> bool {
         Constraint::MinLength(n) => len(val).is_some_and(|l| l >= *n),
         Constraint::MaxLength(n) => len(val).is_some_and(|l| l <= *n),
         Constraint::ExactLength(n) => len(val) == Some(*n),
-        Constraint::Pattern(p) => matches!(val, Value::Str(s) if p.regex.is_match(s)),
+        Constraint::Pattern(p) => matches!(val, Value::Str(s) if p.is_match(s)),
         Constraint::OneOf(options) => options.iter().any(|o| equal(val, &lit_value(o))),
         Constraint::Const(l) => equal(val, &lit_value(l)),
         Constraint::MinItems(n) => items(val).is_some_and(|l| l >= *n),

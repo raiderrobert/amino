@@ -4,6 +4,8 @@
 //! path to also write each case's outcome as JSON lines, in the format the WebAssembly and Python wrappers write,
 //! so the three can be compared.
 
+#![cfg(all(feature = "json", feature = "regex"))]
+
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};

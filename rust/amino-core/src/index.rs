@@ -1,29 +1,52 @@
-//! A hash map with the FNV-1a hasher: schemas are trusted (SPEC.md §12), so a keyed hasher buys nothing, and the
-//! plain hasher keeps the WebAssembly build smaller.
+//! A small map kept as a vector sorted by key. Schemas are small and built once, so binary search is fast enough,
+//! and it keeps hash tables out of the WebAssembly build.
 
-use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
+use std::borrow::Borrow;
 
-#[derive(Clone, Copy)]
-pub struct Fnv(u64);
+#[derive(Clone, Debug)]
+pub struct Map<K, V> {
+    entries: Vec<(K, V)>,
+}
 
-impl Default for Fnv {
+impl<K, V> Default for Map<K, V> {
     fn default() -> Self {
-        Fnv(0xcbf2_9ce4_8422_2325)
+        Map { entries: Vec::new() }
     }
 }
 
-impl Hasher for Fnv {
-    fn finish(&self) -> u64 {
-        self.0
+impl<K: Ord, V> Map<K, V> {
+    fn find<Q: Ord + ?Sized>(&self, key: &Q) -> Result<usize, usize>
+    where
+        K: Borrow<Q>,
+    {
+        self.entries.binary_search_by(|(k, _)| k.borrow().cmp(key))
     }
 
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+    pub fn get<Q: Ord + ?Sized>(&self, key: &Q) -> Option<&V>
+    where
+        K: Borrow<Q>,
+    {
+        self.find(key).ok().map(|i| &self.entries[i].1)
+    }
+
+    /// Inserts a value, returning the previous value for the key, as `HashMap::insert` does.
+    pub fn insert(&mut self, key: K, value: V) -> Option<V> {
+        match self.find(&key) {
+            Ok(i) => Some(std::mem::replace(&mut self.entries[i].1, value)),
+            Err(i) => {
+                self.entries.insert(i, (key, value));
+                None
+            }
         }
     }
 }
 
-/// A `HashMap` keyed with [`Fnv`].
-pub type Map<K, V> = HashMap<K, V, BuildHasherDefault<Fnv>>;
+impl<K: Ord, V> FromIterator<(K, V)> for Map<K, V> {
+    fn from_iter<I: IntoIterator<Item = (K, V)>>(iter: I) -> Self {
+        let mut m = Map::default();
+        for (k, v) in iter {
+            m.insert(k, v);
+        }
+        m
+    }
+}

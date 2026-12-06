@@ -28,11 +28,16 @@ execFileSync(join(jsDir, "node_modules", ".bin", "esbuild"), [
 ]);
 
 const host = await import(hostBundle);
-const wasm = await import(join(jsDir, "dist", "index.js"));
-const wasmBytes = readFileSync(join(jsDir, "pkg", "full", "amino_wasm_bg.wasm"));
-const t0 = performance.now();
-await wasm.init(wasmBytes);
-const wasmInitMs = performance.now() - t0;
+const builds = {};
+const wasmInitMs = {};
+for (const [entry, pkg] of [["index", "full"], ["browser", "browser"], ["validator", "validator"]]) {
+  builds[entry] = await import(join(jsDir, "dist", `${entry}.js`));
+  const bytes = readFileSync(join(jsDir, "pkg", pkg, "amino_wasm_bg.wasm"));
+  const t0 = performance.now();
+  await builds[entry].init(bytes);
+  wasmInitMs[pkg] = performance.now() - t0;
+}
+const wasm = builds.index;
 
 const load = (p) => JSON.parse(readFileSync(join(corpus, p), "utf8"));
 const parseDoc = load("parse/standard.json");
@@ -54,6 +59,16 @@ const impls = {
     validate: (e, text) => e.validate(text),
     compile: (e, text) => e.compile(text),
     filter: (rule, records) => rule.filter(records),
+  },
+  "rust-wasm-browser": {
+    engine: (schema) => new builds.browser.Engine(schema),
+    validate: (e, text) => e.validate(text),
+    compile: (e, text) => e.compile(text),
+    filter: (rule, records) => rule.filter(records),
+  },
+  "rust-wasm-validator": {
+    engine: (schema) => new builds.validator.Engine(schema),
+    validate: (e, text) => e.validate(text),
   },
 };
 
@@ -101,6 +116,21 @@ for (const [name, impl] of Object.entries(impls)) {
   const deepUs = timeLoop(() => impl.validate(engines[0], deep)) * 1000;
   const constructUs = timeLoop(() => impl.engine(parseDoc.schema)) * 1000;
 
+  const summary = {
+    keystrokes: prefixes.length,
+    keystrokeMeanUs: (sweepMs * 1000) / prefixes.length,
+    keystrokeP50Us: percentile(single, 0.5),
+    keystrokeP99Us: percentile(single, 0.99),
+    keystrokeMaxUs: single[single.length - 1],
+    wholeExpressionMeanUs: (wholeMs * 1000) / whole.length,
+    long10000Us: longUs,
+    deep100Us: deepUs,
+    engineConstructUs: constructUs,
+  };
+  if (!impl.compile) {
+    results.implementations[name] = summary;
+    continue;
+  }
   let evalPairs = 0;
   const rules = [];
   for (const doc of evalDocs) {
@@ -118,22 +148,18 @@ for (const [name, impl] of Object.entries(impls)) {
   const bigMs = timeLoop(() => impl.filter(bigRule, big));
 
   const extra = {};
-  if (name === "rust-wasm") {
+  if (name.startsWith("rust-wasm")) {
     const bigEngine = impl.engine(evalDocs[0].schema);
     const loaded = bigEngine.load(big);
     extra.eval1200LoadedMs = timeLoop(() => bigRule.filter(loaded));
     extra.load1200Ms = timeLoop(() => bigEngine.load(big));
+    const patternEngine = impl.engine("id: Int\ncode: Str? {pattern: '[A-Z]{2}[0-9]+'}\nword: Str? {pattern: '\\p{Lu}\\p{Ll}*'}");
+    const values = ["AB12", "ab12", "Zebra", "zebra", "\u00c9t\u00e9", "Q", "XY0000000"];
+    const patternRecords = Array.from({ length: 1200 }, (_, i) => ({ id: i, code: values[i % 7], word: values[(i + 3) % 7] }));
+    extra.patternLoad1200Ms = timeLoop(() => patternEngine.load(patternRecords));
   }
   results.implementations[name] = {
-    keystrokes: prefixes.length,
-    keystrokeMeanUs: (sweepMs * 1000) / prefixes.length,
-    keystrokeP50Us: percentile(single, 0.5),
-    keystrokeP99Us: percentile(single, 0.99),
-    keystrokeMaxUs: single[single.length - 1],
-    wholeExpressionMeanUs: (wholeMs * 1000) / whole.length,
-    long10000Us: longUs,
-    deep100Us: deepUs,
-    engineConstructUs: constructUs,
+    ...summary,
     evalCorpusUsPerRecordExpression: (evalMs * 1000) / evalPairs,
     eval1200RecordsMs: bigMs,
     ...extra,

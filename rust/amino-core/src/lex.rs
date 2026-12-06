@@ -49,6 +49,50 @@ pub fn is_name(s: &str) -> bool {
     !b.is_empty() && is_name_start(b[0]) && b[1..].iter().all(|&c| is_id_cont(c))
 }
 
+/// The smallest decimal magnitude that rounds to infinity in binary64 with ties to even: 2^1024 - 2^970.
+const FLOAT_OVERFLOW: &str = "179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497792";
+
+/// Whether a `float` literal rounds to a finite binary64 value (SPEC.md §4.4), decided on its digits alone.
+pub fn float_is_finite(text: &str) -> bool {
+    let digits = text.trim_start_matches('-');
+    let int = digits.split('.').next().unwrap_or("").trim_start_matches('0');
+    match int.len().cmp(&FLOAT_OVERFLOW.len()) {
+        std::cmp::Ordering::Less => true,
+        std::cmp::Ordering::Greater => false,
+        std::cmp::Ordering::Equal => int < FLOAT_OVERFLOW,
+    }
+}
+
+/// The value of a `float` literal, or `None` when it does not round to a finite value. Correctly rounded.
+#[cfg(feature = "eval")]
+fn float_value(text: &str) -> Option<f64> {
+    text.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+/// The value of a `float` literal, or `None` when it does not round to a finite value. The validator-only build
+/// never uses float values, so this one is approximate and skips the correctly rounded parser and its tables.
+#[cfg(not(feature = "eval"))]
+fn float_value(text: &str) -> Option<f64> {
+    if !float_is_finite(text) {
+        return None;
+    }
+    let (negative, digits) = match text.strip_prefix('-') {
+        Some(d) => (true, d),
+        None => (false, text),
+    };
+    let (int, frac) = digits.split_once('.').unwrap_or((digits, ""));
+    let mut v = 0.0f64;
+    for d in int.bytes() {
+        v = v * 10.0 + f64::from(d - b'0');
+    }
+    let mut scale = 1.0f64;
+    for d in frac.bytes() {
+        scale /= 10.0;
+        v += f64::from(d - b'0') * scale;
+    }
+    Some(if negative { -v } else { v })
+}
+
 impl<'a> Cursor<'a> {
     pub fn new(src: &'a str, max_depth: usize) -> Self {
         Cursor {
@@ -250,9 +294,9 @@ impl<'a> Cursor<'a> {
         let text = &self.src[start..p];
         self.pos = p;
         if float {
-            match text.parse::<f64>() {
-                Ok(v) if v.is_finite() => Ok(Some(Lit::Float(v))),
-                _ => {
+            match float_value(text) {
+                Some(v) => Ok(Some(Lit::Float(v))),
+                None => {
                     self.range_errors.push((start, format!("float literal {text} does not round to a finite value")));
                     Ok(Some(Lit::Float(0.0)))
                 }
@@ -349,6 +393,31 @@ impl<'a> Cursor<'a> {
             None => (at, "unexpected end of input".to_owned()),
             Some('\n') | Some('\r') => (at, "unexpected line break".to_owned()),
             Some(c) => (at, format!("unexpected '{c}'")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FLOAT_OVERFLOW, float_is_finite};
+
+    #[test]
+    fn float_range_check_matches_the_correctly_rounded_parser() {
+        let below = "179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497791";
+        let cases = [
+            format!("{below}.9999999999"),
+            format!("{FLOAT_OVERFLOW}.0"),
+            format!("-{FLOAT_OVERFLOW}.0"),
+            format!("000{below}.5"),
+            format!("1{FLOAT_OVERFLOW}.0"),
+            "0.5".to_owned(),
+            "-0.0".to_owned(),
+            format!("0.{}1", "0".repeat(400)),
+            format!("9{}.0", "9".repeat(307)),
+            format!("9{}.0", "9".repeat(308)),
+        ];
+        for c in cases {
+            assert_eq!(float_is_finite(&c), c.parse::<f64>().unwrap().is_finite(), "{c}");
         }
     }
 }
