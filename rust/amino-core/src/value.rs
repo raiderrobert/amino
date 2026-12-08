@@ -17,6 +17,12 @@ pub enum Value {
     Incomplete(Vec<Option<Value>>),
 }
 
+/// A `Float` value with negative zero replaced by positive zero: SPEC.md §8.2 gives `Float` one zero.
+#[inline]
+pub fn positive_zero(f: f64) -> f64 {
+    if f == 0.0 { 0.0 } else { f }
+}
+
 /// Compares an `i64` with a finite `f64` by exact mathematical value, without rounding either.
 pub fn cmp_int_float(i: i64, f: f64) -> Ordering {
     const TWO_63: f64 = 9_223_372_036_854_775_808.0;

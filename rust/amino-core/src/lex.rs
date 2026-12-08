@@ -63,10 +63,11 @@ pub fn float_is_finite(text: &str) -> bool {
     }
 }
 
-/// The value of a `float` literal, or `None` when it does not round to a finite value. Correctly rounded.
+/// The value of a `float` literal, or `None` when it does not round to a finite value. Correctly rounded, and
+/// `-0.0` is positive zero (SPEC.md §4.4).
 #[cfg(feature = "eval")]
 fn float_value(text: &str) -> Option<f64> {
-    text.parse::<f64>().ok().filter(|v| v.is_finite())
+    text.parse::<f64>().ok().filter(|v| v.is_finite()).map(crate::value::positive_zero)
 }
 
 /// The value of a `float` literal, or `None` when it does not round to a finite value. The validator-only build
@@ -90,7 +91,7 @@ fn float_value(text: &str) -> Option<f64> {
         scale /= 10.0;
         v += f64::from(d - b'0') * scale;
     }
-    Some(if negative { -v } else { v })
+    Some(crate::value::positive_zero(if negative { -v } else { v }))
 }
 
 impl<'a> Cursor<'a> {

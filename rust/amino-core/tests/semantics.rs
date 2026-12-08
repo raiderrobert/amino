@@ -387,3 +387,25 @@ fn configured_limits_fit_a_small_stack() {
         .join()
         .unwrap();
 }
+
+#[test]
+fn float_zero_is_positive_zero() {
+    let positive = |v: &Outcome| matches!(v, Outcome::Value(Value::Float(f)) if *f == 0.0 && f.is_sign_positive());
+    let engine = Engine::builder("f: Float?\nid: (x: Float) -> Float\nmk: () -> Float")
+        .function("id", Arc::new(|args| Ok(args[0].clone())))
+        .function("mk", Arc::new(|_| Ok(Some(Value::Float(-0.0)))))
+        .operator_with(op("~", Fixity::Prefix, 50, &["Float"], "Float"), Arc::new(|_| Ok(Value::Float(-0.0))))
+        .unwrap()
+        .build()
+        .unwrap();
+    let records =
+        [r#"{"f": -0.0}"#, r#"{"f": -0}"#, r#"{"f": -1e-400}"#, r#"{"f": 0}"#].map(|r| Json::parse(r).unwrap());
+    let native = Json::Object(vec![("f".into(), Json::float(-0.0))]);
+    for record in records.iter().chain([&native]) {
+        let rec = engine.validate_record(record).unwrap().0;
+        for expr in ["f", "id(f)", "mk()", "~f", "-0.0", "id(-0.0)"] {
+            let o = engine.compile(expr).unwrap().outcome(&rec).unwrap();
+            assert!(positive(&o), "{expr} on {record:?}: {o:?}");
+        }
+    }
+}

@@ -4,8 +4,8 @@ use crate::error::{Code, Error, Result};
 use crate::lex::{Cursor, Fail, PResult};
 use crate::literal::Lit;
 
-/// The deepest nesting of `List[...]` types and list literals a schema text may have. The spec sets no limit;
-/// this one keeps recursion bounded (SPEC.md §12 recommends bounds for untrusted schemas).
+/// The deepest nesting of `List[...]` types and list literals a schema text may have. SPEC.md §5.11 requires at
+/// least 32 levels and `schema_parse` beyond the processor's bound.
 pub const MAX_SCHEMA_NESTING: usize = 64;
 
 /// A type as written in schema text.

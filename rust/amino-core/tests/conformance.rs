@@ -102,6 +102,10 @@ fn builder(doc: &J) -> Result<EngineBuilder, Error> {
             let f: FunctionImpl = match kind.as_str().unwrap() {
                 "fail" => Arc::new(|_| Err("the test function fails on every call".into())),
                 "is_null" => Arc::new(|args| Ok(Some(Value::Bool(args[0].is_none())))),
+                "is_negative_zero" => Arc::new(|args| {
+                    Ok(Some(Value::Bool(matches!(args[0], Some(Value::Float(f)) if f == 0.0 && f.is_sign_negative()))))
+                }),
+                "negative_zero" => Arc::new(|_| Ok(Some(Value::Float(-0.0)))),
                 other => panic!("unknown test function {other}"),
             };
             b = b.function(name, f);

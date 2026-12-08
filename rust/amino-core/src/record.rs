@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 use crate::literal::Lit;
 use crate::schema::{Constraint, Field, Schema};
 use crate::types::{Elem, Prim, Ty};
-use crate::value::{Value, compare, data_equal};
+use crate::value::{Value, compare, data_equal, positive_zero};
 
 /// A number in the JSON data model, read without loss (SPEC.md §8.1).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -250,7 +250,8 @@ impl Schema {
 
     /// A value converted to a declared type, as a function argument or result is (SPEC.md §9.5 steps 4 and 6): an
     /// `Int` becomes a `Float` where one is declared, a `Float` with no fractional part in the `Int` range becomes
-    /// an `Int` (§8.2), list elements take the first union member they conform to, and custom type validators run.
+    /// an `Int` (§8.2), negative zero becomes positive zero, list elements take the first union member they conform
+    /// to, and custom type validators run.
     /// `None` when the value does not conform, without constraints.
     pub fn convert(&self, val: &Value, ty: &Ty) -> Option<Value> {
         match (ty, val) {
@@ -258,7 +259,7 @@ impl Schema {
             (Ty::Prim(Prim::Int), Value::Int(_))
             | (Ty::Prim(Prim::Str), Value::Str(_))
             | (Ty::Prim(Prim::Bool), Value::Bool(_)) => Some(val.clone()),
-            (Ty::Prim(Prim::Float), Value::Float(f)) if f.is_finite() => Some(val.clone()),
+            (Ty::Prim(Prim::Float), Value::Float(f)) if f.is_finite() => Some(Value::Float(positive_zero(*f))),
             (Ty::Prim(Prim::Float), Value::Int(i)) => Some(Value::Float(*i as f64)),
             (Ty::Custom(i), v) => {
                 let ct = &self.custom_types[*i];
@@ -299,7 +300,7 @@ impl Schema {
 fn conform_prim(v: &Json, p: Prim) -> Option<Value> {
     match (p, v) {
         (Prim::Int, Json::Number(n)) => n.exact.map(Value::Int),
-        (Prim::Float, Json::Number(n)) if n.float.is_finite() => Some(Value::Float(n.float)),
+        (Prim::Float, Json::Number(n)) if n.float.is_finite() => Some(Value::Float(positive_zero(n.float))),
         (Prim::Str, Json::Str(s)) => Some(Value::Str(s.clone())),
         (Prim::Bool, Json::Bool(b)) => Some(Value::Bool(*b)),
         _ => None,
