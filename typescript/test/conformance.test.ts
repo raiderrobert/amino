@@ -54,7 +54,7 @@ interface SchemaFile {
 }
 interface EvalFile {
   schema: string;
-  functions?: Record<string, "fail" | "is_null">;
+  functions?: Record<string, "fail" | "is_null" | "is_negative_zero" | "negative_zero">;
   records: Record<string, unknown>[];
   record_text?: { id: number; field: string; utf16?: number[] }[];
   cases: EvalCase[];
@@ -66,6 +66,8 @@ const TEST_FUNCTIONS = {
     throw new Error("corpus test function fail");
   },
   is_null: (x?: unknown): unknown => x === null || x === undefined,
+  is_negative_zero: (x?: unknown): unknown => Object.is(x, -0),
+  negative_zero: (): unknown => -0,
 };
 
 /**

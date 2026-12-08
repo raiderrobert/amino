@@ -93,6 +93,8 @@ Each file is self-contained, so a host can run one file in isolation.
 - `functions` maps schema-declared functions to corpus test functions, which every runner implements:
   - `fail` fails on every call.
   - `is_null` takes one argument and returns true when it is null, and false otherwise.
+  - `is_negative_zero` takes one `Float` argument and returns true when it is negative zero, and false otherwise.
+  - `negative_zero` takes no arguments and returns negative zero.
 - `nonconforming` lists the ids of records that do not conform to the schema. They test record validation. A SQL target leaves them out (SPEC.md §10.1).
 - Records are validated in loose mode (SPEC.md §8.5).
 - Records may omit optional fields or set them to null; both are missing (SPEC.md §9.2).

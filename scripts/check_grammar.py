@@ -55,7 +55,7 @@ EXPRESSION_CODES = {
     "type_mismatch",
 }
 TYPING_CODES = {"unknown_field", "unknown_function", "unknown_operator", "type_mismatch", "schema_validation"}
-TEST_FUNCTIONS = {"fail", "is_null"}
+TEST_FUNCTIONS = {"fail", "is_null", "is_negative_zero", "negative_zero"}
 REPLACED_RULES = ("expression", "or_expr", "and_expr", "not_expr", "cmp_expr", "cmp_op")
 
 

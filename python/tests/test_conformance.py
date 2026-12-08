@@ -10,6 +10,7 @@ outcomes yet (SPEC.md section 9.7).
 """
 
 import json
+import math
 import pathlib
 
 import pytest
@@ -59,7 +60,16 @@ def _fail(*_args):
     raise RuntimeError("corpus test function fail")
 
 
-TEST_FUNCTIONS = {"fail": _fail, "is_null": lambda x=None: x is None}
+def _is_negative_zero(x=None):
+    return isinstance(x, float) and x == 0.0 and math.copysign(1.0, x) < 0
+
+
+TEST_FUNCTIONS = {
+    "fail": _fail,
+    "is_null": lambda x=None: x is None,
+    "is_negative_zero": _is_negative_zero,
+    "negative_zero": lambda: -0.0,
+}
 
 
 def _load(kind: str) -> list[tuple[str, dict, dict]]:
