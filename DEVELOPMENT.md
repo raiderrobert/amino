@@ -14,7 +14,7 @@ scripts/        shared tooling: check_grammar.py checks the corpus against the g
 
 ## Working on a host
 
-Toolchains: Rust 1.88 or newer; Python 3.10 or newer with `uv`; Go 1.22 or newer; Node 18 or newer with `pnpm`; Docker for the SQL parity suite; [`just`](https://just.systems) for the root recipes. The WebAssembly builds in `rust/` also need the nightly toolchain pinned in `rust/justfile`, with `rust-src`, plus `wasm-bindgen-cli` and `wasm-opt`.
+Toolchains: Rust 1.88 or newer; Python 3.10 or newer with `uv`; Go 1.22 or newer; Node 20 or newer with `pnpm` (22 or newer for the `rust/` wrapper tests); Docker for the SQL parity suite; [`just`](https://just.systems) for the root recipes. The WebAssembly builds in `rust/` also need the nightly toolchain pinned in `rust/justfile`, with `rust-src`, plus `wasm-bindgen-cli` and `wasm-opt`.
 
 Each host directory is self-contained and uses its own toolchain. For Rust:
 
@@ -89,4 +89,4 @@ When a host and the spec disagree, the host has a bug or the spec has a gap. Clo
 
 ## Releases
 
-No host is published yet. Each host will version independently on its own registry once it has a first release; the language itself is versioned by [`spec/SPEC.md`](spec/SPEC.md), currently 0.1.
+No host is published yet. Each host will version independently on its own registry once it has a first release; the language itself is versioned by [`spec/SPEC.md`](spec/SPEC.md), currently 0.2.

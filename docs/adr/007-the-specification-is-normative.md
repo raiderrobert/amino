@@ -3,6 +3,7 @@
 **Date**: 2026-12-06
 **Status**: Accepted (2026-12-06). Robert signed off on the choices below and approved merging after the review fixes were reviewed.
 **Supersedes**: ADR 002 decision 3 and its consequence "Python correctness is the specification for all other implementations"; the sentence in ADR 005 requirement 5 that makes Python the reference implementation; the rule in `spec/conformance/README.md` that disagreements between Python and the corpus are decided case by case.
+**Amended by**: [ADR 008](008-the-rust-core-is-the-reference-implementation.md), which makes the Rust core the reference implementation in place of Python (decision 5), and rules R24 to R29 below, which make the language version 0.2.
 
 ## Context
 
@@ -116,6 +117,19 @@ These are not among the choices Robert signed off on. They close gaps the review
 | R21 | A list element that conforms to more than one member of a union takes its value under the first member in the order written, in records and at function arguments, so `List[Int\|Float]` keeps integers exact and `List[Float\|Int]` rounds them (§8.2, §9.5). | Astra re-check P1-2 | Accepted |
 | R22 | A corpus run fixes the SQL configuration: leaf fields map to columns, struct and list fields have none, and no function is configured for SQL. Cases marked `sql: "unsupported"`, and every `reject` case, must fail to compile; a host that cannot load a file's schema fails that file (§10.5). | Astra re-check P1-3 | Accepted |
 | R23 | A function configured for SQL must never raise an error for argument values that conforming records can supply, and returns NULL where the in-process implementation fails, so one failing row cannot abort the rows owed for the others (§10.4). | Astra re-check P1-4 | Accepted |
+
+## Rules added in version 0.2
+
+These came from the reviews of the Rust core (PR #29), where the reference implementation and its reviewers found places the text did not decide. Each was decided in SPEC.md, with corpus cases, before the core was held to it. Following Robert's rule for this specification, each takes the reviewers' consensus.
+
+| # | Rule | Asked by | Status |
+|---|---|---|---|
+| R24 | A `pattern` is rejected exactly when it breaks one of four limits computed from its text: a range quantifier bound over 1,000, groups nested over 32 deep, nested range quantifier counts multiplying past 1,000 (RE2's rule), or a cost over 10,000, with the cost of each kind of atom and class item stated; every other I-Regexp is accepted. This rejects patterns 0.1 required processors to accept, such as `(a{100}){100}` (§5.11). | Astra P1 (PR #29); Fable P1-1, P1-2 | Accepted, reviewer consensus |
+| R25 | The operand of a presence test may be a field reference or function call in parentheses (§6.7). | Rust core; Astra; Fable | Accepted, reviewer consensus |
+| R26 | An expression whose result type is a custom type based on `Bool` cannot match; `flag and true` can (§9.8). | Rust core; Astra; Fable | Accepted, reviewer consensus |
+| R27 | Whitespace inside a group, list literal, or argument list is at that nesting depth, so `f( )` adds a level where `f()` does not (§6.6). | Astra P1 | Accepted, reviewer consensus |
+| R28 | A host may refuse a configured maximum depth or length above the largest it supports, which must be at least the default and should be at least 1,000 levels and 1,000,000 octets (§6.6). The Rust core's WebAssembly builds support depth 250. | Fable P1-3 | Accepted, reviewer consensus |
+| R29 | `Float` has one zero, positive zero: `-0.0`, `-0`, and `-1e-400` in a record or as a literal are 0.0, and a function's or custom operator's negative zero result becomes 0.0 (§4.4, §8.2, §9.5, §9.6). JSON readers, Python's `json`, and SQL `numeric` already lose the sign, and §9.4 and §5.6 already call the two zeros equal. | Fable and Neon (PR #29) | Accepted, reviewer consensus |
 
 ## Consequences
 

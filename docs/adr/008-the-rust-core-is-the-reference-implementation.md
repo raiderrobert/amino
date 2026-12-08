@@ -1,22 +1,24 @@
 # ADR 008: The Rust Core Is the Reference Implementation
 
 **Date**: 2026-12-06
-**Status**: Proposed. Robert approved the direction on 2026-12-06: the Rust core becomes the reference implementation, and the browser gets the nightly validator build.
+**Status**: Accepted. Robert approved the direction on 2026-12-06: the Rust core becomes the reference implementation, and the browser gets the nightly validator build. Astra, Fable, and Neon reviewed it in PR #29.
 **Supersedes**: the sentence in ADR 007 decision 5 that makes Python the reference implementation today.
 
 ## Context
 
 [ADR 007](007-the-specification-is-normative.md) made `spec/` normative and left one question open: the Rust implementation, its scope, how the other hosts relate to it, and when it becomes the reference. A spike (draft PR #28) answered it. A Rust core passed the whole conformance corpus, a WebAssembly build and a Python extension built on it gave identical answers, and validating an expression was 4 to 13 times faster than in the current hosts. The cost was size in the browser, which the spike then cut from 56 KB to 30 KB gzipped for a validator-only build.
 
-Today three hosts implement the language separately: Python, Go, and TypeScript. Each carries expected failures for rules the others already meet, and each new rule has to be written three times. The point of a reference implementation is one complete, current implementation of the spec that the others can be measured against, and the point of a shared core is that most of them stop being separate.
+Today three hosts implement the language separately: Python, Go, and TypeScript. Each carries expected failures for rules the others already meet, and each new rule has to be written three times. The point of a reference implementation is one complete, current implementation of the spec, kept as a working example, and the point of a shared core is that most of the hosts stop being separate. Hosts are still measured against the corpus, not against the core (ADR 006, ADR 007).
 
 ## Decisions
 
 ### 1. The Rust core is the reference implementation
 
-`rust/amino-core` is Amino's reference implementation. It is below the spec, exactly as ADR 007 decision 5 says a reference implementation is: it conforms like any host, has no authority to decide behavior, and records an expected failure in a case's `xfail` map like any host when it falls short (SPEC.md §3.4). It runs every corpus case, and because it reports outcomes (SPEC.md §9.7), it checks each eval case's `unknown` and `error` lists as well as its matches.
+`rust/amino-core` is Amino's reference implementation for three of the roles of SPEC.md §3.1: schema processor, expression validator, and evaluator. It has no SQL target and no schema export (§5.10) yet, so for those it is not complete, and the Python and Go SQL targets stay where they are until a later decision moves them. It is below the spec, exactly as ADR 007 decision 5 says a reference implementation is: it conforms like any host, has no authority to decide behavior, and records an expected failure in a case's `xfail` map like any host when it falls short (SPEC.md §3.4). It runs every corpus case, and because it reports outcomes (SPEC.md §9.7), it checks each eval case's `unknown` and `error` lists as well as its matches.
 
 Python stops being the reference implementation. It stays a host, with its own expected failures, until its internals move onto the core.
+
+The corpus and the grammar check stay the judge. Once phases 2 to 4 put the other hosts on the core, there is one implementation of the language, and no second host shows where it and the spec part ways. Comparing the bindings with the core on generated inputs tests the bindings, not the language. A behavior that only the core's own tests hold, such as the matching rule for `Bool`-based custom types (§9.8), which the corpus cannot express yet, is a gap in the corpus, not a rule the core decided.
 
 **Why**: the core is the only implementation that passes the whole corpus, and the one the other hosts are moving onto.
 
@@ -53,14 +55,14 @@ The pin moves deliberately: change it in `rust/justfile` and `.github/workflows/
 | Build | Evaluates | `pattern` matcher | gzip, with its JavaScript | Use |
 |---|---|---|---|---|
 | `validator` | no | none needed | 38.8 KB | the browser composer: validation as the user types |
-| `browser` | yes | the browser's `RegExp` | 77.8 KB | apps that evaluate records in the browser |
-| `full` | yes | the `regex` crate | 183.0 KB | Node services; the package's default entry point |
+| `browser` | yes | the browser's `RegExp` | 78.0 KB | apps that evaluate records in the browser |
+| `full` | yes | the `regex` crate | 183.1 KB | Node services; the package's default entry point |
 
-The TypeScript host is 7.5 KB gzipped, so the validator is about 5 times its size. Robert chose it for the browser, since it gives the same answers as the server, because it is the same code, and validates about 6 times faster.
+The TypeScript host is 7.5 KB gzipped, so the validator is about 5 times its size. Robert chose it for the browser, since it gives the same answers as a server that runs the core with the same limits, because it is the same code, and validates about 6 times faster. One difference remains outside the code: the `browser` build matches `\p{…}` with the browser's Unicode tables and the `full` build with the `regex` crate's, so a character assigned in a newer Unicode version can match a category in one and not the other. SPEC.md names no Unicode version.
 
 **The `browser` build must not evaluate untrusted records on a server.** `RegExp` backtracks, so a pathological pattern such as `(a|a)*b` can take exponential time on a crafted value, and SPEC.md §12 recommends a linear-time matcher because records come from users. Schemas are trusted and records are not, so a server that evaluates records uses the `full` build, the Python extension, or the core. Nothing stops a server from importing the `browser` entry point, so its documentation says so, and the default entry point is the `full` build.
 
-The routing is not a sandbox. The SPEC.md §5.11 limits bound a pattern's size, not how long a backtracking match takes, and `RegExp.test` runs synchronously on the caller's thread, so in a browser too a record the user did not write can stall the page. An app that evaluates such records in the browser runs the `browser` build in a Web Worker it can terminate. The build compiles each schema's patterns with the browser's `RegExp` when the engine is created and refuses the schema with `schema_validation` if one fails, so a matcher error never surfaces during evaluation, and it keeps at most 256 compiled patterns.
+The routing is not a sandbox. The SPEC.md §5.11 limits bound a pattern's size, not how long a backtracking match takes, and `RegExp.test` runs synchronously on the caller's thread, so in a browser too a record the user did not write can stall the page. An app that evaluates such records in the browser runs the `browser` build in a Web Worker it can terminate. The build compiles each schema's patterns with the browser's `RegExp` when the engine is created and refuses the schema with `schema_validation` if one fails (for example on an older runtime whose `RegExp` lacks a Unicode property escape), so a matcher error never surfaces during evaluation, and it keeps at most 256 compiled patterns.
 
 ### 6. Every build accepts the same patterns
 
@@ -69,6 +71,8 @@ Regular expression engines bound what they compile differently: the `regex` crat
 ### 7. The bindings report what the spec requires
 
 A validated record is bound to the engine that validated it, and every other engine refuses it with a host error, since its values were checked against that engine's schema, constraints, and mode. Both bindings expose record validation, with the paths loose mode made missing and the `record_validation` error strict mode reports (SPEC.md §8.5), and each record's outcome, for an expression of any type, with `evaluation` for an error (§9.7), apart from the Boolean filter that only matching uses (§9.8). The WebAssembly wrapper writes records with their exact numbers, so `2 ** 60` reaches the core as 1152921504606846976 and not as the different integer `JSON.stringify` writes.
+
+A `Float` zero is positive zero wherever the core produces a `Float` value: from a record, a literal, or a function or operator result. The spike kept the sign; Fable and Neon both reviewed it and agreed it should go, since JSON readers, Python's `json`, and SQL `numeric` already lose it, and keeping it made the core's own builds disagree for the JSON text `-0`. Following Robert's rule of taking the reviewers' consensus, SPEC.md now says so (ADR 007, R29).
 
 ### 8. Continuous integration checks the spec and the Rust crates
 
@@ -87,6 +91,8 @@ Amino had no CI, so merging relied on running `just test` by hand. A GitHub Acti
 - Contributors to the WebAssembly builds need the pinned nightly with `rust-src`, `wasm-bindgen-cli` at the version in `Cargo.lock`, and `wasm-opt`. Contributors to the core need only stable Rust.
 
 ## Open Questions
+
+- Where SQL targets live once the Python and Go packages move onto the core: in the core, in each SDK, or in a separate crate.
 
 - Whether wazero's per-call overhead and startup are acceptable for Go (phase 4).
 - When to publish the packages built on the core, and under which names and versions.

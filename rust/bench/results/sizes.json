@@ -1,9 +1,9 @@
 {
   "ts_host_bundle": {"raw": 24167, "gzip": 7505, "brotli": 6807},
-  "wasm_full": {"raw": 425622, "gzip": 179467, "brotli": 150441},
-  "wasm_full_js": {"raw": 10061, "gzip": 3496, "brotli": 3110},
-  "wasm_browser": {"raw": 152497, "gzip": 74176, "brotli": 64768},
-  "wasm_browser_js": {"raw": 10442, "gzip": 3660, "brotli": 3257},
-  "wasm_validator": {"raw": 81026, "gzip": 36541, "brotli": 31706},
+  "wasm_full": {"raw": 425707, "gzip": 179495, "brotli": 150289},
+  "wasm_full_js": {"raw": 10423, "gzip": 3602, "brotli": 3203},
+  "wasm_browser": {"raw": 152582, "gzip": 74203, "brotli": 64762},
+  "wasm_browser_js": {"raw": 10804, "gzip": 3764, "brotli": 3340},
+  "wasm_validator": {"raw": 81048, "gzip": 36555, "brotli": 31697},
   "wasm_validator_js": {"raw": 4955, "gzip": 2254, "brotli": 1997}
 }
