@@ -13,7 +13,9 @@
  * patterns are cached, at most 256 of them, across engines.
  *
  * Call `init()` once before creating engines. Results and errors carry the codes of SPEC.md §11; offsets count
- * Unicode scalar values, as in every Amino host built on the Rust core.
+ * Unicode scalar values, as in every Amino host built on the Rust core. An `Engine`, `Rule`, or `Records` holds
+ * WebAssembly memory that JavaScript's garbage collector does not reclaim promptly: call `free()` on each when done,
+ * especially when compiling rules per request.
  */
 import initWasm, { Engine as RawEngine, type InitInput, language_version } from "../pkg/browser/amino_wasm.js";
 import { construct, type Options } from "./common.js";

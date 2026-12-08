@@ -54,7 +54,6 @@ function json(value: unknown, out: string[], path: unknown[]): void {
     out.push(value.toString());
   } else if (typeof value === "number") {
     if (!Number.isFinite(value)) out.push(value < 0 ? "-1e400" : "1e400");
-    else if (Object.is(value, -0)) out.push("-0.0");
     else if (Number.isInteger(value) && !Number.isSafeInteger(value)) out.push(BigInt(value).toString());
     else out.push(JSON.stringify(value));
   } else if (typeof value === "string" || typeof value === "boolean") {
@@ -91,7 +90,7 @@ function json(value: unknown, out: string[], path: unknown[]): void {
 /**
  * Serializes records for the core, keeping the exact value of every number (SPEC.md §8.1). `JSON.stringify` writes
  * `2 ** 60` as `1152921504606847000`, a different integer, so integers outside the safe range are written from their
- * exact value, as is a `bigint`, and `-0` keeps its sign, which `JSON.stringify` drops. An infinite number is written as `1e400`, which conforms to no number type, and a
+ * exact value, as is a `bigint`. (`-0` becomes `0`, which is the same `Float` value, SPEC.md §8.2.) An infinite number is written as `1e400`, which conforms to no number type, and a
  * string with an unpaired surrogate as a `\u` escape, which the core reads as text that is not a sequence of Unicode
  * scalar values and so conforms to no type (SPEC.md §8.2). A value made with `JSON.rawJSON` is written as given.
  * Where `JSON.rawJSON` exists, `JSON.stringify` does the work with a replacer; elsewhere a slower serializer
@@ -105,7 +104,6 @@ export function serialize(records: readonly unknown[]): string {
       if (typeof value === "bigint") return raw(value.toString());
       if (typeof value !== "number") return value;
       if (!Number.isFinite(value)) return raw(value < 0 ? "-1e400" : "1e400");
-      if (Object.is(value, -0)) return raw("-0.0");
       if (Number.isInteger(value) && !Number.isSafeInteger(value)) return raw(BigInt(value).toString());
       return value;
     };

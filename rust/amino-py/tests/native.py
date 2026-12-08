@@ -6,6 +6,8 @@ Usage: python tests/native.py
 
 from __future__ import annotations
 
+import math
+
 from amino_rs import AminoError, Engine, Outcome, RecordReport
 
 
@@ -28,6 +30,8 @@ def main() -> None:
         Outcome("unknown", None, None, None),
     ]
     raises("type_mismatch", ints.compile("n").filter, [{"n": 5}])
+    for zero in (ints.compile("f").outcomes([{"f": -0.0}])[0].value, ints.compile("-0.0").outcomes([{}])[0].value):
+        assert zero == 0.0 and math.copysign(1.0, zero) > 0
 
     x = Engine("x: Int")
     minimum = Engine("x: Int {min: 5}")

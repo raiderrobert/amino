@@ -1,4 +1,4 @@
-/** Types and helpers shared by the full and validator-only entry points. */
+/** Types and helpers shared by the full, browser, and validator-only entry points. */
 
 export type Code =
   | "schema_parse"

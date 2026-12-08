@@ -32,11 +32,8 @@ conformance:
 oracle:
     cargo test --locked --release -p amino-core --test grammar_oracle -- --nocapture
 
-# Build the three WebAssembly variants into amino-wasm/js/pkg/ and compile the TypeScript wrapper.
-build-wasm:
-    just _wasm full ""
-    just _wasm browser "--no-default-features --features eval"
-    just _wasm validator --no-default-features
+# Build the three WebAssembly variants into amino-wasm/js/pkg/ and the wrapper into amino-wasm/js/dist/.
+build-wasm: (_wasm "full" "") (_wasm "browser" "--no-default-features --features eval") (_wasm "validator" "--no-default-features")
     cd amino-wasm/js && pnpm install --frozen-lockfile && pnpm build
 
 _wasm variant flags:
@@ -51,8 +48,8 @@ build-py:
     test -d bench/.venv || uv venv bench/.venv --python 3.12
     uv pip install --python bench/.venv/bin/python --reinstall target/wheels/amino_rs-0.1.0-cp310-abi3-*.whl
 
-# Run the corpus through both wrappers and check that they and the core give identical answers, on the corpus and on
-# generated inputs. Each wrapper must leave out exactly the cases it cannot run yet.
+# Each wrapper must leave out exactly the cases it cannot run yet.
+# Build both bindings and check that their corpus and generated-input answers match the core.
 wrappers: build-wasm build-py
     mkdir -p bench/.build
     AMINO_RESULTS_OUT=$PWD/bench/.build/rust.jsonl cargo test --locked --release -p amino-core --test conformance
@@ -60,25 +57,25 @@ wrappers: build-wasm build-py
     node amino-wasm/js/test/conformance.mjs browser bench/.build/browser.jsonl
     node amino-wasm/js/test/conformance.mjs validator bench/.build/validator.jsonl
     bench/.venv/bin/python -I amino-py/tests/conformance.py bench/.build/py.jsonl
-    python3 -I bench/compare_results.py --codes-only parse/non-scalar \
-        --skip "bench/.build/wasm.jsonl=parse/custom-operators,eval/functions,parse/non-scalar.json::invalid UTF-8 byte inside a string" \
-        --skip "bench/.build/browser.jsonl=parse/custom-operators,eval/functions,parse/non-scalar.json::invalid UTF-8 byte inside a string" \
-        --skip "bench/.build/py.jsonl=parse/custom-operators,eval/functions,parse/non-scalar.json::invalid UTF-8 byte inside a string" \
+    bench/.venv/bin/python -I bench/compare_results.py --codes-only parse/non-scalar \
+        --skip "bench/.build/wasm.jsonl=parse/custom-operators,eval/functions,eval/zero,parse/non-scalar.json::invalid UTF-8 byte inside a string" \
+        --skip "bench/.build/browser.jsonl=parse/custom-operators,eval/functions,eval/zero,parse/non-scalar.json::invalid UTF-8 byte inside a string" \
+        --skip "bench/.build/py.jsonl=parse/custom-operators,eval/functions,eval/zero,parse/non-scalar.json::invalid UTF-8 byte inside a string" \
         bench/.build/rust.jsonl bench/.build/wasm.jsonl bench/.build/browser.jsonl bench/.build/py.jsonl
-    python3 -I bench/compare_results.py --codes-only parse/non-scalar \
-        --skip "bench/.build/validator.jsonl=eval/,parse/custom-operators,eval/functions,parse/non-scalar.json::invalid UTF-8 byte inside a string" \
+    bench/.venv/bin/python -I bench/compare_results.py --codes-only parse/non-scalar \
+        --skip "bench/.build/validator.jsonl=eval/,parse/custom-operators,eval/functions,eval/zero,parse/non-scalar.json::invalid UTF-8 byte inside a string" \
         bench/.build/rust.jsonl bench/.build/validator.jsonl
     node amino-wasm/js/test/native.mjs index
     node amino-wasm/js/test/native.mjs browser
     bench/.venv/bin/python -I amino-py/tests/native.py
-    python3 -I bench/gen_cases.py bench/.build/cases.json
+    bench/.venv/bin/python -I bench/gen_cases.py bench/.build/cases.json
     AMINO_DIFF_IN=$PWD/bench/.build/cases.json AMINO_DIFF_OUT=$PWD/bench/.build/diff-core.jsonl cargo test --locked --release -p amino-core --test differential
     node bench/diff_wasm.mjs index bench/.build/cases.json bench/.build/diff-wasm.jsonl
     node bench/diff_wasm.mjs browser bench/.build/cases.json bench/.build/diff-browser.jsonl
     node bench/diff_wasm.mjs validator bench/.build/cases.json bench/.build/diff-validator.jsonl
     bench/.venv/bin/python -I bench/diff_py.py bench/.build/cases.json bench/.build/diff-py.jsonl
-    python3 -I bench/compare_results.py bench/.build/diff-core.jsonl bench/.build/diff-wasm.jsonl bench/.build/diff-browser.jsonl bench/.build/diff-py.jsonl
-    python3 -I bench/compare_results.py --skip "bench/.build/diff-validator.jsonl=filter,outcomes,reports" bench/.build/diff-core.jsonl bench/.build/diff-validator.jsonl
+    bench/.venv/bin/python -I bench/compare_results.py bench/.build/diff-core.jsonl bench/.build/diff-wasm.jsonl bench/.build/diff-browser.jsonl bench/.build/diff-py.jsonl
+    bench/.venv/bin/python -I bench/compare_results.py --skip "bench/.build/diff-validator.jsonl=filter,outcomes,reports" bench/.build/diff-core.jsonl bench/.build/diff-validator.jsonl
 
 # Measure sizes, and speed against the TypeScript and Python hosts; writes bench/results/.
 bench: build-wasm build-py

@@ -33,7 +33,9 @@ assert.deepEqual(value, [
   { kind: "value", value: 9007199254740993n },
 ]);
 assert.throws(() => ints.compile("n").filter([{ n: 5 }]), (e) => e instanceof AminoError && e.code === "type_mismatch");
-assert.ok(Object.is(ints.compile("f").outcomes([{ f: -0 }])[0].value, -0));
+assert.ok(Object.is(ints.compile("f").outcomes([{ f: -0 }])[0].value, 0));
+assert.ok(Object.is(ints.compile("f").outcomes('[{"f": -0.0}, {"f": -1e-400}]')[1].value, 0));
+assert.ok(Object.is(ints.compile("-0.0").outcomes([{}])[0].value, 0));
 
 const x = new Engine("x: Int");
 const min = new Engine("x: Int {min: 5}");
@@ -60,7 +62,7 @@ JSON.rawJSON = undefined;
 try {
   assert.deepEqual(ints.compile("n = 1152921504606846976").filter([{ n: big }]), [true]);
   assert.deepEqual(ints.compile("n = 9007199254740993").filter([{ n: 9007199254740993n }]), [true]);
-  assert.ok(Object.is(ints.compile("f").outcomes([{ f: -0 }])[0].value, -0));
+  assert.ok(Object.is(ints.compile("f").outcomes([{ f: -0 }])[0].value, 0));
   assert.deepEqual(ints.validateRecord({ f: -Infinity }), { ok: true, warnings: ["f"] });
   assert.throws(() => x.compile("x = 1").filter([cyclic]), (e) => e instanceof AminoError && e.code === "config");
   assert.throws(() => x.compile("x = 1").filter([{ x: 1, junk: deep }]), (e) => e instanceof AminoError && e.code === "config");
