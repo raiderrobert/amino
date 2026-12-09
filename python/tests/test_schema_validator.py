@@ -1,31 +1,63 @@
+"""Schema validation (SPEC.md section 5.8), done by the core when registration closes."""
+
 import pytest
-from amino.schema.parser import parse_schema
-from amino.schema.validator import SchemaValidator
+
+import amino
 from amino.errors import SchemaValidationError
 
+
+def _validate(schema: str) -> None:
+    amino.load_schema(schema).freeze()
+
+
 def test_valid_passes():
-    SchemaValidator(parse_schema("age: Int\nname: Str")).validate()
+    _validate("age: Int\nname: Str")
 
-def test_duplicate_field_raises():
-    with pytest.raises(SchemaValidationError, match="Duplicate"):
-        SchemaValidator(parse_schema("age: Int\nage: Str")).validate()
 
-def test_unknown_type_raises():
-    with pytest.raises(SchemaValidationError, match="Unknown type"):
-        SchemaValidator(parse_schema("addr: UnknownStruct")).validate()
+def test_duplicate_field_raises_at_once():
+    with pytest.raises(SchemaValidationError, match="more than once") as info:
+        amino.load_schema("age: Int\nage: Str")
+    assert info.value.code == "schema_validation"
+
+
+def test_unknown_type_raises_when_registration_closes():
+    engine = amino.load_schema("addr: UnknownStruct")
+    with pytest.raises(SchemaValidationError, match="UnknownStruct"):
+        engine.freeze()
+
+
+def test_type_registered_after_the_schema_passes():
+    engine = amino.load_schema("code: zipcode")
+    engine.register_type("zipcode", base="Str", validator=lambda v: len(v) == 5)
+    engine.freeze()
+
 
 def test_known_custom_type_passes():
-    SchemaValidator(parse_schema("ip: ipv4"), known_custom_types={"ipv4"}).validate()
+    _validate("ip: ipv4")
+
 
 def test_circular_struct_raises():
-    ast = parse_schema("struct A { b: B }\nstruct B { a: A }")
-    with pytest.raises(SchemaValidationError, match="Circular"):
-        SchemaValidator(ast).validate()
+    with pytest.raises(SchemaValidationError):
+        _validate("struct A { b: B }\nstruct B { a: A }")
+
 
 def test_valid_nested_struct_passes():
-    ast = parse_schema("struct Addr { city: Str }\nstruct User { addr: Addr }")
-    SchemaValidator(ast).validate()
+    _validate("struct Addr { city: Str }\nstruct User { addr: Addr }")
+
 
 def test_duplicate_struct_field_raises():
-    with pytest.raises(SchemaValidationError, match="Duplicate"):
-        SchemaValidator(parse_schema("struct Foo { x: Int, x: Str }")).validate()
+    with pytest.raises(SchemaValidationError):
+        _validate("struct Foo { x: Int, x: Str }")
+
+
+def test_constraint_key_must_fit_the_type():
+    with pytest.raises(SchemaValidationError):
+        _validate("age: Int {minLength: 1}")
+
+
+def test_failed_validation_leaves_registration_open():
+    engine = amino.load_schema("code: zipcode")
+    with pytest.raises(SchemaValidationError):
+        engine.freeze()
+    engine.register_type("zipcode", base="Str", validator=lambda v: True)
+    engine.freeze()

@@ -42,11 +42,11 @@ _wasm variant flags:
     wasm-bindgen --target web --out-dir amino-wasm/js/pkg/{{variant}} target/{{variant}}/wasm32-unknown-unknown/wasm/amino_wasm.wasm
     wasm-opt -Oz --converge --strip-debug --strip-producers {{wasm_features}} -o amino-wasm/js/pkg/{{variant}}/amino_wasm_bg.wasm amino-wasm/js/pkg/{{variant}}/amino_wasm_bg.wasm
 
-# Build the Python wheel and install it into bench/.venv.
+# Build the wheel of the amino package in ../python, which carries the Python binding, and install it into bench/.venv.
 build-py:
-    cd amino-py && uvx --from 'maturin==1.16.0' maturin build --locked --release
+    cd ../python && uvx --from 'maturin==1.16.0' maturin build --locked --release
     test -d bench/.venv || uv venv bench/.venv --python 3.12
-    uv pip install --python bench/.venv/bin/python --reinstall target/wheels/amino_rs-0.1.0-cp310-abi3-*.whl
+    uv pip install --python bench/.venv/bin/python --reinstall target/wheels/amino-0.1.0-cp310-abi3-*.whl
 
 # Each wrapper must leave out exactly the cases it cannot run yet.
 # Build both bindings and check that their corpus and generated-input answers match the core.
@@ -60,8 +60,11 @@ wrappers: build-wasm build-py
     bench/.venv/bin/python -I bench/compare_results.py --codes-only parse/non-scalar \
         --skip "bench/.build/wasm.jsonl=parse/custom-operators,eval/functions,eval/zero,parse/non-scalar.json::invalid UTF-8 byte inside a string" \
         --skip "bench/.build/browser.jsonl=parse/custom-operators,eval/functions,eval/zero,parse/non-scalar.json::invalid UTF-8 byte inside a string" \
-        --skip "bench/.build/py.jsonl=parse/custom-operators,eval/functions,eval/zero,parse/non-scalar.json::invalid UTF-8 byte inside a string" \
+        --skip "bench/.build/py.jsonl=parse/non-scalar.json::invalid UTF-8 byte inside a string" \
         bench/.build/rust.jsonl bench/.build/wasm.jsonl bench/.build/browser.jsonl bench/.build/py.jsonl
+    bench/.venv/bin/python -I bench/compare_results.py --codes-only parse/non-scalar \
+        --skip "bench/.build/py.jsonl=parse/non-scalar.json::invalid UTF-8 byte inside a string" \
+        bench/.build/rust.jsonl bench/.build/py.jsonl
     bench/.venv/bin/python -I bench/compare_results.py --codes-only parse/non-scalar \
         --skip "bench/.build/validator.jsonl=eval/,parse/custom-operators,eval/functions,eval/zero,parse/non-scalar.json::invalid UTF-8 byte inside a string" \
         bench/.build/rust.jsonl bench/.build/validator.jsonl
@@ -81,4 +84,4 @@ wrappers: build-wasm build-py
 bench: build-wasm build-py
     bash bench/sizes.sh
     node bench/bench_ts.mjs
-    PYTHONPATH=$PWD/../python bench/.venv/bin/python bench/bench_py.py
+    bench/.venv/bin/python bench/bench_py.py

@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import math
 
-from amino_rs import AminoError, Engine, Outcome, RecordReport
+from amino._core import Engine, Outcome, RecordReport
+from amino.errors import AminoError
 
 
 def raises(code: str, fn, *args) -> None:

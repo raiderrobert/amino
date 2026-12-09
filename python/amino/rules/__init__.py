@@ -1,9 +1,10 @@
-from .ast import BinaryOp, FunctionCall, Literal, RuleAST, RuleNode, UnaryOp, Variable
+from .ast import BinaryOp, FunctionCall, Literal, PresenceTest, RuleAST, RuleNode, UnaryOp, Variable
 
 __all__ = [
     "BinaryOp",
     "FunctionCall",
     "Literal",
+    "PresenceTest",
     "RuleAST",
     "RuleNode",
     "UnaryOp",

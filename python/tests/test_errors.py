@@ -1,15 +1,30 @@
 # tests/test_errors.py
 from amino.errors import (
-    AminoError, SchemaParseError, SchemaValidationError, RuleParseError,
-    TypeMismatchError, DecisionValidationError, RuleEvaluationError,
-    OperatorConflictError, EngineAlreadyFrozenError,
+    AminoError,
+    DecisionValidationError,
+    EngineAlreadyFrozenError,
+    OperatorConflictError,
+    RuleEvaluationError,
+    RuleParseError,
+    SchemaParseError,
+    SchemaValidationError,
+    TypeMismatchError,
 )
 
+
 def test_all_are_amino_errors():
-    for cls in [SchemaParseError, SchemaValidationError, RuleParseError,
-                TypeMismatchError, DecisionValidationError, RuleEvaluationError,
-                OperatorConflictError, EngineAlreadyFrozenError]:
+    for cls in [
+        SchemaParseError,
+        SchemaValidationError,
+        RuleParseError,
+        TypeMismatchError,
+        DecisionValidationError,
+        RuleEvaluationError,
+        OperatorConflictError,
+        EngineAlreadyFrozenError,
+    ]:
         assert issubclass(cls, AminoError)
+
 
 def test_structured_fields():
     err = SchemaParseError("bad syntax", field="age", expected="Int", got="Str")
@@ -17,6 +32,7 @@ def test_structured_fields():
     assert err.field == "age"
     assert err.expected == "Int"
     assert err.got == "Str"
+
 
 def test_optional_fields_default_none():
     err = RuleParseError("unexpected token")

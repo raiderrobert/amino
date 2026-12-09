@@ -9,7 +9,7 @@
   ],
   "nonconforming": [2],
   "cases": [
-    {"expression": "name contains ''", "matches": [1], "unknown": [2], "xfail": {"python": "accepts a record string that is not a sequence of Unicode scalar values", "go": "accepts a record string that is not valid UTF-8", "typescript": "accepts a record string that is not a sequence of Unicode scalar values"}},
-    {"expression": "name is missing", "matches": [2], "xfail": {"python": "no presence test", "go": "no presence test", "typescript": "no presence test", "python/postgres": "the Python parser has no presence test", "python/clickhouse": "the Python parser has no presence test"}}
+    {"expression": "name contains ''", "matches": [1], "unknown": [2], "xfail": {"go": "accepts a record string that is not valid UTF-8", "typescript": "accepts a record string that is not a sequence of Unicode scalar values"}},
+    {"expression": "name is missing", "matches": [2], "xfail": {"go": "no presence test", "typescript": "no presence test"}}
   ]
 }

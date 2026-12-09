@@ -141,3 +141,4 @@ docs/superpowers/
 
 # Node
 node_modules/
+*.pyd

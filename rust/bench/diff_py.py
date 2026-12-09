@@ -12,7 +12,8 @@ import json
 import struct
 import sys
 
-from amino_rs import AminoError, Engine, Outcome, RecordReport
+from amino._core import Engine, Outcome, RecordReport
+from amino.errors import AminoError
 
 
 def canonical(o: Outcome) -> str:

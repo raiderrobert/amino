@@ -4,9 +4,9 @@ Every host must pass these. A case whose ``xfail`` map has a ``python`` entry
 describes required behaviour this implementation does not have yet; it is a
 strict expected failure, so fixing the gap forces the marker off.
 
-The runner checks the ids an expression matches. It does not check the
-``unknown`` and ``error`` outcome lists, because this host does not report
-outcomes yet (SPEC.md section 9.7).
+Errors are checked by their code (SPEC.md section 11) and by the class that
+code maps to. Eval cases check each rule's ``unknown`` and ``error`` outcome
+lists as well as its matches (section 9.7).
 """
 
 import json
@@ -16,21 +16,26 @@ import pathlib
 import pytest
 
 import amino
-from amino.errors import AminoError, RuleParseError, SchemaParseError, SchemaValidationError, TypeMismatchError
+from amino.errors import (
+    AminoError,
+    RuleParseError,
+    SchemaParseError,
+    SchemaValidationError,
+    TypeMismatchError,
+)
 
 CORPUS = pathlib.Path(__file__).resolve().parents[2] / "spec" / "conformance"
 
-# Which Python error classes satisfy each named validation rule.
-ERROR_CLASSES: dict[str, tuple[type[Exception], ...]] = {
-    "syntax": (RuleParseError,),
-    "unknown_field": (RuleParseError,),
-    "unknown_function": (RuleParseError,),
-    "unknown_operator": (RuleParseError,),
-    "type_mismatch": (TypeMismatchError, RuleParseError),
-    "depth_exceeded": (RuleParseError,),
-    "length_exceeded": (RuleParseError,),
-    "schema_parse": (SchemaParseError,),
-    "schema_validation": (SchemaValidationError,),
+ERROR_CLASSES: dict[str, type[AminoError]] = {
+    "syntax": RuleParseError,
+    "unknown_field": RuleParseError,
+    "unknown_function": RuleParseError,
+    "unknown_operator": RuleParseError,
+    "type_mismatch": TypeMismatchError,
+    "depth_exceeded": RuleParseError,
+    "length_exceeded": RuleParseError,
+    "schema_parse": SchemaParseError,
+    "schema_validation": SchemaValidationError,
 }
 
 
@@ -75,7 +80,7 @@ TEST_FUNCTIONS = {
 def _load(kind: str) -> list[tuple[str, dict, dict]]:
     out = []
     for path in sorted((CORPUS / kind).glob("*.json")):
-        doc = json.loads(path.read_text())
+        doc = json.loads(path.read_text(encoding="utf-8"))
         for case in doc["cases"]:
             out.append((path.stem, doc, case))
     return out
@@ -89,6 +94,10 @@ def _param(file: str, doc: dict, case: dict, label: str):
     return pytest.param(doc, case, id=f"{file}::{label}", marks=marks)
 
 
+def _placeholder(*_args):
+    raise RuntimeError("parse cases never evaluate a custom operator")
+
+
 _ENGINES: dict[int, amino.Engine] = {}
 
 
@@ -100,18 +109,23 @@ def _engine(doc: dict) -> amino.Engine:
         funcs = {name: TEST_FUNCTIONS[impl] for name, impl in doc.get("functions", {}).items()}
         engine = amino.load_schema(doc["schema"], operators=preset, funcs=funcs)
         for d in operators.get("custom", []) if isinstance(operators, dict) else []:
-            token = {"keyword": d["token"]} if d["token"][0].isalpha() else {"symbol": d["token"]}
+            token = {"keyword": d["token"]} if d["token"][0].isalpha() or d["token"] == "_" else {"symbol": d["token"]}
             engine.register_operator(
                 **token,
                 kind=d["fixity"],
-                fn=lambda *args: None,
+                fn=_placeholder,
                 binding_power=d["binding_power"],
-                associativity="right" if d.get("associativity") == "right" else "left",
+                associativity=d.get("associativity", "left"),
                 input_types=tuple(d["input_types"]),
                 return_type=d["result_type"],
             )
         _ENGINES[key] = engine
     return _ENGINES[key]
+
+
+def _assert_error(error: AminoError, code: str) -> None:
+    assert error.code == code, f"expected {code}, got {error.code}: {error.message}"
+    assert isinstance(error, ERROR_CLASSES[code]), f"{code} should raise {ERROR_CLASSES[code]}, got {type(error)}"
 
 
 @pytest.mark.parametrize(
@@ -131,10 +145,9 @@ def test_parse(doc, case):
         assert expr.ast.return_type == case["type"]
         return
     assert case["expect"] == "reject", case
-    allowed = ERROR_CLASSES[case["error"]]
     with pytest.raises(AminoError) as info:
         engine.parse(text)
-    assert isinstance(info.value, allowed), f"{case['error']} should raise one of {allowed}, got {type(info.value)}"
+    _assert_error(info.value, case["error"])
 
 
 def _records(doc: dict) -> list[dict]:
@@ -156,18 +169,24 @@ def test_eval(doc, case):
     records = _records(doc)
     if "reject" in case:
         with pytest.raises(AminoError) as info:
-            engine.compile([{"id": "q", "rule": case["expression"]}]).eval(records)
-        assert isinstance(info.value, ERROR_CLASSES[case["reject"]])
+            engine.compile([{"id": "q", "rule": case["expression"]}])
+        _assert_error(info.value, case["reject"])
         return
     compiled = engine.compile([{"id": "q", "rule": case["expression"]}])
     matched = sorted(r.id for r in compiled.eval(records) if "q" in r.matched)
     assert matched == case["matches"]
+    outcomes = [o["q"] for o in compiled.outcomes(records)]
+    ids = [r["id"] for r in records]
+    assert sorted(i for i, o in zip(ids, outcomes, strict=True) if o.kind == "unknown") == case.get("unknown", [])
+    errors = [(i, o) for i, o in zip(ids, outcomes, strict=True) if o.kind == "error"]
+    assert sorted(i for i, _ in errors) == case.get("error", [])
+    assert all(o.code == "evaluation" for _, o in errors)
 
 
 def _schema_cases() -> list:
     out = []
     for path in sorted((CORPUS / "schema").glob("*.json")):
-        doc = json.loads(path.read_text())
+        doc = json.loads(path.read_text(encoding="utf-8"))
         out.extend(_param(path.stem, doc, case, case["name"]) for case in doc["cases"])
     return out
 
@@ -175,10 +194,9 @@ def _schema_cases() -> list:
 @pytest.mark.parametrize("doc, case", _schema_cases())
 def test_schema(doc, case):
     if case["expect"] == "accept":
-        amino.load_schema(case["schema"])
+        amino.load_schema(case["schema"]).freeze()
         return
     assert case["expect"] == "reject", case
-    allowed = ERROR_CLASSES[case["error"]]
     with pytest.raises(AminoError) as info:
-        amino.load_schema(case["schema"])
-    assert isinstance(info.value, allowed), f"{case['error']} should raise one of {allowed}, got {type(info.value)}"
+        amino.load_schema(case["schema"]).freeze()
+    _assert_error(info.value, case["error"])

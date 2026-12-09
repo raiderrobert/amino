@@ -1,52 +1,123 @@
-import pytest
-from amino.operators.registry import OperatorDef, OperatorRegistry
-from amino.operators.standard import build_operator_registry
-from amino.errors import OperatorConflictError
+"""Operator presets and custom operator registration (SPEC.md sections 6.4 and 6.5)."""
 
-def test_register_and_lookup():
-    reg = OperatorRegistry()
-    reg.register(OperatorDef(symbol="~", kind="prefix", fn=lambda x: ~x,
-        binding_power=50, input_types=("Int",), return_type="Int"))
-    assert reg.lookup_by_types("~", ("Int",)) is not None
+import pytest
+
+import amino
+from amino.errors import AminoError, OperatorConflictError, RuleParseError
+
+SCHEMA = "score: Int\nname: Str\nip: ipv4\nnet: cidr"
+
+
+def _matches(engine: amino.Engine, rule: str, record: dict) -> bool:
+    return engine.compile([{"id": "r", "rule": rule}]).eval_single(record).matched == ["r"]
+
+
+def test_prefix_operator():
+    engine = amino.load_schema(SCHEMA)
+    engine.register_operator(
+        symbol="~", kind="prefix", fn=lambda x: -x, binding_power=50, input_types=("Int",), return_type="Int"
+    )
+    assert _matches(engine, "~score = -3", {"score": 3})
+
 
 def test_type_dispatch():
-    reg = OperatorRegistry()
-    fn_list = lambda l, r: l in r
-    fn_cidr = lambda l, r: False  # placeholder
-    reg.register(OperatorDef(symbol="in", kind="infix", fn=fn_list,
-        binding_power=40, input_types=("*", "List"), return_type="Bool"))
-    reg.register(OperatorDef(symbol="in", kind="infix", fn=fn_cidr,
-        binding_power=40, input_types=("ipv4", "cidr"), return_type="Bool"))
-    assert reg.lookup_by_types("in", ("ipv4", "cidr")).fn is fn_cidr
-    assert reg.lookup_by_types("in", ("Str", "List")).fn is fn_list
+    engine = amino.load_schema(SCHEMA)
+    engine.register_operator(
+        symbol="|", fn=lambda a, b: a + b, binding_power=60, input_types=("Int", "Int"), return_type="Int"
+    )
+    engine.register_operator(
+        symbol="|", fn=lambda a, b: f"{a}{b}", binding_power=60, input_types=("Str", "Str"), return_type="Str"
+    )
+    assert _matches(engine, "score | 1 = 3", {"score": 2})
+    assert _matches(engine, "name | 'b' = 'ab'", {"name": "a"})
+    assert engine.parse("name | 'b'").ast.root.fn is not None
+
+
+def test_custom_overload_of_a_builtin_token():
+    engine = amino.load_schema(SCHEMA)
+    engine.register_operator(
+        keyword="in",
+        fn=lambda ip, net: net.startswith(ip.split(".")[0]),
+        binding_power=40,
+        associativity="none",
+        input_types=("ipv4", "cidr"),
+        return_type="Bool",
+    )
+    assert _matches(engine, "ip in net", {"ip": "10.0.0.1", "net": "10.0.0.0/8"})
+    assert _matches(engine, "name in ['a']", {"name": "a"})
+
+
+def test_right_associative_operator():
+    engine = amino.load_schema(SCHEMA)
+    engine.register_operator(
+        symbol="^",
+        fn=lambda a, b: a**b,
+        binding_power=70,
+        associativity="right",
+        input_types=("Int", "Int"),
+        return_type="Int",
+    )
+    assert _matches(engine, "2 ^ 3 ^ 2 = score", {"score": 512})
+
 
 def test_conflict_same_types_raises():
-    reg = OperatorRegistry()
-    op = OperatorDef(symbol="=", kind="infix", fn=lambda l,r: l==r,
-        binding_power=40, input_types=("*","*"), return_type="Bool")
-    reg.register(op)
+    engine = amino.load_schema(SCHEMA)
+    engine.register_operator(
+        symbol="~~", fn=lambda a, b: True, binding_power=45, input_types=("Int", "Int"), return_type="Bool"
+    )
     with pytest.raises(OperatorConflictError):
-        reg.register(op)
+        engine.register_operator(
+            symbol="~~", fn=lambda a, b: False, binding_power=45, input_types=("Int", "Int"), return_type="Bool"
+        )
+
+
+def test_builtin_token_with_another_binding_power_raises():
+    engine = amino.load_schema(SCHEMA)
+    with pytest.raises(OperatorConflictError):
+        engine.register_operator(
+            symbol="=", fn=lambda a, b: True, binding_power=45, input_types=("ipv4", "ipv4"), return_type="Bool"
+        )
+
+
+def test_wildcard_types_are_refused():
+    engine = amino.load_schema(SCHEMA)
+    with pytest.raises(ValueError, match="wildcard"):
+        engine.register_operator(keyword="near", fn=lambda a, b: True, binding_power=40, associativity="none")
+
+
+def test_unknown_operand_type_is_reported_when_the_engine_freezes():
+    engine = amino.load_schema(SCHEMA)
+    engine.register_operator(
+        keyword="near", fn=lambda a, b: True, binding_power=40, associativity="none", input_types=("Point", "Point")
+    )
+    with pytest.raises(AminoError) as info:
+        engine.parse("score = 1")
+    assert info.value.code == "config"
+
 
 def test_standard_preset():
-    reg = build_operator_registry("standard")
-    assert reg.lookup_symbol("=") is not None
-    assert reg.lookup_keyword("contains") is not None
-    assert reg.lookup_keyword("and") is not None
+    engine = amino.load_schema(SCHEMA)
+    assert _matches(engine, "score = 1 and name contains 'a'", {"score": 1, "name": "abc"})
+
 
 def test_minimal_preset():
-    reg = build_operator_registry("minimal")
-    assert reg.lookup_keyword("and") is not None
-    assert reg.lookup_symbol("=") is None
+    engine = amino.load_schema(SCHEMA, operators="minimal")
+    with pytest.raises(RuleParseError) as info:
+        engine.parse("score = 1")
+    assert info.value.code == "unknown_operator"
+    engine.parse("not (score is missing)")
+
 
 def test_explicit_list_preset():
-    reg = build_operator_registry(["=", "!="])
-    assert reg.lookup_symbol("=") is not None
-    assert reg.lookup_symbol(">") is None
+    engine = amino.load_schema(SCHEMA, operators=["=", "!="])
+    engine.parse("score = 1 and score != 2")
+    with pytest.raises(RuleParseError):
+        engine.parse("score > 1")
+
 
 def test_binding_powers():
-    reg = build_operator_registry("standard")
-    assert reg.get_binding_power("or") == 10
-    assert reg.get_binding_power("and") == 20
-    assert reg.get_binding_power("not") == 30
-    assert reg.get_binding_power("=") == 40
+    engine = amino.load_schema("a: Bool\nb: Bool\nc: Bool")
+    root = engine.parse("a or b and not c").ast.root
+    assert root.op_token == "or"
+    assert root.right.op_token == "and"
+    assert root.right.right.op_token == "not"

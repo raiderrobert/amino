@@ -14,6 +14,12 @@ class MatchResult:
 
 
 class Matcher:
+    """Combines the rules' values for one decision by match mode.
+
+    A rule matches only when its value is ``True`` (SPEC.md section 9.8); ``None`` stands for unknown and error. In
+    score mode a ``True`` adds 1 and an ``int`` or ``float`` value adds itself.
+    """
+
     def __init__(self, config: dict[str, Any] | None = None):
         cfg = config or {}
         self._mode = cfg.get("mode", "all")
@@ -21,6 +27,11 @@ class Matcher:
         self._order = cfg.get("order", "asc")
         self._aggregate = cfg.get("aggregate", "sum")
         self._threshold = cfg.get("threshold")
+
+    @property
+    def needs_values(self) -> bool:
+        """Whether the mode uses the rules' values, and not only whether each matched."""
+        return self._mode == "score"
 
     def process(
         self,
@@ -30,11 +41,11 @@ class Matcher:
         warnings: list[str],
     ) -> MatchResult:
         if self._mode == "all":
-            matched = [rid for rid, val in rule_results if val]
+            matched = [rid for rid, val in rule_results if val is True]
             return MatchResult(id=decision_id, matched=matched, warnings=list(warnings))
 
         if self._mode == "first":
-            matched = [rid for rid, val in rule_results if val]
+            matched = [rid for rid, val in rule_results if val is True]
             if not matched:
                 return MatchResult(id=decision_id, matched=[], warnings=list(warnings))
             if self._key:
@@ -46,7 +57,7 @@ class Matcher:
             return MatchResult(id=decision_id, matched=[matched[0]], warnings=list(warnings))
 
         if self._mode == "inverse":
-            excluded = [rid for rid, val in rule_results if not val]
+            excluded = [rid for rid, val in rule_results if val is not True]
             return MatchResult(id=decision_id, excluded=excluded, warnings=list(warnings))
 
         if self._mode == "score":
@@ -58,7 +69,7 @@ class Matcher:
                     total += float(val)
             result = MatchResult(id=decision_id, score=total, warnings=list(warnings))
             if self._threshold is not None and total >= self._threshold:
-                result.matched = [rid for rid, val in rule_results if val]
+                result.matched = [rid for rid, val in rule_results if val is True]
             return result
 
         raise ValueError(f"Unknown match mode: {self._mode!r}")

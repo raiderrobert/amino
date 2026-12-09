@@ -72,7 +72,7 @@ def _value(record: dict, path: str, base: str) -> Any:
 def _cases() -> list:
     out = []
     for path in sorted(CORPUS.glob("*.json")):
-        doc = json.loads(path.read_text())
+        doc = json.loads(path.read_text(encoding="utf-8"))
         for case in doc["cases"]:
             for target in ("postgres", "clickhouse"):
                 marks = []

@@ -1,57 +1,74 @@
-# tests/test_decision_validator.py
+"""Decision validation in strict and loose mode (SPEC.md section 8), through the public API."""
+
 import pytest
-from amino.schema.parser import parse_schema
-from amino.schema.registry import SchemaRegistry
-from amino.runtime.validator import DecisionValidator
+
+import amino
 from amino.errors import DecisionValidationError
 
-def _validator(schema: str, mode: str = "strict") -> DecisionValidator:
-    return DecisionValidator(SchemaRegistry(parse_schema(schema)), decisions_mode=mode)
+
+def _eval(schema: str, decision: dict, mode: str = "strict", rule: str = "true"):
+    engine = amino.load_schema(schema, decisions_mode=mode)
+    return engine.compile([{"id": "r", "rule": rule}]).eval_single(decision)
+
 
 def test_valid_decision_passes():
-    v = _validator("age: Int\nname: Str")
-    cleaned, warnings = v.validate({"age": 25, "name": "Alice"})
-    assert cleaned["age"] == 25 and warnings == []
+    result = _eval("age: Int\nname: Str", {"age": 25, "name": "Alice"}, rule="age = 25")
+    assert result.matched == ["r"] and result.warnings == []
+
 
 def test_missing_required_strict_raises():
-    v = _validator("age: Int")
-    with pytest.raises(DecisionValidationError, match="required"):
-        v.validate({"name": "Alice"})
+    with pytest.raises(DecisionValidationError) as info:
+        _eval("age: Int", {"name": "Alice"})
+    assert info.value.code == "record_validation"
+
 
 def test_missing_required_loose_warns():
-    v = _validator("age: Int", mode="loose")
-    cleaned, warnings = v.validate({"name": "Alice"})
-    assert "age" not in cleaned
-    assert any("age" in w for w in warnings)
+    result = _eval("age: Int", {"name": "Alice"}, mode="loose")
+    assert any("age" in w for w in result.warnings)
+
 
 def test_optional_field_missing_is_fine():
-    v = _validator("email: Str?")
-    cleaned, warnings = v.validate({})
-    assert warnings == []
+    assert _eval("email: Str?", {}).warnings == []
 
-def test_optional_field_null_is_fine():
-    v = _validator("email: Str?")
-    cleaned, warnings = v.validate({"email": None})
-    assert warnings == []
+
+def test_wrong_type_loose_drops_the_field():
+    result = _eval("age: Int", {"age": "old"}, mode="loose", rule="age is missing")
+    assert result.matched == ["r"]
+    assert any("age" in w for w in result.warnings)
+
+
+def test_bool_is_not_an_int():
+    with pytest.raises(DecisionValidationError):
+        _eval("age: Int", {"age": True})
+
 
 def test_constraint_violation_strict_raises():
-    v = _validator("age: Int {min: 18}")
-    with pytest.raises(DecisionValidationError, match="constraint"):
-        v.validate({"age": 10})
+    with pytest.raises(DecisionValidationError):
+        _eval("age: Int {min: 18}", {"age": 12})
+
 
 def test_constraint_violation_loose_warns():
-    v = _validator("age: Int {min: 18}", mode="loose")
-    cleaned, warnings = v.validate({"age": 10})
-    assert "age" not in cleaned
-    assert any("age" in w for w in warnings)
+    assert _eval("age: Int {min: 18}", {"age": 12}, mode="loose").warnings
 
-def test_oneof_constraint():
-    v = _validator("status: Str {oneOf: ['active', 'inactive']}")
+
+def test_custom_type_validator_runs():
     with pytest.raises(DecisionValidationError):
-        v.validate({"status": "deleted"})
+        _eval("ip: ipv4", {"ip": "999.1.1.1"})
 
-def test_no_type_coercion():
-    v = _validator("age: Int", mode="loose")
-    cleaned, warnings = v.validate({"age": "25"})
-    assert "age" not in cleaned  # "25" is not Int, not coerced
-    assert warnings
+
+def test_struct_fields_are_validated():
+    with pytest.raises(DecisionValidationError):
+        _eval("struct A { n: Int }\na: A", {"a": {"n": "x"}})
+
+
+def test_registered_type_validator_runs():
+    engine = amino.load_schema("code: zipcode", decisions_mode="strict")
+    engine.register_type("zipcode", base="Str", validator=lambda v: len(v) == 5)
+    compiled = engine.compile([{"id": "r", "rule": "code = '12345'"}])
+    assert compiled.eval_single({"code": "12345"}).matched == ["r"]
+    with pytest.raises(DecisionValidationError):
+        compiled.eval_single({"code": "1234"})
+
+
+def test_extra_keys_are_ignored():
+    assert _eval("age: Int", {"age": 1, "id": 9, "other": [1]}).warnings == []

@@ -11,7 +11,7 @@ from typing import Any
 
 from amino.errors import UnsupportedExpressionError
 from amino.expression import Expression
-from amino.rules.ast import BinaryOp, FunctionCall, Literal, RuleNode, UnaryOp, Variable
+from amino.rules.ast import BinaryOp, FunctionCall, Literal, PresenceTest, RuleNode, UnaryOp, Variable
 
 _COMPARISONS: dict[str, str] = {
     "=": "=",
@@ -95,6 +95,10 @@ class SQLBackend(abc.ABC):
     # ── public API ────────────────────────────────────────────────────
 
     def compile(self, expr: Expression) -> Query:
+        if expr.ast.return_type != "Bool":
+            raise UnsupportedExpressionError(
+                f"An expression of type {expr.ast.return_type} cannot be a predicate; only Bool can"
+            )
         sink = self.new_params()
         sql = self._render(expr.ast.root, expr, sink)
         return Query(sql=sql, params=sink.result())
@@ -105,7 +109,10 @@ class SQLBackend(abc.ABC):
         if isinstance(node, Literal):
             return self._render_literal(node, expr, sink)
         if isinstance(node, Variable):
-            return self._render_variable(node)
+            return self._render_variable(node, expr)
+        if isinstance(node, PresenceTest):
+            test = "IS NOT NULL" if node.negated else "IS NULL"
+            return f"({self._render(node.operand, expr, sink)} {test})"
         if isinstance(node, UnaryOp):
             return self._render_unary(node, expr, sink)
         if isinstance(node, BinaryOp):
@@ -116,14 +123,19 @@ class SQLBackend(abc.ABC):
         raise UnsupportedExpressionError(f"Unknown node type: {type(node).__name__}")
 
     def _render_literal(self, node: Literal, expr: Expression, sink: ParamSink) -> str:
-        if node.type_name == "List":
+        if isinstance(node.value, list):
             raise UnsupportedExpressionError("List literals are only supported on the right of 'in' / 'not in'")
         return sink.add(node.value, expr.base_type(node.type_name))
 
-    def _render_variable(self, node: Variable) -> str:
+    def _render_variable(self, node: Variable, expr: Expression) -> str:
         mapped = self._columns.get(node.name)
         if mapped is not None:
             return mapped
+        if expr.schema.is_struct(node.type_name) or node.type_name.startswith("List["):
+            raise UnsupportedExpressionError(
+                f"Field '{node.name}' is a struct or a list and has no column mapping; "
+                f"pass columns={{'{node.name}': ...}}"
+            )
         if "." in node.name:
             raise UnsupportedExpressionError(
                 f"Nested field '{node.name}' has no column mapping; pass columns={{'{node.name}': ...}}"
@@ -131,16 +143,16 @@ class SQLBackend(abc.ABC):
         return self.quote_ident(node.name)
 
     def _render_unary(self, node: UnaryOp, expr: Expression, sink: ParamSink) -> str:
-        if node.op_token != "not":
+        if node.op_token != "not" or node.fn is not None:
             raise UnsupportedExpressionError(f"Operator '{node.op_token}' is not supported by {type(self).__name__}")
         return f"(NOT {self._render(node.operand, expr, sink)})"
 
     def _render_binary(self, node: BinaryOp, expr: Expression, sink: ParamSink) -> str:
         op = node.op_token
+        if node.fn is not None:
+            raise UnsupportedExpressionError(f"Custom operator '{op}' is not supported by {type(self).__name__}")
         if op in ("and", "or"):
-            left = self._render(node.left, expr, sink)
-            right = self._render(node.right, expr, sink)
-            return f"({left} {op.upper()} {right})"
+            return self._render_chain(node, expr, sink)
         if op in _COMPARISONS:
             left = self._render(node.left, expr, sink)
             right = self._render(node.right, expr, sink)
@@ -153,9 +165,23 @@ class SQLBackend(abc.ABC):
             return f"({self.render_contains(haystack, needle)})"
         raise UnsupportedExpressionError(f"Operator '{op}' is not supported by {type(self).__name__}")
 
+    def _render_chain(self, node: BinaryOp, expr: Expression, sink: ParamSink) -> str:
+        """Render a run of the same ``and`` or ``or`` without recursing down it, since a long expression can chain
+        thousands of them."""
+        op = node.op_token
+        rights: list[RuleNode] = []
+        cur: RuleNode = node
+        while isinstance(cur, BinaryOp) and cur.op_token == op and cur.fn is None:
+            rights.append(cur.right)
+            cur = cur.left
+        sql = self._render(cur, expr, sink)
+        for right in reversed(rights):
+            sql = f"({sql} {op.upper()} {self._render(right, expr, sink)})"
+        return sql
+
     def _render_membership(self, node: BinaryOp, expr: Expression, sink: ParamSink) -> str:
         right = node.right
-        if not isinstance(right, Literal) or right.type_name != "List":
+        if not isinstance(right, Literal) or not isinstance(right.value, list):
             raise UnsupportedExpressionError("'in' / 'not in' require a list literal on the right")
         values: list[Any] = list(right.value)
         negated = node.op_token == "not in"
