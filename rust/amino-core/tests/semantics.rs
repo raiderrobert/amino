@@ -409,3 +409,154 @@ fn float_zero_is_positive_zero() {
         }
     }
 }
+
+#[test]
+fn the_checked_tree_is_listed_in_post_order() {
+    use amino_core::TreeNode as T;
+    let engine = Engine::builder("a: Int\nb: Bool?\nf: (x: Int) -> Int")
+        .operator(op("^", Fixity::InfixRight, 70, &["Int", "Int"], "Int"))
+        .unwrap()
+        .build()
+        .unwrap();
+    let (nodes, ty) = engine.tree("not (a = 1 or b) and f(a ^ a ^ 2) in [1, 2.5] and (b) is not missing").unwrap();
+    assert_eq!(ty, "Bool");
+    let shape: Vec<String> = nodes
+        .iter()
+        .map(|n| match n {
+            T::Literal { value, type_name } => format!("{value}:{type_name}"),
+            T::Field { path, type_name } => format!("{path}:{type_name}"),
+            T::Call { name, args, type_name } => format!("{name}/{args}:{type_name}"),
+            T::Prefix { token, custom, .. } => format!("pre {token} {custom:?}"),
+            T::Infix { token, custom, type_name } => format!("{token} {custom:?}:{type_name}"),
+            T::Presence { negated } => format!("presence {negated}"),
+        })
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            "a:Int",
+            "1:Int",
+            "= None:Bool",
+            "b:Bool",
+            "or None:Bool",
+            "pre not None",
+            "a:Int",
+            "a:Int",
+            "2:Int",
+            "^ Some(0):Int",
+            "^ Some(0):Int",
+            "f/1:Int",
+            "[1, 2.5]:List[Int|Float]",
+            "in None:Bool",
+            "and None:Bool",
+            "b:Bool",
+            "presence true",
+            "and None:Bool",
+        ]
+    );
+    assert_eq!(engine.tree("a >").unwrap_err().code, Code::Syntax);
+}
+
+#[test]
+fn schema_export_denotes_the_same_schema() {
+    let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/conformance");
+    let mut schemas = Vec::new();
+    for kind in ["schema", "parse", "eval"] {
+        for entry in std::fs::read_dir(corpus.join(kind)).unwrap() {
+            let doc: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(entry.unwrap().path()).unwrap()).unwrap();
+            if let Some(s) = doc.get("schema").and_then(|s| s.as_str()) {
+                schemas.push(s.to_owned());
+            }
+            for case in doc["cases"].as_array().unwrap() {
+                if case["expect"] == "accept"
+                    && let Some(s) = case.get("schema").and_then(|s| s.as_str())
+                {
+                    schemas.push(s.to_owned());
+                }
+            }
+        }
+    }
+    schemas.push("struct P { x: Int {min: -1, max: 2.5}, tags: List[Str?|Int] {maxItems: 3, unique: true} }\np: P?\ncode: Str {pattern: '[A-Z]{2}', oneOf: ['AB', 'CD']}\nratio: Float {const: 0.000001}\nflag: Bool {const: false}\nf: (a: Int, b: P?) -> List[Int]?".into());
+    let mut checked = 0;
+    for text in &schemas {
+        let Ok(engine) = Engine::new(text) else { continue };
+        let exported = engine.schema().export();
+        assert!(amino_core::schema::parse::matches_grammar(&exported), "{exported}");
+        let again = Engine::new(&exported).unwrap_or_else(|e| panic!("{exported}\n{e}"));
+        assert_eq!(again.schema().export(), exported);
+        checked += 1;
+    }
+    assert!(checked > 50, "{checked}");
+}
+
+#[test]
+fn struct_values_keep_their_struct_through_unions() {
+    use std::sync::Mutex;
+    let seen: Arc<Mutex<Vec<Option<Value>>>> = Arc::default();
+    let (by_f, by_g, by_op) = (seen.clone(), seen.clone(), seen.clone());
+    let schema = "struct A { a: Str }\nstruct B { b: Str }\nitems: List[A|B]\n\
+                  f: (v: List[A|B]) -> Bool\ng: (v: List[B|A]) -> Bool";
+    let engine = Engine::builder(schema)
+        .function(
+            "f",
+            Arc::new(move |args| {
+                by_f.lock().unwrap().push(args[0].clone());
+                Ok(Some(Value::Bool(true)))
+            }),
+        )
+        .function(
+            "g",
+            Arc::new(move |args| {
+                by_g.lock().unwrap().push(args[0].clone());
+                Ok(Some(Value::Bool(true)))
+            }),
+        )
+        .operator_with(
+            op("~", Fixity::Prefix, 50, &["List[A|B]"], "Bool"),
+            Arc::new(move |args| {
+                by_op.lock().unwrap().push(Some(args[0].clone()));
+                Ok(Value::Bool(true))
+            }),
+        )
+        .unwrap()
+        .build()
+        .unwrap();
+    let records = [Json::parse(r#"{"items": [{"b": "B"}, {"a": "A"}]}"#).unwrap()];
+    for text in ["f(items)", "~items", "g(items)"] {
+        assert_eq!(engine.compile(text).unwrap().filter(&records).unwrap(), [true], "{text}");
+    }
+    let s = |v: &str| Some(Value::Str(v.into()));
+    let as_read = Some(Value::List(vec![Some(Value::Struct(1, vec![s("B")])), Some(Value::Struct(0, vec![s("A")]))]));
+    assert_eq!(*seen.lock().unwrap(), [as_read.clone(), as_read.clone(), as_read]);
+}
+
+#[test]
+fn data_equality_compares_structs_by_field_name() {
+    let engine = Engine::builder(
+        "struct A { x: Int }\nstruct B { x: Int }\nstruct C { y: Int }\nab: List[A|B] {unique: true}\n\
+         ac: List[A|C] {unique: true}",
+    )
+    .mode(Mode::Strict)
+    .build()
+    .unwrap();
+    let rejected = engine.load(&[
+        Json::parse(r#"{"ab": [{"x": 1}, {"x": 1}], "ac": []}"#).unwrap(),
+        Json::parse(r#"{"ab": [], "ac": [{"x": 1}, {"y": 1}]}"#).unwrap(),
+        Json::parse(r#"{"ab": [], "ac": [], "other": 1}"#).unwrap(),
+    ]);
+    assert!(rejected.reports()[0].is_err());
+    assert!(rejected.reports()[1].is_ok());
+    assert!(rejected.reports()[2].is_ok());
+    assert_eq!(rejected.rejected_paths(), [vec!["ab".to_owned()], vec![], vec![]]);
+}
+
+#[test]
+fn opaque_values_never_conform_and_are_ignored_when_undeclared() {
+    let engine = Engine::new("x: Int\ny: Str?").unwrap();
+    let record = |y: Json| Json::Object(vec![("x".into(), Json::int(1)), ("y".into(), y), ("id".into(), Json::Opaque)]);
+    let loaded = engine.load(&[record(Json::Null), record(Json::Opaque)]);
+    assert_eq!(loaded.reports()[0].as_ref().unwrap(), &Vec::<String>::new());
+    assert_eq!(loaded.reports()[1].as_ref().unwrap(), &vec!["y".to_owned()]);
+    assert_eq!(engine.compile("x = 1").unwrap().filter_loaded(&loaded).unwrap(), [true, true]);
+}

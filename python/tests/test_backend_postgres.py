@@ -119,3 +119,28 @@ def test_query_is_immutable(engine):
     q = compile_pg(engine, "score = 1")
     with pytest.raises((AttributeError, TypeError)):
         q.sql = "x"  # type: ignore[misc]
+
+
+def test_long_chain_renders_without_recursing():
+    engine = amino.load_schema("a: Bool")
+    q = PostgresBackend().compile(engine.parse(" or ".join(["a"] * 1500)))
+    assert q.sql.count(" OR ") == 1499
+    assert q.sql.startswith("(" * 1499 + '"a" OR')
+
+
+def test_presence_tests_render_as_null_checks(engine):
+    assert compile_pg(engine, "score is missing").sql == '("score" IS NULL)'
+    assert compile_pg(engine, "(score) is not missing").sql == '("score" IS NOT NULL)'
+
+
+def test_struct_presence_needs_a_column(engine):
+    with pytest.raises(UnsupportedExpressionError, match="customer"):
+        compile_pg(engine, "customer is missing")
+    q = compile_pg(engine, "customer is missing", columns={"customer": "customer_id"})
+    assert q.sql == "(customer_id IS NULL)"
+
+
+def test_non_bool_expression_is_unsupported(engine):
+    with pytest.raises(UnsupportedExpressionError, match="Int") as info:
+        compile_pg(engine, "score")
+    assert info.value.code == "unsupported"

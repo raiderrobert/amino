@@ -16,10 +16,11 @@ qa: tidy test
 tidy: tidy-ruff tidy-ty
 
 tidy-ruff:
-    uv run --frozen ruff format .
+    uv run --frozen ruff check amino tests
+    uv run --frozen ruff format amino tests
 
 tidy-ty:
-    uv run --frozen ty check .
+    uv run --frozen ty check amino
 
 test:
     uv run --locked pytest tests --cov-report=term --cov-report=xml --cov-config=pyproject.toml --cov=amino

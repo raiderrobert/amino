@@ -1,8 +1,9 @@
-"""Run spec/conformance through the Python wrapper.
+"""Run spec/conformance through the Python binding, by way of the amino package's thin layer over it.
 
 Prints the pass count per file and writes each case's result as JSON lines to the path in argv[1], in the
-format amino-core's conformance test writes. The wrapper cannot register custom operators or functions yet, so
-files that need them are skipped. A case with only a UTF-8 form of its text does not apply.
+format amino-core's conformance test writes. Custom operators are registered without an implementation and
+functions with the corpus test functions, as amino-core's test does. A case with only a UTF-8 form of its text
+does not apply.
 
 Usage: python tests/conformance.py [results.jsonl]
 """
@@ -10,10 +11,12 @@ Usage: python tests/conformance.py [results.jsonl]
 from __future__ import annotations
 
 import json
+import math
 import sys
 from pathlib import Path
 
-from amino_rs import AminoError, Engine, Outcome
+from amino._core import Engine, OperatorSpec, Outcome
+from amino.errors import AminoError
 
 CORPUS = Path(__file__).resolve().parents[3] / "spec" / "conformance"
 
@@ -56,21 +59,38 @@ def outcome_class(o: Outcome) -> str:
     return o.kind
 
 
-def needs_registration(doc: dict) -> bool:
-    return isinstance(doc.get("operators"), dict) or "functions" in doc
+def fail(*_args: object) -> object:
+    raise RuntimeError("corpus test function fail")
 
 
-def run() -> tuple[list[dict], list[str]]:
+TEST_FUNCTIONS = {
+    "fail": fail,
+    "is_null": lambda x=None: x is None,
+    "is_negative_zero": lambda x=None: isinstance(x, float) and x == 0.0 and math.copysign(1.0, x) < 0,
+    "negative_zero": lambda: -0.0,
+}
+
+
+def engine_for(doc: dict) -> Engine:
+    operators = doc.get("operators", "standard")
+    custom = []
+    if isinstance(operators, dict):
+        for d in operators.get("custom", []):
+            fixity = "prefix" if d["fixity"] == "prefix" else d["associativity"]
+            spec = OperatorSpec(d["token"], fixity, d["binding_power"], tuple(d["input_types"]), d["result_type"])
+            custom.append((spec, None))
+        operators = operators["preset"]
+    functions = {name: TEST_FUNCTIONS[impl] for name, impl in doc.get("functions", {}).items()}
+    return Engine(doc["schema"], operators=operators, custom_operators=custom, functions=functions)
+
+
+def run() -> list[dict]:
     outcomes = []
-    skipped = []
     for kind in ("schema", "parse", "eval"):
         for path in sorted((CORPUS / kind).glob("*.json")):
             file = f"{kind}/{path.name}"
             doc = json.loads(path.read_text())
-            if needs_registration(doc):
-                skipped.append(file)
-                continue
-            engine = None if kind == "schema" else Engine(doc["schema"], operators=doc.get("operators", "standard"))
+            engine = None if kind == "schema" else engine_for(doc)
             if kind == "eval":
                 for t in doc.get("record_text", []):
                     record = next(r for r in doc["records"] if r["id"] == t["id"])
@@ -120,11 +140,11 @@ def run() -> tuple[list[dict], list[str]]:
                             sorted(case.get(k, [])) == result[k] for k in ("matches", "unknown", "error")
                         )
                     outcomes.append({"file": file, "case": case["expression"], "result": result, "pass": ok})
-    return outcomes, skipped
+    return outcomes
 
 
 def main() -> int:
-    outcomes, skipped = run()
+    outcomes = run()
     files = list(dict.fromkeys(o["file"] for o in outcomes))
     passed = 0
     for f in files:
@@ -133,8 +153,6 @@ def main() -> int:
         passed += p
         print(f"{f:32} {p:>3}/{len(cases)}")
     print(f"{'total':32} {passed:>3}/{len(outcomes)}")
-    for f in skipped:
-        print(f"skipped {f}: needs custom operator or function registration")
     for o in outcomes:
         if not o["pass"]:
             print(f"FAIL {o['file']} :: {o['case']} -> {json.dumps(o['result'])}")

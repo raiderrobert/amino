@@ -15,7 +15,7 @@ Three targets ship with amino. The first is the original rules engine.
 
 ## Python evaluator
 
-Evaluates one or many expressions against one or many records, in process. The API calls expressions "rules" and records "decisions" because that is the vocabulary of its main use.
+Evaluates one or many expressions against one or many records, in process, with the Rust core. The API calls expressions "rules" and records "decisions" because that is the vocabulary of its main use.
 
 ### One-shot
 
@@ -45,6 +45,8 @@ for result in compiled.eval(decisions):
 
 `CompiledRules` is immutable. To change the rule set, call `compile()` again and swap the reference. The schema and registries are unchanged, so this is cheap and atomic from the caller's point of view.
 
+`compiled.outcomes(decisions)` gives each rule's outcome instead: its value, unknown, or an error with the code `evaluation` and a message ([SPEC.md §9.7](../spec/SPEC.md#97-reporting-outcomes)).
+
 ### Match modes
 
 Passed as the `match` argument to `compile()` or `eval()`.
@@ -56,22 +58,23 @@ Passed as the `match` argument to `compile()` or `eval()`.
 | `inverse` | every rule that did not match, in `result.excluded` | `{'mode': 'inverse'}` |
 | `score` | the aggregate of rule results, in `result.score` | `{'mode': 'score', 'aggregate': 'sum', 'threshold': 0.7}` |
 
-In `score` mode, `Bool` results coerce to `1` and `0`, so boolean and numeric rules can share a rule set. `aggregate` defaults to `'sum'`, and is currently the only aggregate. `result.score` is always the total. When `threshold` is set and the total meets it, `result.matched` also lists the rules whose results were truthy; otherwise `result.matched` is empty.
+A rule matches when its outcome is true. Unknown and error never match, so in `inverse` mode they count as not matching. Only a `Bool` rule can match, so `compile()` raises `TypeMismatchError` for a rule of another type, except in `score` mode.
+
+In `score` mode, a true `Bool` rule adds 1 and an `Int` or `Float` rule adds its value, so boolean and numeric rules can share a rule set. Unknown and error add nothing. `aggregate` defaults to `'sum'`, and is currently the only aggregate. `result.score` is always the total. When `threshold` is set and the total meets it, `result.matched` also lists the rules whose outcome was true; otherwise `result.matched` is empty.
 
 ### Decision validation
 
 Before evaluation, each decision is checked against the schema: required fields present, types correct, constraints satisfied, custom type validators pass. Behaviour depends on `decisions_mode` set at `load_schema()`:
 
-- `'loose'` (default): non-conforming fields are dropped and a warning is added to `result.warnings`. Evaluation proceeds on what remains. A rule that references a dropped field evaluates false.
-- `'strict'`: any non-conforming decision raises `DecisionValidationError`.
+- `'loose'` (default): each non-conforming field is made missing and a warning naming its path is added to `result.warnings`, and to `result.diagnostics` with the code `record_validation` and the path in `field`. Evaluation proceeds on what remains.
+- `'strict'`: any non-conforming decision raises `DecisionValidationError`, whose `field` is the first path that did not conform.
 
-Values are never coerced. `"600"` is not `600`.
+Values are never coerced. `"600"` is not `600`, and `True` is not `1`. A JSON-style number with no fractional part, such as `5.0`, is an `Int`. [SPEC.md §8](../spec/SPEC.md#8-records) has the rules.
 
 ### Semantics worth knowing
 
-- A missing or dropped field makes any rule that references it false. `not missing_field = 1` is also false, because the error is raised inside the `not`.
-- `and` and `or` short-circuit.
-- Any exception inside a rule makes that rule false rather than failing the whole evaluation.
+- A missing field makes a comparison with it unknown, and unknown never matches. `not` of unknown is still unknown, so `not missing_field = 1` does not match either. `false and unknown` is false and `true or unknown` is true ([SPEC.md §9.3](../spec/SPEC.md#93-logical-operators)).
+- An exception inside a function or custom operator makes that rule's outcome an error, which never matches, without failing the other rules or decisions.
 - Custom operators and schema functions run here and only here.
 
 ## Postgres
@@ -115,13 +118,14 @@ Placeholders are ClickHouse server-side typed parameters. The type comes from th
 | `x not in [..]` | `NOT (x = ANY(%s))` | `x NOT IN {p:Array(T)}` |
 | `x in []`, `x not in []` | `FALSE`, `TRUE` | `FALSE`, `TRUE` |
 | `x contains 'y'` | `position(%s IN x) > 0` | `position(x, {p:String}) > 0` |
+| `x is missing`, `x is not missing` | `x IS NULL`, `x IS NOT NULL` | same |
 | `fn(a, b)` | `fn(a, b)` | `fn(a, b)` |
 
 Function calls are emitted by name and must exist in the target database. There is no name mapping. The function must also be declared in the schema; see [security.md](security.md#implementation-status) for the current state of that check.
 
 ### Column mapping
 
-Top-level fields render as their quoted name. Nested struct fields have no default rendering and must be mapped. The mapping also covers tables whose column names differ from the schema.
+Top-level fields render as their quoted name. Nested struct fields have no default rendering and must be mapped, and so must a struct or list field used in a presence test. The mapping also covers tables whose column names differ from the schema.
 
 ```python
 backend = PostgresBackend(columns={
@@ -134,19 +138,20 @@ Mapped values are spliced into the SQL verbatim. They are trusted fragments writ
 
 ### What raises
 
-Backends never degrade silently. `UnsupportedExpressionError` is raised for:
+Backends never degrade silently. `UnsupportedExpressionError`, with the code `unsupported`, is raised for:
 
-- a nested field with no column mapping
+- an expression whose type is not `Bool`
+- a nested field, or a struct or list field, with no column mapping
 - a custom operator registered with `register_operator()`
 - `in` or `not in` whose right side is not a list literal
 - a list literal anywhere other than the right of `in` or `not in`
 
 ### Divergence from the Python evaluator
 
-These are defects to close, per [security.md](security.md) guarantee 6, and are listed so a deployer can avoid them today. [SPEC.md](../spec/SPEC.md) decides both: §9 gives every target SQL's three-valued logic for missing values, and §9.4 and §10.3 order strings by code point everywhere. The hosts do not do either yet.
+These are defects to close, per [security.md](security.md) guarantee 6, and are listed so a deployer can avoid them today.
 
-- **NULL.** SQL uses three-valued logic. `score > 5` on a NULL `score` is unknown, and `NOT` of unknown is still unknown, so the row is excluded either way. The Python evaluator makes a rule referencing a missing field false, which for `not` gives the opposite answer. Prefer `NOT NULL` columns for fields the DSL filters on.
-- **String comparison.** Postgres follows the column's collation. ClickHouse compares bytes. Python compares code points. ASCII data behaves identically everywhere.
+- **NULL.** SQL's three-valued logic and the Python evaluator now agree, since [SPEC.md §9](../spec/SPEC.md#9-evaluation) gives every target that logic for missing values. The Go and TypeScript evaluators still make a rule that references a missing field false, which for `not` gives the opposite answer.
+- **String comparison.** Postgres follows the column's collation. ClickHouse compares bytes. The Python evaluator compares code points, as [SPEC.md §9.4](../spec/SPEC.md#94-comparison-membership-containment-and-presence) and §10.3 require everywhere. ASCII data behaves identically everywhere.
 
 ## Writing a target
 
@@ -168,7 +173,7 @@ class MyDialect(SQLBackend):
 
 ### Anything else
 
-Walk `Expression.ast` directly. The node types in `amino.rules.ast` are `Literal`, `Variable`, `UnaryOp`, `BinaryOp`, and `FunctionCall`, each carrying `type_name`. `Expression.base_type(name)` reduces a custom type to its primitive. Raise `UnsupportedExpressionError` for anything you cannot render; do not approximate.
+Walk `Expression.ast` directly. The node types in `amino.rules.ast` are `Literal`, `Variable`, `UnaryOp`, `BinaryOp`, `FunctionCall`, and `PresenceTest`, each carrying `type_name`. An operator node's `fn` is set when it applies a custom operator. `Expression.base_type(name)` reduces a custom type to its primitive. Raise `UnsupportedExpressionError` for anything you cannot render; do not approximate.
 
 Whatever you build, add it to the parity suite, and run the eval half of `spec/conformance/` through it. A target that can disagree with the others on a supported expression is a target that hands users a footgun.
 

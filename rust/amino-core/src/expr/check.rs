@@ -47,6 +47,26 @@ pub struct CustomSignature {
     pub result: Ty,
 }
 
+/// One node of a checked expression, as [`crate::Engine::tree`] lists it in post-order: each node comes after its
+/// operands, so a reader rebuilds the tree with a stack. Every application of an associative operator is its own
+/// node, grouped as the grammar groups it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TreeNode {
+    /// A literal, with its static type name (SPEC.md §7.1).
+    Literal { value: Lit, type_name: String },
+    /// A field reference: its path, and the static type name of the path.
+    Field { path: String, type_name: String },
+    /// A function call, after its `args` arguments.
+    Call { name: String, args: usize, type_name: String },
+    /// A prefix operator application, after its operand. `custom` is the selected custom definition's index in
+    /// registration order, or `None` for the built-in definition.
+    Prefix { token: String, custom: Option<usize>, type_name: String },
+    /// An infix operator application, after its two operands.
+    Infix { token: String, custom: Option<usize>, type_name: String },
+    /// `is missing`, or `is not missing` when `negated`, after its operand.
+    Presence { negated: bool },
+}
+
 /// Which definition an operator application selected (SPEC.md §7.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Selected {
@@ -240,5 +260,111 @@ impl<'s> Checker<'s> {
             },
             Op::Contains => self.base_is(&types[0], Prim::Str) && self.base_is(&types[1], Prim::Str),
         }
+    }
+}
+
+/// Lists a checked expression's tree in post-order (see [`TreeNode`]). `selections` are the definitions the check
+/// selected, in the order it selected them. The expression must have passed the check.
+pub fn tree_nodes(
+    schema: &Schema,
+    ops: &OperatorSet,
+    customs: &[CustomSignature],
+    node: &Node,
+    selections: &[Selected],
+) -> Vec<TreeNode> {
+    let mut lister = TreeLister { schema, ops, customs, selections: selections.iter(), out: Vec::new() };
+    lister.node(node);
+    lister.out
+}
+
+struct TreeLister<'a> {
+    schema: &'a Schema,
+    ops: &'a OperatorSet,
+    customs: &'a [CustomSignature],
+    selections: std::slice::Iter<'a, Selected>,
+    out: Vec<TreeNode>,
+}
+
+impl TreeLister<'_> {
+    /// Lists `n` and returns its static type.
+    fn node(&mut self, n: &Node) -> Ty {
+        crate::stack::guard(|| self.node_inner(n))
+    }
+
+    fn node_inner(&mut self, n: &Node) -> Ty {
+        match &n.kind {
+            Kind::Lit(l) => {
+                let ty = lit_type(l);
+                self.out.push(TreeNode::Literal { value: l.clone(), type_name: self.schema.type_name(&ty) });
+                ty
+            }
+            Kind::Field(segments) => {
+                let ty = resolve_field(self.schema, segments).expect("a checked field resolves").ty.ty.clone();
+                self.out.push(TreeNode::Field { path: segments.join("."), type_name: self.schema.type_name(&ty) });
+                ty
+            }
+            Kind::Call(name, args) => {
+                for a in args {
+                    self.node(a);
+                }
+                let (_, f) = self.schema.function(name).expect("a checked function is declared");
+                let ty = f.result.ty.clone();
+                self.out.push(TreeNode::Call {
+                    name: name.clone(),
+                    args: args.len(),
+                    type_name: self.schema.type_name(&ty),
+                });
+                ty
+            }
+            Kind::Presence { negated, operand } => {
+                self.node(operand);
+                self.out.push(TreeNode::Presence { negated: *negated });
+                Ty::Prim(Prim::Bool)
+            }
+            Kind::Prefix(tok, operand) => {
+                self.node(operand);
+                self.operator(*tok, true)
+            }
+            Kind::Infix(tok, l, r) => {
+                self.node(l);
+                self.node(r);
+                self.operator(*tok, false)
+            }
+            Kind::Chain { tokens, operands, right: false } => {
+                let mut ty = self.node(&operands[0]);
+                for (tok, operand) in tokens.iter().zip(&operands[1..]) {
+                    self.node(operand);
+                    ty = self.operator(*tok, false);
+                }
+                ty
+            }
+            Kind::Chain { tokens, operands, right: true } => {
+                let mut ty = Ty::Prim(Prim::Bool);
+                for o in operands {
+                    ty = self.node(o);
+                }
+                for tok in tokens.iter().rev() {
+                    ty = self.operator(*tok, false);
+                }
+                ty
+            }
+        }
+    }
+
+    /// Lists the next selected definition, an application of `tok`, and returns its result type.
+    fn operator(&mut self, tok: usize, prefix: bool) -> Ty {
+        let selected = *self.selections.next().expect("one selection per operator application");
+        let (custom, ty) = match selected {
+            Selected::Custom(c) => (Some(c), self.customs[c].result.clone()),
+            Selected::Builtin(_) => (None, Ty::Prim(Prim::Bool)),
+        };
+        let token = self.ops.entries[tok].text.clone();
+        let type_name = self.schema.type_name(&ty);
+        self.out.push(if prefix {
+            TreeNode::Prefix { token, custom, type_name }
+        } else {
+            TreeNode::Infix { token, custom, type_name }
+        });
+        ty
     }
 }

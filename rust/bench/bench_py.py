@@ -1,15 +1,22 @@
-"""Compare the Python wrapper over amino-core with the current Python host on the same corpus inputs.
+"""Measure the Python package on the corpus inputs.
 
 Measures validation of every prefix of every corpus expression (as a user typing it), whole-expression
-validation, the length and depth limit cases, engine construction, and evaluation of the eval corpus cases both
-implementations can compile.
-Writes results/py.json. Needs the Python host on PYTHONPATH (../../python) and amino_rs installed.
+validation, the length and depth limit cases, engine construction, and evaluation of the eval corpus cases the
+implementation can compile. Measures the importable `amino` package's public API under the label given with
+--label (default "amino"), and its thin layer over the core, `amino._core`, when it has one. Merges the results
+into results/py.json, replacing earlier results with the same labels.
 
-Usage: PYTHONPATH=../../python python bench_py.py
+To compare with the pure-Python package from before it moved onto the core, put that package first on the path:
+
+    PYTHONPATH=/path/to/old/python python bench_py.py --label pure-python
+
+Usage: python bench_py.py [--label NAME]
 """
 
 from __future__ import annotations
 
+import argparse
+import importlib.util
 import json
 import platform
 import sys
@@ -17,7 +24,6 @@ import time
 from pathlib import Path
 
 import amino
-import amino_rs
 
 HERE = Path(__file__).resolve().parent
 CORPUS = HERE.parents[1] / "spec" / "conformance"
@@ -47,7 +53,7 @@ def host_validate(engine: amino.Engine, text: str) -> None:
 
 
 class Host:
-    name = "python-host"
+    name = "amino"
 
     @staticmethod
     def engine(schema: str):
@@ -65,11 +71,13 @@ class Host:
 
 
 class Rust:
-    name = "rust-pyo3"
+    name = "amino._core"
 
     @staticmethod
     def engine(schema: str):
-        return amino_rs.Engine(schema)
+        from amino import _core
+
+        return _core.Engine(schema)
 
     @staticmethod
     def validate(engine, text: str) -> None:
@@ -85,14 +93,13 @@ class Rust:
 
 
 def shared_cases(doc: dict) -> list[dict]:
-    """The eval cases both implementations can compile as conditions."""
+    """The eval cases the package can compile as conditions."""
     out = []
     for c in doc["cases"]:
         if "reject" in c:
             continue
         try:
             Host.compile(Host.engine(doc["schema"]), c["expression"])
-            Rust.compile(Rust.engine(doc["schema"]), c["expression"])
         except Exception:
             continue
         out.append(c)
@@ -175,13 +182,19 @@ def bench(impl) -> dict:
 
 
 def main() -> None:
-    results = {
-        "python": sys.version.split()[0],
-        "machine": platform.machine(),
-        "implementations": {impl.name: bench(impl) for impl in (Host, Rust)},
-    }
-    (HERE / "results").mkdir(exist_ok=True)
-    (HERE / "results" / "py.json").write_text(json.dumps(results, indent=2) + "\n")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--label", default="amino")
+    Host.name = parser.parse_args().label
+    impls = [Host]
+    if importlib.util.find_spec("amino._core") is not None:
+        impls.append(Rust)
+    path = HERE / "results" / "py.json"
+    results = json.loads(path.read_text()) if path.exists() else {"implementations": {}}
+    results["python"] = sys.version.split()[0]
+    results["machine"] = platform.machine()
+    results["implementations"].update({impl.name: bench(impl) for impl in impls})
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(results, indent=2) + "\n")
     print(json.dumps(results, indent=2))
 
 

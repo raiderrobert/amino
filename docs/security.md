@@ -52,11 +52,6 @@ If two targets can disagree on a supported expression, a user has been handed a 
 
 ## Deployer responsibilities
 
-Until the limits in guarantee 5 ship, the deployer should:
-
-- Reject expressions over a length they choose before calling `parse()`. A few kilobytes is generous for any real predicate.
-- Run `parse()` under a recursion guard or in a context where `RecursionError` is caught and reported as a bad request.
-
 Always:
 
 - Declare in the schema only the fields and functions this user population should be able to reference. Use separate engines, with separate schemas, for separate trust levels.
@@ -67,22 +62,16 @@ Always:
 
 ### Python
 
-Probed on 2026-09-05 against the `feat/sql-backends` branch. This table is the honest state and is updated as gaps close.
+Updated on 2026-12-09, when the package moved onto the Rust core. Parsing, type checking, record validation, and evaluation are the core's, so guarantees 1, 2, 4, and 5 hold as they do there; the SQL targets are still Python code.
 
 | Guarantee | Status | Detail |
 |---|---|---|
-| 1. Schema is an allowlist | **Partial** | Unknown fields are rejected at parse time. Unknown functions are not: the parser accepts any `identifier(...)` and gives it type `Any`. |
+| 1. Schema is an allowlist | Holds | Unknown fields, functions, and operators are rejected at parse time. |
 | 2. User text never executes | Holds | All literals are parameters on SQL targets and values on the Python target. |
-| 3. Emitted SQL is developer-sourced or a parameter | **Does not hold** | Consequence of the gap in guarantee 1. Undeclared function names are emitted verbatim. `pg_sleep(10) = 1`, `pg_read_file('/etc/passwd') contains 'root'`, `version() contains 'PostgreSQL 16'`, and ClickHouse `sleep(3) = 0` all compiled to SQL. |
-| 4. Only registered callables run | Holds | The Python target raises on an undeclared function and the rule evaluates false. |
-| 5. Bounded cost | **Does not hold** | No length limit. 5,000 nested parentheses raise an uncaught `RecursionError`. |
-| 6. Same meaning on every target | **Partial** | 29 expressions agree across three targets. Divergences: SQL three-valued logic on nullable columns versus the Python evaluator's "missing field means false"; database collation versus Python code-point comparison. |
-
-A related gap that is not a security boundary but affects guarantee 6: the parser resolves types and annotates every node, but does not reject a mismatched built-in comparison. `name = 5` on a `Str` field is accepted and evaluates false in Python and false in SQL, so the targets agree, but the user was not told. `rules_mode` is accepted by `load_schema()` and has no effect. See [expression-language.md](expression-language.md#type-checking).
-
-The conformance corpus also found that the parser raises a bare `IndexError` rather than `RuleParseError` when input ends early (an empty expression, `score >`, an unclosed list or call). Not a boundary violation, but a malformed request becomes an unhandled exception instead of a rejection. Recorded as expected failures in `spec/conformance/parse/standard.json`.
-
-Guarantees 1 and 3 close together with one parser change. Guarantee 5 is a depth counter and a length check. Both are scheduled ahead of any new feature.
+| 3. Emitted SQL is developer-sourced or a parameter | Holds | Only declared functions reach a SQL target, and they are emitted by name. SPEC.md §10.4 also wants a target to refuse a function not configured for SQL; the targets do not yet, which is a correctness gap, not an injection path. |
+| 4. Only registered callables run | Holds | An undeclared function is a parse error. |
+| 5. Bounded cost | Holds | Expressions are capped at 10,000 octets and 100 levels of nesting. The SQL targets render a long `and` or `or` chain without recursing. |
+| 6. Same meaning on every target | **Partial** | The corpus runs through Postgres and ClickHouse in CI. Divergences: a call to a declared function is emitted rather than refused; the Postgres target binds the two parameters of `contains` in the wrong order when both operands are literals, and compares a `bigint` parameter with a `double precision` column in floating point; database collation versus code-point comparison. |
 
 ### Go
 

@@ -96,3 +96,10 @@ def test_function_call_emits_name_and_args():
 
 def test_identifier_quoting_escapes_backticks():
     assert ClickHouseBackend().quote_ident("we`ird") == "`we\\`ird`"
+
+
+def test_unsupported_expressions_have_the_code_unsupported(engine):
+    for text in ("score", "customer.tier > 1", "customer is missing"):
+        with pytest.raises(UnsupportedExpressionError) as info:
+            compile_ch(engine, text)
+        assert info.value.code == "unsupported", text

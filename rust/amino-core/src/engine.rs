@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::error::{Code, Error, Result};
-use crate::expr::check::{Checker, CustomSignature};
+use crate::expr::check::{Checker, CustomSignature, TreeNode, tree_nodes};
 use crate::expr::ops::{OperatorDef, OperatorSet, Preset, check_registration, operator_set};
 use crate::expr::parse::{Node, parse_expression};
 use crate::schema::{Schema, check_custom_type_name};
@@ -260,6 +260,18 @@ impl Engine {
         }
     }
 
+    /// Parses and type-checks expression text, then lists the checked tree in post-order with each node's static
+    /// type and selected operator definition (see [`TreeNode`]). Returns the nodes and the result type name. Hosts
+    /// that compile expressions themselves, such as SQL targets, read this tree.
+    pub fn tree(&self, text: &str) -> Result<(Vec<TreeNode>, String)> {
+        let inner = &*self.0;
+        let node = parse_expression(text, &inner.ops, inner.max_length, inner.max_depth)?;
+        let checker = self.checker();
+        let ty = checker.check(&node)?;
+        let nodes = tree_nodes(&inner.schema, &inner.ops, &inner.signatures, &node, &checker.selections.take());
+        Ok((nodes, inner.schema.type_name(&ty)))
+    }
+
     /// Parses and type-checks expression text, reporting errors in the order of SPEC.md §7.7.
     pub fn check(&self, text: &str) -> Result<Checked> {
         let inner = &*self.0;
@@ -295,32 +307,45 @@ impl Engine {
     /// does not conform is an error with that code.
     #[cfg(feature = "eval")]
     pub fn validate_record(&self, record: &Json) -> Result<(Record, Vec<String>)> {
+        let (result, paths) = self.validate_with_paths(record);
+        result.map(|r| (r, paths))
+    }
+
+    /// Validates a record, and returns the field paths that do not conform beside the result: the paths loose mode
+    /// made missing, or the paths that made strict mode reject the record.
+    #[cfg(feature = "eval")]
+    fn validate_with_paths(&self, record: &Json) -> (Result<Record>, Vec<String>) {
         if !matches!(record, Json::Object(_)) {
-            return Err(Error::new(Code::RecordValidation, "a record must be an object"));
+            return (Err(Error::new(Code::RecordValidation, "a record must be an object")), Vec::new());
         }
-        let (fields, warnings) = self.0.schema.validate_fields(record);
-        if self.0.mode == Mode::Strict && !warnings.is_empty() {
-            return Err(Error::new(
-                Code::RecordValidation,
-                format!("record does not conform: {}", warnings.join(", ")),
-            ));
+        let (fields, paths) = self.0.schema.validate_fields(record);
+        if self.0.mode == Mode::Strict && !paths.is_empty() {
+            let message = format!("record does not conform: {}", paths.join(", "));
+            return (Err(Error::new(Code::RecordValidation, message)), paths);
         }
-        Ok((Record { engine: self.0.id, fields }, warnings))
+        (Ok(Record { engine: self.0.id, fields }), paths)
     }
 
     /// Validates records once, for evaluation by many expressions of this engine.
     #[cfg(feature = "eval")]
     pub fn load(&self, records: &[Json]) -> Loaded {
-        let mut out = Loaded { engine: self.0.id, records: Vec::with_capacity(records.len()), reports: Vec::new() };
+        let mut out = Loaded {
+            engine: self.0.id,
+            records: Vec::with_capacity(records.len()),
+            reports: Vec::with_capacity(records.len()),
+            rejected_paths: Vec::with_capacity(records.len()),
+        };
         for r in records {
-            match self.validate_record(r) {
-                Ok((rec, warnings)) => {
+            match self.validate_with_paths(r) {
+                (Ok(rec), warnings) => {
                     out.records.push(Some(rec));
                     out.reports.push(Ok(warnings));
+                    out.rejected_paths.push(Vec::new());
                 }
-                Err(e) => {
+                (Err(e), paths) => {
                     out.records.push(None);
                     out.reports.push(Err(e));
+                    out.rejected_paths.push(paths);
                 }
             }
         }
@@ -344,6 +369,7 @@ pub struct Loaded {
     engine: u64,
     records: Vec<Option<Record>>,
     reports: Vec<Result<Vec<String>>>,
+    rejected_paths: Vec<Vec<String>>,
 }
 
 #[cfg(feature = "eval")]
@@ -360,6 +386,12 @@ impl Loaded {
     /// with the code `record_validation`, or the `record_validation` error strict mode rejected it with.
     pub fn reports(&self) -> &[Result<Vec<String>>] {
         &self.reports
+    }
+
+    /// For each record strict mode rejected, the field paths that did not conform, in schema order; empty for the
+    /// others, and for a record that is not an object.
+    pub fn rejected_paths(&self) -> &[Vec<String>] {
+        &self.rejected_paths
     }
 }
 

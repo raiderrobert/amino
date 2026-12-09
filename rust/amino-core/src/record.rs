@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 use crate::literal::Lit;
 use crate::schema::{Constraint, Field, Schema};
 use crate::types::{Elem, Prim, Ty};
-use crate::value::{Value, compare, data_equal, positive_zero};
+use crate::value::{Value, compare, equal, positive_zero};
 
 /// A number in the JSON data model, read without loss (SPEC.md §8.1).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -79,6 +79,9 @@ pub enum Json {
     /// A string that is not a sequence of Unicode scalar values, such as one with an unpaired surrogate. It
     /// conforms to no type (SPEC.md §8.2).
     NotScalar,
+    /// A host value with no form in the JSON data model, such as a Python object a binding cannot read. It conforms
+    /// to no type, and in an undeclared field it is ignored like any other value (SPEC.md §8.1).
+    Opaque,
     Array(Vec<Json>),
     Object(Vec<(String, Json)>),
 }
@@ -152,7 +155,7 @@ impl Schema {
             .map(|f| {
                 let path = if prefix.is_empty() { f.name.clone() } else { format!("{prefix}.{}", f.name) };
                 let v = self.loose_field(f, obj.get(&f.name), path, warnings);
-                if !f.ty.optional && matches!(v, None | Some(Value::Incomplete(_))) {
+                if !f.ty.optional && matches!(v, None | Some(Value::Incomplete(..))) {
                     whole = false;
                 }
                 v
@@ -175,7 +178,7 @@ impl Schema {
             return match v {
                 Json::Object(_) => {
                     let (fields, whole) = self.object_fields(&self.structs[s].fields, v, &path, warnings);
-                    Some(if whole { Value::Struct(fields) } else { Value::Incomplete(fields) })
+                    Some(if whole { Value::Struct(s, fields) } else { Value::Incomplete(s, fields) })
                 }
                 _ => {
                     warnings.push(path);
@@ -194,6 +197,16 @@ impl Schema {
 
     /// The value of `v` as type `ty` when it conforms (SPEC.md §8.2), constraints of nested struct fields included.
     pub fn conform(&self, v: &Json, ty: &Ty) -> Option<Value> {
+        self.conform_with(v, ty, true)
+    }
+
+    /// The value of `v` as type `ty` when it conforms to the type alone, without the constraints of nested struct
+    /// fields: how SPEC.md §9.5 checks a function's result.
+    pub fn conform_unconstrained(&self, v: &Json, ty: &Ty) -> Option<Value> {
+        self.conform_with(v, ty, false)
+    }
+
+    fn conform_with(&self, v: &Json, ty: &Ty, constraints: bool) -> Option<Value> {
         match ty {
             Ty::Prim(p) => conform_prim(v, *p),
             Ty::Custom(i) => {
@@ -205,7 +218,7 @@ impl Schema {
                 Json::Array(items) => {
                     let mut out = Vec::with_capacity(items.len());
                     for item in items {
-                        out.push(self.conform_elem(item, elems)?);
+                        out.push(self.conform_elem(item, elems, constraints)?);
                     }
                     Some(Value::List(out))
                 }
@@ -219,15 +232,15 @@ impl Schema {
                             None | Some(Json::Null) if f.ty.optional => out.push(None),
                             None | Some(Json::Null) => return None,
                             Some(fv) => {
-                                let val = self.conform(fv, &f.ty.ty)?;
-                                if !self.constraints_hold(&val, &f.constraints) {
+                                let val = self.conform_with(fv, &f.ty.ty, constraints)?;
+                                if constraints && !self.constraints_hold(&val, &f.constraints) {
                                     return None;
                                 }
                                 out.push(Some(val));
                             }
                         }
                     }
-                    Some(Value::Struct(out))
+                    Some(Value::Struct(*s, out))
                 }
                 _ => None,
             },
@@ -236,16 +249,73 @@ impl Schema {
 
     /// One list element: its value under the first element type it conforms to, in the order written; null
     /// conforms only to an optional element type (SPEC.md §8.2).
-    fn conform_elem(&self, item: &Json, elems: &[Elem]) -> Option<Option<Value>> {
+    fn conform_elem(&self, item: &Json, elems: &[Elem], constraints: bool) -> Option<Option<Value>> {
         if matches!(item, Json::Null) {
             return elems.iter().any(|e| e.optional).then_some(None);
         }
-        elems.iter().find_map(|e| self.conform(item, &e.ty)).map(Some)
+        elems.iter().find_map(|e| self.conform_with(item, &e.ty, constraints)).map(Some)
+    }
+
+    /// Whether a constraint holds for a present value (SPEC.md §5.6).
+    fn constraint_holds(&self, val: &Value, c: &Constraint) -> bool {
+        let len = |v: &Value| match v {
+            Value::Str(s) => Some(s.chars().count() as u64),
+            _ => None,
+        };
+        let items = |v: &Value| match v {
+            Value::List(xs) => Some(xs.len() as u64),
+            _ => None,
+        };
+        match c {
+            Constraint::Min(l) => cmp_lit(val, l).is_some_and(|o| o != Ordering::Less),
+            Constraint::Max(l) => cmp_lit(val, l).is_some_and(|o| o != Ordering::Greater),
+            Constraint::ExclusiveMin(l) => cmp_lit(val, l) == Some(Ordering::Greater),
+            Constraint::ExclusiveMax(l) => cmp_lit(val, l) == Some(Ordering::Less),
+            Constraint::MinLength(n) => len(val).is_some_and(|l| l >= *n),
+            Constraint::MaxLength(n) => len(val).is_some_and(|l| l <= *n),
+            Constraint::ExactLength(n) => len(val) == Some(*n),
+            #[cfg(feature = "eval")]
+            Constraint::Pattern(p) => matches!(val, Value::Str(s) if p.is_match(s)),
+            Constraint::OneOf(options) => options.iter().any(|o| self.data_equal(Some(val), Some(&lit_value(o)))),
+            Constraint::Const(l) => self.data_equal(Some(val), Some(&lit_value(l))),
+            Constraint::MinItems(n) => items(val).is_some_and(|l| l >= *n),
+            Constraint::MaxItems(n) => items(val).is_some_and(|l| l <= *n),
+            Constraint::Unique(false) => true,
+            Constraint::Unique(true) => match val {
+                Value::List(xs) => xs
+                    .iter()
+                    .enumerate()
+                    .all(|(i, a)| xs[i + 1..].iter().all(|b| !self.data_equal(a.as_ref(), b.as_ref()))),
+                _ => false,
+            },
+        }
+    }
+
+    /// Data equality (SPEC.md §5.6), for `oneOf`, `const`, and `unique`: as [`crate::value::data_equal`], except
+    /// that values of different structs are equal when every field name either has is missing from both or holds
+    /// equal values in both.
+    pub fn data_equal(&self, a: Option<&Value>, b: Option<&Value>) -> bool {
+        match (a, b) {
+            (None, None) => true,
+            (Some(Value::List(x)), Some(Value::List(y))) => {
+                x.len() == y.len() && x.iter().zip(y).all(|(p, q)| self.data_equal(p.as_ref(), q.as_ref()))
+            }
+            (Some(Value::Struct(i, x)), Some(Value::Struct(j, y))) => {
+                let (left, right) = (&self.structs[*i], &self.structs[*j]);
+                let from_left =
+                    left.fields.iter().zip(x).all(|(f, v)| {
+                        self.data_equal(v.as_ref(), right.field(&f.name).and_then(|(k, _)| y[k].as_ref()))
+                    });
+                from_left && right.fields.iter().zip(y).all(|(f, v)| left.field(&f.name).is_some() || v.is_none())
+            }
+            (Some(a), Some(b)) => equal(a, b),
+            _ => false,
+        }
     }
 
     /// Whether every constraint holds for a present value (SPEC.md §8.3).
     pub fn constraints_hold(&self, val: &Value, constraints: &[Constraint]) -> bool {
-        constraints.iter().all(|c| constraint_holds(val, c))
+        constraints.iter().all(|c| self.constraint_holds(val, c))
     }
 
     /// A value converted to a declared type, as a function argument or result is (SPEC.md §9.5 steps 4 and 6): an
@@ -277,20 +347,18 @@ impl Schema {
                 }
                 Some(Value::List(out))
             }
-            (Ty::Struct(s), Value::Struct(fields)) => {
-                let st = &self.structs[*s];
-                if fields.len() != st.fields.len() {
-                    return None;
-                }
-                let mut out = Vec::with_capacity(fields.len());
-                for (f, v) in st.fields.iter().zip(fields) {
+            (Ty::Struct(s), Value::Struct(from, fields)) => {
+                let source = &self.structs[*from];
+                let mut out = Vec::with_capacity(self.structs[*s].fields.len());
+                for f in &self.structs[*s].fields {
+                    let v = source.field(&f.name).and_then(|(i, _)| fields[i].as_ref());
                     out.push(match v {
                         None if f.ty.optional => None,
                         None => return None,
                         Some(v) => Some(self.convert(v, &f.ty.ty)?),
                     });
                 }
-                Some(Value::Struct(out))
+                Some(Value::Struct(*s, out))
             }
             _ => None,
         }
@@ -309,39 +377,6 @@ fn conform_prim(v: &Json, p: Prim) -> Option<Value> {
 
 fn cmp_lit(val: &Value, l: &Lit) -> Option<Ordering> {
     compare(val, &lit_value(l))
-}
-
-fn constraint_holds(val: &Value, c: &Constraint) -> bool {
-    let len = |v: &Value| match v {
-        Value::Str(s) => Some(s.chars().count() as u64),
-        _ => None,
-    };
-    let items = |v: &Value| match v {
-        Value::List(xs) => Some(xs.len() as u64),
-        _ => None,
-    };
-    match c {
-        Constraint::Min(l) => cmp_lit(val, l).is_some_and(|o| o != Ordering::Less),
-        Constraint::Max(l) => cmp_lit(val, l).is_some_and(|o| o != Ordering::Greater),
-        Constraint::ExclusiveMin(l) => cmp_lit(val, l) == Some(Ordering::Greater),
-        Constraint::ExclusiveMax(l) => cmp_lit(val, l) == Some(Ordering::Less),
-        Constraint::MinLength(n) => len(val).is_some_and(|l| l >= *n),
-        Constraint::MaxLength(n) => len(val).is_some_and(|l| l <= *n),
-        Constraint::ExactLength(n) => len(val) == Some(*n),
-        #[cfg(feature = "eval")]
-        Constraint::Pattern(p) => matches!(val, Value::Str(s) if p.is_match(s)),
-        Constraint::OneOf(options) => options.iter().any(|o| data_equal(Some(val), Some(&lit_value(o)))),
-        Constraint::Const(l) => data_equal(Some(val), Some(&lit_value(l))),
-        Constraint::MinItems(n) => items(val).is_some_and(|l| l >= *n),
-        Constraint::MaxItems(n) => items(val).is_some_and(|l| l <= *n),
-        Constraint::Unique(false) => true,
-        Constraint::Unique(true) => match val {
-            Value::List(xs) => {
-                xs.iter().enumerate().all(|(i, a)| xs[i + 1..].iter().all(|b| !data_equal(a.as_ref(), b.as_ref())))
-            }
-            _ => false,
-        },
-    }
 }
 
 #[cfg(test)]

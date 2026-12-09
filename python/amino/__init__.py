@@ -9,9 +9,11 @@ try:
 except PackageNotFoundError:
     __version__ = "0.1.0"
 
+from ._core import LANGUAGE_VERSION, Outcome
 from .engine import Engine
 from .errors import (
     AminoError,
+    ConfigError,
     DecisionValidationError,
     EngineAlreadyFrozenError,
     OperatorConflictError,
@@ -21,6 +23,7 @@ from .errors import (
     SchemaValidationError,
     TypeMismatchError,
 )
+from .runtime.matcher import Diagnostic, MatchResult
 
 
 def load_schema(
@@ -33,7 +36,7 @@ def load_schema(
 ) -> Engine:
     """Load schema from file path or raw schema text and return an Engine."""
     try:
-        text = pathlib.Path(source).read_text()
+        text = pathlib.Path(source).read_text(encoding="utf-8")
     except (OSError, ValueError):
         text = source
     return Engine(
@@ -46,11 +49,16 @@ def load_schema(
 
 
 __all__ = [
+    "LANGUAGE_VERSION",
     "AminoError",
+    "ConfigError",
     "DecisionValidationError",
+    "Diagnostic",
     "Engine",
     "EngineAlreadyFrozenError",
+    "MatchResult",
     "OperatorConflictError",
+    "Outcome",
     "RuleEvaluationError",
     "RuleParseError",
     "SchemaParseError",

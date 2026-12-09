@@ -1,34 +1,47 @@
 {
-  "python": "3.15.2",
-  "machine": "arm64",
   "implementations": {
-    "python-host": {
+    "pure-python": {
       "keystrokes": 2427,
-      "keystrokeMeanUs": 12.103657476603134,
-      "keystrokeP50Us": 5.166,
-      "keystrokeP99Us": 134.416,
-      "keystrokeMaxUs": 163.917,
-      "wholeExpressionMeanUs": 9.334310764418715,
-      "long10000Us": 9.352121670711094,
-      "deep100Us": 172.46380723824177,
-      "engineConstructUs": 40.344454332767526,
-      "evalCorpusUsPerRecordExpression": 1.8621377067325364,
-      "eval1200RecordsMs": 2.592445378251485
+      "keystrokeMeanUs": 16.33205651303321,
+      "keystrokeP50Us": 6.375,
+      "keystrokeP99Us": 166.0,
+      "keystrokeMaxUs": 182.5,
+      "wholeExpressionMeanUs": 11.666599776568221,
+      "long10000Us": 12.116379310156743,
+      "deep100Us": 208.4302659375145,
+      "engineConstructUs": 51.619924435299154,
+      "evalCorpusUsPerRecordExpression": 2.339017808786465,
+      "eval1200RecordsMs": 3.235471238675077
     },
-    "rust-pyo3": {
+    "amino": {
       "keystrokes": 2427,
-      "keystrokeMeanUs": 0.6857628067368112,
-      "keystrokeP50Us": 0.666,
-      "keystrokeP99Us": 1.916,
-      "keystrokeMaxUs": 6.25,
-      "wholeExpressionMeanUs": 0.9220329499590181,
-      "long10000Us": 4.808511564397254,
-      "deep100Us": 12.740825552854837,
-      "engineConstructUs": 5.230478210042339,
-      "evalCorpusUsPerRecordExpression": 0.8534986470553174,
-      "eval1200RecordsMs": 1.2282837009943073,
-      "eval1200LoadedMs": 0.08955907057090401,
-      "load1200Ms": 1.127902779255958
+      "keystrokeMeanUs": 2.054982862797072,
+      "keystrokeP50Us": 1.917,
+      "keystrokeP99Us": 5.5,
+      "keystrokeMaxUs": 7.959,
+      "wholeExpressionMeanUs": 3.0014725929709756,
+      "long10000Us": 7.926629702443006,
+      "deep100Us": 18.41508758082127,
+      "engineConstructUs": 25.713411498534935,
+      "evalCorpusUsPerRecordExpression": 2.435810179074406,
+      "eval1200RecordsMs": 3.204173827951679
+    },
+    "amino._core": {
+      "keystrokes": 2427,
+      "keystrokeMeanUs": 0.8899015400750075,
+      "keystrokeP50Us": 0.834,
+      "keystrokeP99Us": 2.417,
+      "keystrokeMaxUs": 6.167,
+      "wholeExpressionMeanUs": 1.1518683542785955,
+      "long10000Us": 6.1888514809514295,
+      "deep100Us": 16.445586929391098,
+      "engineConstructUs": 10.44725154568272,
+      "evalCorpusUsPerRecordExpression": 1.0932012571601657,
+      "eval1200RecordsMs": 1.5854200949123178,
+      "eval1200LoadedMs": 0.11911903478030166,
+      "load1200Ms": 1.4547479418810285
     }
-  }
+  },
+  "python": "3.15.2",
+  "machine": "arm64"
 }

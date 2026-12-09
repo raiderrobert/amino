@@ -1,10 +1,15 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
 [project]
 name = "amino"
 version = "0.1.0"
 description = "A small expression language for building rules engines, query languages, and other features where users write conditions over your data"
 authors = [{name = "Robert Roskam", email = "raiderrobert@gmail.com"}]
 readme = "README.md"
-license = {text = "MIT"}
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 
 [project.optional-dependencies]
@@ -24,6 +29,22 @@ postgres = [
 ]
 clickhouse = [
     "clickhouse-connect>=0.8",
+]
+
+[tool.maturin]
+manifest-path = "../rust/amino-py/Cargo.toml"
+module-name = "amino._native"
+features = ["pyo3/extension-module"]
+
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "../rust/Cargo.toml" },
+    { file = "../rust/Cargo.lock" },
+    { file = "../rust/amino-core/Cargo.toml" },
+    { file = "../rust/amino-core/src/**/*.rs" },
+    { file = "../rust/amino-py/Cargo.toml" },
+    { file = "../rust/amino-py/src/**/*.rs" },
 ]
 
 [tool.ruff]

@@ -29,6 +29,50 @@ pub enum Constraint {
     Unique(bool),
 }
 
+impl Constraint {
+    /// The constraint's key, as schema text writes it.
+    pub fn key(&self) -> &'static str {
+        match self {
+            Constraint::Min(_) => "min",
+            Constraint::Max(_) => "max",
+            Constraint::ExclusiveMin(_) => "exclusiveMin",
+            Constraint::ExclusiveMax(_) => "exclusiveMax",
+            Constraint::MinLength(_) => "minLength",
+            Constraint::MaxLength(_) => "maxLength",
+            Constraint::ExactLength(_) => "exactLength",
+            Constraint::Pattern(_) => "pattern",
+            Constraint::OneOf(_) => "oneOf",
+            Constraint::Const(_) => "const",
+            Constraint::MinItems(_) => "minItems",
+            Constraint::MaxItems(_) => "maxItems",
+            Constraint::Unique(_) => "unique",
+        }
+    }
+
+    /// The constraint's value as a literal.
+    pub fn value(&self) -> Lit {
+        match self {
+            Constraint::Min(l) | Constraint::Max(l) | Constraint::ExclusiveMin(l) | Constraint::ExclusiveMax(l) => {
+                l.clone()
+            }
+            Constraint::Const(l) => l.clone(),
+            Constraint::MinLength(n)
+            | Constraint::MaxLength(n)
+            | Constraint::ExactLength(n)
+            | Constraint::MinItems(n)
+            | Constraint::MaxItems(n) => Lit::Int(*n as i64),
+            Constraint::Pattern(p) => Lit::Str(p.source.clone()),
+            Constraint::OneOf(items) => Lit::List(items.clone()),
+            Constraint::Unique(b) => Lit::Bool(*b),
+        }
+    }
+
+    /// The constraint as schema text writes it: `key: value`.
+    pub fn text(&self) -> String {
+        format!("{}: {}", self.key(), self.value())
+    }
+}
+
 /// A `pattern` constraint: the I-Regexp as written, and how to match it when the `eval` feature is on.
 #[derive(Clone, Debug)]
 pub struct Pattern {
@@ -171,20 +215,48 @@ impl Schema {
             .collect()
     }
 
-    /// The name of a type as SPEC.md §7.6 reports it.
+    /// The name of a type as SPEC.md §7.6 reports it. A list type names each of its element types, so the list
+    /// literal `['a', 'b']` is `List[Str|Str]` (§7.1).
     pub fn type_name(&self, ty: &Ty) -> String {
         match ty {
             Ty::Prim(p) => p.name().to_owned(),
             Ty::Custom(i) => self.custom_types[*i].name.clone(),
             Ty::Struct(i) => self.structs[*i].name.clone(),
             Ty::List(elems) => {
-                let inner: Vec<String> = elems
-                    .iter()
-                    .map(|e| format!("{}{}", self.type_name(&e.ty), if e.optional { "?" } else { "" }))
-                    .collect();
+                let inner: Vec<String> = elems.iter().map(|e| self.elem_text(e)).collect();
                 format!("List[{}]", inner.join("|"))
             }
         }
+    }
+
+    /// A declared type as schema text writes it: its type name, with `?` when it is optional.
+    pub fn elem_text(&self, e: &Elem) -> String {
+        format!("{}{}", self.type_name(&e.ty), if e.optional { "?" } else { "" })
+    }
+
+    /// Schema text that denotes this schema (SPEC.md §5.10): structs, then fields, then functions, one declaration
+    /// per line, with each field's constraints as written.
+    pub fn export(&self) -> String {
+        let field = |f: &Field| {
+            let mut out = format!("{}: {}", f.name, self.elem_text(&f.ty));
+            if !f.constraints.is_empty() {
+                let items: Vec<String> = f.constraints.iter().map(Constraint::text).collect();
+                out.push_str(&format!(" {{{}}}", items.join(", ")));
+            }
+            out
+        };
+        let mut lines = Vec::new();
+        for st in &self.structs {
+            let fields: Vec<String> = st.fields.iter().map(field).collect();
+            lines.push(format!("struct {} {{ {} }}", st.name, fields.join(", ")));
+        }
+        lines.extend(self.fields.iter().map(field));
+        for f in &self.functions {
+            let params: Vec<String> =
+                f.params.iter().map(|p| format!("{}: {}", p.name, self.elem_text(&p.ty))).collect();
+            lines.push(format!("{}: ({}) -> {}", f.name, params.join(", "), self.elem_text(&f.result)));
+        }
+        lines.join("\n")
     }
 
     fn from_decls(decls: Vec<Decl>, custom_types: Vec<CustomType>, matcher: Option<PatternMatcher>) -> Result<Schema> {

@@ -39,4 +39,5 @@ pub use engine::{Compiled, Loaded};
 pub use error::{Code, Error, Result};
 #[cfg(feature = "eval")]
 pub use eval::Outcome;
+pub use expr::check::TreeNode;
 pub use expr::ops::{Fixity, OperatorDef, Preset};

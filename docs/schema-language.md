@@ -48,7 +48,7 @@ age: Int? {min: 13}        # constraint applies only when present
 
 A required field that is missing from a record is rejected in strict decisions mode, or dropped with a warning in loose mode. See [targets.md](targets.md#decision-validation).
 
-On SQL targets an optional field maps naturally to a nullable column, and comparisons against NULL follow SQL's three-valued logic. [SPEC.md §9](../spec/SPEC.md#9-evaluation) gives every target that logic: a comparison with a missing value is unknown, and an expression matches only when it is true. The in-process evaluators do not implement this yet. See [targets.md](targets.md#divergence-from-the-python-evaluator).
+On SQL targets an optional field maps naturally to a nullable column, and comparisons against NULL follow SQL's three-valued logic. [SPEC.md §9](../spec/SPEC.md#9-evaluation) gives every target that logic: a comparison with a missing value is unknown, and an expression matches only when it is true. The Python evaluator does too; the Go and TypeScript evaluators do not yet. See [targets.md](targets.md#divergence-from-the-python-evaluator).
 
 ## Constraints
 
@@ -108,23 +108,23 @@ A declared function is the only way expression text can cause code to run. The d
 
 ## Custom types
 
-A custom type is a name, a base primitive, and a validator. Register it before the first parse. The name is then valid as a field type.
+A custom type is a name, a base primitive, and a validator. Register it before the first parse. The name is then valid as a field type, and the schema is validated once registration closes, so the schema may name the type before it is registered.
 
 ```python
-engine.register_type("ipv4", base="Str", validator=is_valid_ipv4)
+engine.register_type("zipcode", base="Str", validator=is_zipcode)
 ```
 
 ```
-source_ip: ipv4
+billing_zip: zipcode
 ```
 
-Built in: `ipv4`, `ipv6`, `cidr`, `email`, `uuid`, all with base `Str`. The validator runs during record validation ([SPEC.md §8](../spec/SPEC.md#8-records)); the Python host does not run it yet. The base type is what SQL targets use to choose a parameter type, and what operators fall back to when no overload is registered for the custom type itself.
+Built in: `ipv4`, `ipv6`, `cidr`, `email`, `uuid`, all with base `Str`. A built-in name cannot be registered again. The validator runs during record validation ([SPEC.md §8](../spec/SPEC.md#8-records)). The base type is what SQL targets use to choose a parameter type, and what operators fall back to when no overload is registered for the custom type itself.
 
 ## Type enforcement modes
 
-`decisions_mode` on `load_schema()` controls what the Python target does with a non-conforming record: `"strict"` raises `DecisionValidationError`; `"loose"` (default) drops the offending fields, records a warning on the result, and evaluates on the rest. Values are never coerced.
+`decisions_mode` on `load_schema()` controls what the Python target does with a non-conforming record: `"strict"` raises `DecisionValidationError`; `"loose"` (default) makes the offending fields missing, records a warning on the result, and evaluates on the rest. Values are never coerced.
 
-`rules_mode` was designed to control what happens when an expression has a type mismatch. It is accepted and currently has no effect, because mismatches on built-in operators are not detected. See [expression-language.md](expression-language.md#type-checking).
+`rules_mode` was designed to control what happens when an expression has a type mismatch. It is accepted for compatibility and has no effect: a type mismatch always raises `TypeMismatchError`. See [expression-language.md](expression-language.md#type-checking).
 
 ## Export
 

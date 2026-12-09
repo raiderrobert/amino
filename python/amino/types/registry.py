@@ -9,7 +9,7 @@ from amino.errors import SchemaValidationError
 @dataclasses.dataclass
 class TypeDef:
     name: str
-    base: str   # 'Str' | 'Int' | 'Float' | 'Bool'
+    base: str  # 'Str' | 'Int' | 'Float' | 'Bool'
     validator: Callable[[object], bool]
 
 
@@ -49,3 +49,7 @@ class TypeRegistry:
 
     def registered_names(self) -> set[str]:
         return set(self._types)
+
+    def all(self) -> list[TypeDef]:
+        """Every registered type, in registration order."""
+        return list(self._types.values())

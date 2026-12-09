@@ -1,8 +1,9 @@
 """Fixtures for running expressions against real Postgres and ClickHouse.
 
 Both fixtures skip when their database is unreachable, so ``pytest tests``
-stays green on a machine without Docker. Start the databases with
-``scripts/dev-db.sh up`` from the repository root (or ``make db-up`` there).
+stays green on a machine without Docker, unless ``AMINO_REQUIRE_DATABASES``
+is set, as it is in CI. Start the databases with ``scripts/dev-db.sh up``
+from the repository root (or ``just db-up`` there).
 """
 
 import os
@@ -13,6 +14,8 @@ import pytest
 
 PG_DSN = os.environ.get("AMINO_PG_DSN", "postgresql://amino:amino@localhost:55432/amino")
 CH_URL = os.environ.get("AMINO_CH_URL", "http://amino:amino@localhost:18123/amino")
+
+REQUIRE_DATABASES = bool(os.environ.get("AMINO_REQUIRE_DATABASES"))
 
 TABLE = "amino_parity"
 
@@ -47,6 +50,8 @@ def pg_conn() -> Iterator[Any]:
     try:
         conn = psycopg.connect(PG_DSN, connect_timeout=3)
     except Exception as exc:
+        if REQUIRE_DATABASES:
+            raise
         pytest.skip(f"Postgres not reachable at {PG_DSN}: {exc}")
     with conn.transaction(), conn.cursor() as cur:
         cur.execute(f"DROP TABLE IF EXISTS {TABLE}")
@@ -70,6 +75,8 @@ def ch_client() -> Iterator[Any]:
         client = clickhouse_connect.get_client(dsn=CH_URL, connect_timeout=3)
         client.command("SELECT 1")
     except Exception as exc:
+        if REQUIRE_DATABASES:
+            raise
         pytest.skip(f"ClickHouse not reachable at {CH_URL}: {exc}")
     client.command(f"DROP TABLE IF EXISTS {TABLE}")
     client.command(

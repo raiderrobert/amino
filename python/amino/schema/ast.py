@@ -34,6 +34,7 @@ class StructDefinition:
 class FunctionParameter:
     name: str
     type_name: str
+    optional: bool = False
 
 
 @dataclasses.dataclass
@@ -41,6 +42,7 @@ class FunctionDefinition:
     name: str
     parameters: list[FunctionParameter]
     return_type_name: str
+    return_optional: bool = False
 
 
 @dataclasses.dataclass
