@@ -4,29 +4,30 @@
 
 Amino is a small expression language for building features in which users write conditions over a developer's data: rules engines, query languages, targeting, policy, alerting. It is one fixed grammar; its vocabulary comes from a developer-defined schema; it is safe to accept from untrusted users. An expression is parsed and type-checked once, then handed to a target that turns it into something executable: an in-process Python callable, a Postgres predicate, a ClickHouse predicate, or a backend the developer writes. [ADR 005](adr/005-one-language-for-user-written-conditions.md) records why.
 
-The language is defined by [spec/SPEC.md](../spec/SPEC.md), its grammars, and its conformance corpus. The Rust core in `rust/` is the reference implementation: a complete, current implementation that conforms to the spec and has no authority over it ([ADR 007](adr/007-the-specification-is-normative.md), [ADR 008](adr/008-the-rust-core-is-the-reference-implementation.md)). The pipeline below describes the Python host.
+The language is defined by [spec/SPEC.md](../spec/SPEC.md), its grammars, and its conformance corpus. The Rust core in `rust/` is the reference implementation: a complete, current implementation that conforms to the spec and has no authority over it ([ADR 007](adr/007-the-specification-is-normative.md), [ADR 008](adr/008-the-rust-core-is-the-reference-implementation.md)). The pipeline below describes the Python host, which runs the core through its Python binding.
 
 ## Pipeline
 
 ```
-Schema text ──▶ Schema Parser ──▶ SchemaAST ──▶ Schema Validator ──▶ SchemaRegistry
-                (static PEG)                    (refs, cycles,         (lookup, export)
-                                                 duplicates)                 │
-                                                                             │
-   register_type()      ──▶ TypeRegistry      ─┐                             │
-   register_operator()  ──▶ OperatorRegistry  ─┤  frozen at first parse      │
-   add_function()       ──▶ functions dict    ─┘                             │
-                                                                             ▼
-Expression text ──▶ Pratt parser ──▶ typed RuleAST ──▶ Expression
-                    (dynamic op table,                     │
-                     types from schema)                    │
-                                                           ├──▶ TypedCompiler ──▶ CompiledRules ──▶ eval(decisions)
-                                                           │    (Python target)     + DecisionValidator
-                                                           │                        + Matcher ──▶ MatchResult
-                                                           │
-                                                           ├──▶ PostgresBackend   ──▶ Query(sql, params)
-                                                           ├──▶ ClickHouseBackend ──▶ Query(sql, params)
-                                                           └──▶ your SQLBackend   ──▶ Query(sql, params)
+Schema text ──▶ load_schema() ──▶ SchemaAST (parsed by the core; validated when registration closes)
+                     │
+   register_type()      ──▶ TypeRegistry   ─┐
+   register_operator()  ──▶ operator list  ─┤  registration closes at the first parse
+   add_function()       ──▶ functions dict ─┘
+                     │
+                     ▼
+              Rust core engine  (schema validated against the final custom types)
+                     │
+Expression text ──▶ core parser and type checker ──▶ typed RuleAST ──▶ Expression
+                    (operator table derived per engine,                    │
+                     types from the schema)                                │
+                                                                           ├──▶ core evaluator ──▶ CompiledRules ──▶ eval(decisions)
+                                                                           │    (Python target)     records validated by the core
+                                                                           │                        + Matcher ──▶ MatchResult
+                                                                           │
+                                                                           ├──▶ PostgresBackend   ──▶ Query(sql, params)
+                                                                           ├──▶ ClickHouseBackend ──▶ Query(sql, params)
+                                                                           └──▶ your SQLBackend   ──▶ Query(sql, params)
 ```
 
 Everything above the `Expression` line is shared. Everything below it is a target.
@@ -46,11 +47,13 @@ A rule holds the expression fixed and streams records past it. A query holds the
 ## Engine lifecycle
 
 ```
-Construction  │  load_schema() parses and validates the schema, sets modes and operator preset
+Construction  │  load_schema() parses the schema, sets modes and operator preset, and rejects
+              │  a schema no later registration could make valid
               │
 Registration  │  register_type(), register_operator(), add_function()
               │
-  ── Freeze ──┘  First parse(), compile(), or eval() freezes all registries.
+  ── Freeze ──┘  First parse(), compile(), eval(), export_schema(), or freeze() closes
+                 registration and validates the schema against the final custom types.
                  Later registration raises EngineAlreadyFrozenError.
                  Expressions may be parsed and compiled indefinitely after this.
 
@@ -80,17 +83,17 @@ This is [ADR 002](adr/002-dsl-interchange-format-and-multi-language.md). Its con
 ```
 AminoError
 ├── SchemaParseError            syntax error in .amn text
-├── SchemaValidationError       unknown type reference, circular struct, duplicate name
-├── RuleParseError              syntax error or unknown field in an expression
-├── TypeMismatchError           reserved; not currently raised (see expression-language.md)
+├── SchemaValidationError       unknown type reference, circular struct, duplicate name, bad custom type name
+├── RuleParseError              syntax error, unknown name, or limit in an expression
+│   └── TypeMismatchError       type error, or a rule whose type cannot match
 ├── DecisionValidationError     record fails schema or constraints in strict decisions mode
-├── RuleEvaluationError         runtime error inside the Python target
+├── RuleEvaluationError         not raised; an evaluation error is an outcome
 ├── UnsupportedExpressionError  a target cannot render part of an expression
-├── OperatorConflictError       duplicate operator registration
-└── EngineAlreadyFrozenError    registration after first use
+├── OperatorConflictError       operator registration SPEC.md §6.5 forbids
+└── EngineAlreadyFrozenError    registration after registration closed
 ```
 
-Every error carries `message`, and where it applies, `field`, `expected`, and `got`.
+Every error carries `message`, and where it applies, `field`, `expected`, and `got`. Errors from the core also carry `code`, the error code of SPEC.md §11, and `offset`.
 
 ## Package layout
 
@@ -99,28 +102,24 @@ The Python host, under `python/`. Other hosts live beside it, and the Rust refer
 ```
 amino/
 ├── __init__.py            load_schema(), public exports
-├── engine.py              Engine: registries, freeze, parse(), compile(), eval()
+├── _native                the compiled extension, built from rust/amino-py
+├── _core.py               a thin layer over it, shaped like SPEC.md
+├── engine.py              Engine: registration, freeze, parse(), compile(), eval()
 ├── expression.py          Expression: typed AST plus the registries a target needs
-├── errors.py
+├── errors.py              the error classes, and the SPEC.md error code each maps to
 ├── schema/
-│   ├── parser.py          static PEG parser for .amn
+│   ├── parser.py          schema text to SchemaAST, parsed by the core
 │   ├── ast.py
-│   ├── validator.py       references, cycles, duplicates
-│   └── registry.py        field lookup by dotted path, export
+│   └── registry.py        field lookup by dotted path
 ├── rules/
-│   ├── parser.py          Pratt parser; dynamic operator table; types from schema
-│   ├── ast.py             Literal, Variable, UnaryOp, BinaryOp, FunctionCall, RuleAST
-│   └── compiler.py        TypedCompiler: AST to Python closure (Python target)
+│   └── ast.py             Literal, Variable, UnaryOp, BinaryOp, FunctionCall, PresenceTest, RuleAST
 ├── operators/
-│   ├── registry.py        OperatorDef, OperatorRegistry
-│   └── standard.py        'standard' and 'minimal' presets
+│   └── registry.py        OperatorDef, a custom operator registration
 ├── types/
 │   ├── registry.py        TypeRegistry: name to base type plus validator
-│   └── builtin.py         ipv4, ipv6, cidr, email, uuid
+│   └── builtin.py         ipv4, ipv6, cidr, email, uuid, checked by the core
 ├── runtime/               the Python target
-│   ├── compiled_rules.py  CompiledRules
-│   ├── validator.py       DecisionValidator: schema, constraints, custom types
-│   ├── evaluator.py
+│   ├── compiled_rules.py  CompiledRules: records validated once, outcomes from the core
 │   └── matcher.py         all / first / inverse / score
 └── backends/              SQL targets
     ├── base.py            Query, ParamSink, SQLBackend (shared tree walk)

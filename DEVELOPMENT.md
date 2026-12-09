@@ -6,7 +6,7 @@ One repository, one language, several hosts. [ADR 006](docs/adr/006-repository-l
 spec/           the specification: SPEC.md, grammar/ (PEG), and conformance/ (JSON corpus)
 docs/           language-agnostic docs and ADRs; docs/README.md orders them
 rust/           reference implementation (ADR 008): amino-core, its Python and WebAssembly bindings, and their bench
-python/         the Python host, moving onto the Rust core; README, API.md, tests, toolchain
+python/         the Python host, on the Rust core; README, API.md, tests, toolchain
 typescript/     parse, validate, and evaluate for the browser and Node; no SQL targets
 go/             full runtime for services: parse, validate, evaluate, Postgres and ClickHouse targets
 scripts/        shared tooling: check_grammar.py checks the corpus against the grammars; dev-db.sh starts databases
@@ -30,9 +30,9 @@ For Python:
 
 ```bash
 cd python
-uv sync --all-extras
+uv sync --all-extras                     # builds the extension from ../rust/amino-py
 uv run pytest tests                      # unit tests and the conformance corpus
-uv run ruff check && uv run ruff format --check
+uv run ruff check amino tests && uv run ruff format --check amino tests
 uv run ty check amino
 ```
 
@@ -85,7 +85,7 @@ When a host and the spec disagree, the host has a bug or the spec has a gap. Clo
 - Conventional commit messages: `feat:`, `fix:`, `docs:`, `test:`, `chore:`. Prefix host-specific work with the host when it helps: `feat(python):`, `feat(go):`.
 - Every new target goes into a parity suite and runs the eval half of the corpus. A target that can disagree with the others on a supported expression is a defect.
 - A change that affects a guarantee in `docs/security.md` updates the status table there in the same pull request.
-- Python: line length 120, type hints on public signatures. The Python tree predates consistent formatting, so `ruff format --check` fails on files you did not touch; format what you change and leave the rest.
+- Python: line length 120, type hints on public signatures. CI checks `amino/` and `tests/` with ruff and `amino/` with ty; `examples/` predates the current API and is not checked.
 
 ## Releases
 

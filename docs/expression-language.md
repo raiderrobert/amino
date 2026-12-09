@@ -94,7 +94,7 @@ engine.register_operator(
 )
 ```
 
-Exactly one of `symbol` or `keyword`. `kind` is `'infix'` or `'prefix'`. A `'postfix'` kind is accepted by the API but is not implemented; the operator is parsed as infix.
+Exactly one of `symbol` or `keyword`. `kind` is `'infix'` or `'prefix'`. A `'postfix'` kind is accepted by the API but is not implemented; the operator is parsed as infix. An infix operator's associativity is `'left'`, `'right'`, or `'none'`; left out, it is the associativity of the operators already at its binding power, so `'none'` at 40, beside the comparisons. [SPEC.md §6.5](../spec/SPEC.md#65-custom-operators-and-derived-grammars) lists the registrations that conflict.
 
 A custom operator has a Python implementation, so only the Python target can execute it. SQL targets raise `UnsupportedExpressionError` when they encounter one. Other host implementations validate it from its signature alone, which is why `input_types` and `return_type` are required.
 
@@ -102,23 +102,15 @@ A custom operator has a Python implementation, so only the Python target can exe
 
 Parsing resolves every node's type from the schema and annotates the AST. The root's type is the expression's result type: `Bool` for a predicate, `Int` or `Float` for a scoring expression.
 
-[SPEC.md §7](../spec/SPEC.md#7-typing) defines the rules every host must apply. The Go and TypeScript hosts apply most of them. The rest of this section describes the Python host.
+[SPEC.md §7](../spec/SPEC.md#7-typing) defines the rules every host must apply. The Python host applies all of them, since it runs the Rust core; the Go and TypeScript hosts apply most of them. A type error raises `TypeMismatchError`, and an unknown field, function, or operator raises `RuleParseError` with the code `unknown_field`, `unknown_function`, or `unknown_operator`. So `name = 5` on a `Str` field, `score contains 'x'` on an `Int` field, and a call to a function the schema does not declare are all rejected when the expression is parsed.
 
-What the Python parser rejects today:
+An operator token with several definitions, built-in and custom, picks one by the operands' types ([SPEC.md §7.5](../spec/SPEC.md#75-overloads-and-custom-operators)). This is how a domain can give `<` a different implementation for `ipv4` operands.
 
-- A field reference not in the schema.
-- An operator with no registration for the operand types when more than one registration exists for that token. This is how a domain can give `=` a different implementation for `cidr` operands.
-
-What the Python parser does **not** reject today, and should:
-
-- A built-in comparison between mismatched types. `name = 5` on a `Str` field parses, and evaluates false on every target. `score contains 'x'` on an `Int` field parses. This is because built-in operators are registered with wildcard signatures, and a single registration is always accepted regardless of operand types.
-- A function call to a function not declared in the schema. It is given type `Any`. On the Python target it fails at evaluation. On SQL targets it is emitted verbatim, which is a security defect. See [security.md](security.md#implementation-status).
-
-`rules_mode` on `load_schema()` was designed to switch between raising and warning on type mismatches. It is accepted and currently has no effect, because no mismatch is detected. Both gaps are recorded in [ADR 005](adr/005-one-language-for-user-written-conditions.md) and are scheduled ahead of new features.
+`rules_mode` on `load_schema()` was designed to switch between raising and warning on type mismatches. It is accepted for compatibility and has no effect: a type mismatch always raises.
 
 ## Result types
 
-An expression usually has type `Bool`. Expressions of type `Int` or `Float` are valid and are used by the Python target's `score` match mode, where `Bool` results coerce to `1` and `0`. Only a `Bool` expression can match a record; the hosts still treat other values as true or false today. SQL targets accept only `Bool` roots since they produce a `WHERE` predicate.
+An expression usually has type `Bool`. Expressions of type `Int` or `Float` are valid and are used by the Python target's `score` match mode, where a true `Bool` rule adds `1`. Only a `Bool` expression can match a record, so the Python target rejects a rule of another type in every other mode; the Go and TypeScript hosts still treat other values as true or false. SQL targets accept only `Bool` roots since they produce a `WHERE` predicate.
 
 ## Missing values and errors
 
@@ -128,7 +120,7 @@ A comparison with a missing field is neither true nor false but unknown, as in S
 status != 'closed' or status is missing
 ```
 
-When a function fails, the expression's outcome is an error, never a match, and the evaluator reports it. [SPEC.md §9](../spec/SPEC.md#9-evaluation) has the full rules. The hosts do not implement these rules or the presence test yet; the corpus marks each case they fail.
+When a function fails, the expression's outcome is an error, never a match, and the evaluator reports it. [SPEC.md §9](../spec/SPEC.md#9-evaluation) has the full rules. The Python host follows them; the Go and TypeScript hosts do not implement them or the presence test yet, and the corpus marks each case they fail.
 
 ## What is deliberately absent
 

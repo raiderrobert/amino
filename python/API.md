@@ -2,6 +2,10 @@
 
 Everything public is importable from `amino` except the SQL backends, which live under `amino.backends` so that importing `amino` never touches a database driver.
 
+The package runs on the Rust core in [`../rust/amino-core`](../rust/README.md), through a compiled extension, `amino._native`. Parsing, type checking, record validation, and evaluation all happen there, so they follow [SPEC.md](../spec/SPEC.md) exactly as the core does. Rule sets, match modes, and the SQL targets are written in Python.
+
+`amino.LANGUAGE_VERSION` is the language version the package implements, such as `"0.2"`.
+
 ## `load_schema()`
 
 ```python
@@ -9,21 +13,21 @@ engine = amino.load_schema(
     source,                      # str: path to a .amn file, or schema text
     *,
     funcs=None,                  # dict[str, Callable]
-    rules_mode="strict",         # accepted; currently no effect (see below)
+    rules_mode="strict",         # accepted; has no effect
     decisions_mode="loose",      # "strict" | "loose"
     operators="standard",        # "standard" | "minimal" | list[str]
 ) -> Engine
 ```
 
-- `source`: if it names a readable file, the file is parsed; otherwise the string itself is. Raises `SchemaParseError` or `SchemaValidationError`.
-- `funcs`: implementations for functions declared in the schema. Same as calling `add_function()` for each.
-- `rules_mode`: designed to choose between raising and warning on type mismatches in expressions. No mismatch is currently detected for built-in operators, so this has no effect. See [expression-language.md](../docs/expression-language.md#type-checking).
-- `decisions_mode`: `"strict"` raises `DecisionValidationError` on a non-conforming record. `"loose"` drops non-conforming fields, adds a warning to `MatchResult.warnings`, and evaluates on what remains. Python target only.
+- `source`: if it names a readable file, the file is read as UTF-8 and parsed; otherwise the string itself is. Raises `SchemaParseError` at once. Raises `SchemaValidationError` at once for a schema that no later registration could make valid, such as one with a duplicate name; a schema that refers to a type nobody has registered yet is validated when registration closes, since `register_type()` may still add it ([SPEC.md §5.7](../spec/SPEC.md#57-custom-types)).
+- `funcs`: implementations for functions declared in the schema. Same as calling `add_function()` for each. Names the schema does not declare are ignored.
+- `rules_mode`: accepted for compatibility. An expression with a type error always raises `TypeMismatchError`.
+- `decisions_mode`: `"strict"` raises `DecisionValidationError` on a non-conforming record. `"loose"` makes each non-conforming field missing, adds a warning naming its path to `MatchResult.warnings`, and evaluates on what remains ([SPEC.md §8.5](../spec/SPEC.md#85-validation-modes)).
 - `operators`: the operator preset. See [expression-language.md](../docs/expression-language.md#operator-presets).
 
 ## Registration
 
-All registration must happen before the first `parse()`, `compile()`, or `eval()`. After that the engine is frozen and any of these raises `EngineAlreadyFrozenError`.
+Registration closes at the first `parse()`, `compile()`, `eval()`, `export_schema()`, or `freeze()`. After that any of the methods below raises `EngineAlreadyFrozenError`.
 
 ### `add_function()`
 
@@ -31,7 +35,9 @@ All registration must happen before the first `parse()`, `compile()`, or `eval()
 engine.add_function(name: str, fn: Callable) -> None
 ```
 
-Provides the implementation for a function declared in the schema. Runs on the Python target only. SQL targets emit the name and expect the database to define it.
+Provides the implementation for a function declared in the schema. `fn` gets one argument per declared parameter: the value, already converted to the parameter's type, or `None` for an optional parameter whose argument is missing or omitted. A struct arrives as a dict with every field, `None` for a missing one, and a list as a list. It is not called when a required argument is missing; the call is then unknown.
+
+It must return a value of the declared result type, or `None` when the result type is optional. An exception, a value of another type, or `None` for a required result makes the call an evaluation error ([SPEC.md §9.5](../spec/SPEC.md#95-function-calls)). SQL targets emit the name and expect the database to define it.
 
 ### `register_type()`
 
@@ -39,7 +45,9 @@ Provides the implementation for a function declared in the schema. Runs on the P
 engine.register_type(name: str, base: str, validator: Callable[[object], bool]) -> None
 ```
 
-Makes `name` usable as a field type in the schema. `base` is one of `"Str"`, `"Int"`, `"Float"`, `"Bool"` and is what targets use for parameter types and default operator behaviour. `validator` runs during decision validation on the Python target. Registering a name that already exists, including a built-in like `email`, overwrites it.
+Makes `name` usable as a type in the schema and in operator signatures. `base` is one of `"Str"`, `"Int"`, `"Float"`, `"Bool"`. `validator` runs during decision validation on a value of the base type; an exception counts as a rejection.
+
+Raises `SchemaValidationError` for a name that cannot be a custom type: one that is not a name, a reserved word, a primitive or reserved type name, or already a custom type of the engine, including the built-in ones ([SPEC.md §5.7](../spec/SPEC.md#57-custom-types)).
 
 Built-in custom types: `ipv4`, `ipv6`, `cidr`, `email`, `uuid`, all with base `Str`.
 
@@ -48,18 +56,30 @@ Built-in custom types: `ipv4`, `ipv6`, `cidr`, `email`, `uuid`, all with base `S
 ```python
 engine.register_operator(
     *,
-    symbol: str | None = None,       # "|", "~", "->"
+    symbol: str | None = None,       # "|", "~", "^"
     keyword: str | None = None,      # "precedes", "overlaps"
     kind: str = "infix",             # "infix" | "prefix"
     fn: Callable,
     binding_power: int,
-    associativity: str = "left",     # "left" | "right"
-    input_types: tuple[str, ...] = ("*", "*"),
+    associativity: str | None = None,  # "left" | "right" | "none"
+    input_types: tuple[str, ...],    # ("Int", "Int"), ("ipv4", "cidr")
     return_type: str = "Bool",
 ) -> None
 ```
 
-Exactly one of `symbol` or `keyword`. `"postfix"` is accepted but not implemented; it parses as infix. A duplicate token with the same `input_types` raises `OperatorConflictError`; the same token with different `input_types` is an overload and is dispatched by operand type. Custom operators run on the Python target only; SQL targets raise `UnsupportedExpressionError`.
+Exactly one of `symbol` or `keyword`. `"postfix"` is accepted but not implemented; it parses as infix. Without `associativity`, an infix operator takes the associativity of the operators already at its binding power, such as `"none"` at 40 with the comparisons, and is otherwise left-associative.
+
+`input_types` and `return_type` name types as schema text writes them. `input_types` has a default for compatibility, `("*", "*")`, but the `*` wildcard raises `ValueError`; a type the schema does not know raises `AminoError` with code `config` when registration closes. The same token with other input types is an overload, and the type check picks a definition by the operand types as [SPEC.md §7.5](../spec/SPEC.md#75-overloads-and-custom-operators) says. A registration [SPEC.md §6.5](../spec/SPEC.md#65-custom-operators-and-derived-grammars) forbids raises `OperatorConflictError`: a second definition with the same input types, a built-in token with another binding power or associativity, or a binding power another operator uses with another fixity or associativity.
+
+`fn` gets the operand values converted as function arguments are, and must return a value of `return_type`. It is not called when an operand is unknown or an error. Custom operators run on the Python target only; SQL targets raise `UnsupportedExpressionError`.
+
+### `freeze()`
+
+```python
+engine.freeze() -> None
+```
+
+Closes registration and finishes validating the schema against the final set of custom types. Raises `SchemaValidationError` for an invalid schema, and leaves registration open in that case.
 
 ## Parsing
 
@@ -69,7 +89,7 @@ Exactly one of `symbol` or `keyword`. `"postfix"` is accepted but not implemente
 engine.parse(text: str) -> Expression
 ```
 
-Parses and type-checks one expression. Freezes the engine. Raises `RuleParseError` on a syntax error or an unknown field. The returned `Expression` can be given to any target.
+Parses and type-checks one expression. Closes registration. Raises `RuleParseError` for a syntax error, an unknown field, function, or operator, or an expression past the length or depth limit, and `TypeMismatchError`, a subclass, for a type error. The error's `code` says which ([SPEC.md §11](../spec/SPEC.md#11-error-codes)). The returned `Expression` can be given to any target.
 
 ### `Expression`
 
@@ -80,7 +100,7 @@ expr.types         # TypeRegistry
 expr.base_type(type_name: str) -> str   # "email" -> "Str"; primitives return themselves
 ```
 
-Frozen dataclass. Node types are in `amino.rules.ast`: `Literal`, `Variable`, `UnaryOp`, `BinaryOp`, `FunctionCall`. Each carries `type_name`.
+Frozen dataclass. Node types are in `amino.rules.ast`: `Literal`, `Variable`, `UnaryOp`, `BinaryOp`, `FunctionCall`, and `PresenceTest` for `x is missing` and `x is not missing`. Each carries `type_name`, the static type as SPEC.md names it: `Int`, `ipv4`, or `List[Int|Float]` for the list literal `[1, 2.5]`. `UnaryOp.fn` and `BinaryOp.fn` are the implementation of the custom operator the type check selected, or `None` for a built-in operator.
 
 ### `export_schema()`
 
@@ -88,7 +108,7 @@ Frozen dataclass. Node types are in `amino.rules.ast`: `Literal`, `Variable`, `U
 engine.export_schema() -> str
 ```
 
-The schema in `.amn` text. A JSON form that includes operator signatures is planned for client-side validators.
+The schema as `.amn` text that denotes the same schema ([SPEC.md §5.10](../spec/SPEC.md#510-schema-export)): structs, then fields, then functions, one declaration per line. Closes registration.
 
 ## Python target
 
@@ -114,14 +134,30 @@ Rule dict format:
 
 `id` is required and must be unique within the set. `rule` is the expression text. `ordering` is used by `first` mode. Any other keys are kept as metadata.
 
+Only a `Bool` expression can match a record, so a rule of another type raises `TypeMismatchError` ([SPEC.md §9.8](../spec/SPEC.md#98-matching)). In `score` mode a rule may also be `Int` or `Float`, or a custom type based on one, and its value adds to the score.
+
 ### `CompiledRules`
 
 ```python
 compiled.eval(decisions: list[dict]) -> list[MatchResult]
 compiled.eval_single(decision: dict) -> MatchResult
+compiled.outcomes(decisions: list[dict]) -> list[dict[Any, Outcome]]
 ```
 
 Immutable. To change rules, compile again and swap the reference.
+
+`outcomes()` reports each rule's outcome for each decision: one dict per decision, from rule id to `Outcome` ([SPEC.md §9.7](../spec/SPEC.md#97-reporting-outcomes)). In strict decisions mode it raises `DecisionValidationError` as `eval()` does.
+
+### `Outcome`
+
+```python
+outcome.kind      # "value", "unknown", or "error"
+outcome.value     # the value, for "value"
+outcome.code      # "evaluation", for "error"
+outcome.message   # what failed, for "error"
+```
+
+A named tuple. A missing value makes an outcome unknown; a failing function or custom operator makes it an error ([SPEC.md §9](../spec/SPEC.md#9-evaluation)).
 
 ### Match config
 
@@ -132,7 +168,7 @@ Immutable. To change rules, compile again and swap the reference.
 {"mode": "score", "aggregate": "sum", "threshold": 0.7}
 ```
 
-See [targets.md](../docs/targets.md#match-modes).
+A rule matches when its outcome is `True`; unknown and error never match. In `score` mode a `True` adds 1 and an `Int` or `Float` value adds itself. See [targets.md](../docs/targets.md#match-modes).
 
 ### `MatchResult`
 
@@ -159,7 +195,7 @@ backend = PostgresBackend(columns: dict[str, str] | None = None)
 backend.compile(expr: Expression) -> Query
 ```
 
-`columns` maps a field path to a SQL fragment rendered verbatim. Required for nested struct fields. Raises `UnsupportedExpressionError` for anything the backend cannot render.
+`columns` maps a field path to a SQL fragment rendered verbatim. Required for nested struct fields, and for a struct or list field in a presence test. Raises `UnsupportedExpressionError` for anything the backend cannot render: an expression whose type is not `Bool`, a custom operator, a list literal anywhere but the right of `in` or `not in`, or a struct or list field with no mapping. Presence tests render as `IS NULL` and `IS NOT NULL`. Function calls are emitted by name, which [SPEC.md §10.4](../spec/SPEC.md#104-unsupported-constructs) does not allow yet.
 
 ### `Query`
 
@@ -176,16 +212,17 @@ Abstract base. Subclass and implement `quote_ident()`, `new_params()`, `render_i
 
 ## Errors
 
-All subclass `AminoError`, which carries `message`, `field`, `expected`, `got`.
+All subclass `AminoError`, which carries `message`, `field`, `expected`, and `got`, and, for errors from the core, `code`, the error code of [SPEC.md §11](../spec/SPEC.md#11-error-codes), and `offset`, where in the text the error is, counted in characters.
 
 | Error | Raised when |
 |---|---|
-| `SchemaParseError` | `.amn` text has a syntax error |
-| `SchemaValidationError` | unknown type reference, circular struct, duplicate name, bad custom type base |
-| `RuleParseError` | expression has a syntax error or references an unknown field |
-| `TypeMismatchError` | reserved; not currently raised |
-| `DecisionValidationError` | record fails validation in strict decisions mode |
-| `RuleEvaluationError` | runtime failure inside the Python target; usually caught and turned into a false rule |
+| `SchemaParseError` | `.amn` text has a syntax error (`schema_parse`) |
+| `SchemaValidationError` | the schema breaks a rule of SPEC.md §5.8 (`schema_validation`), or `register_type()` is given a name that cannot be a custom type |
+| `RuleParseError` | an expression has a syntax error, names an unknown field, function, or operator, or passes a limit |
+| `TypeMismatchError` | a subclass of `RuleParseError`: an expression has a type error, or a rule's type cannot match (`type_mismatch`) |
+| `DecisionValidationError` | a record fails validation in strict decisions mode (`record_validation`) |
+| `RuleEvaluationError` | not raised: an evaluation error is an outcome, reported by `outcomes()` |
 | `UnsupportedExpressionError` | a target cannot render part of an expression |
-| `OperatorConflictError` | duplicate operator registration |
-| `EngineAlreadyFrozenError` | registration after first use |
+| `OperatorConflictError` | an operator registration SPEC.md §6.5 forbids (`operator_conflict`) |
+| `EngineAlreadyFrozenError` | registration after registration closed |
+| `AminoError` itself | an option or registration the core refuses, such as an unknown operator in a preset list (`config`) |

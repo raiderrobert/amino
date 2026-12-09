@@ -1,6 +1,6 @@
 # amino for Python
 
-The Python host. It conforms to [`../spec/SPEC.md`](../spec/SPEC.md) like every other host and does not decide what the language means ([ADR 007](../docs/adr/007-the-specification-is-normative.md)); where it falls short, the conformance corpus marks the case as an expected failure for Python. The reference implementation is now the Rust core in [`../rust/`](../rust/README.md), and a later change moves this package's internals onto it, keeping its API ([ADR 008](../docs/adr/008-the-rust-core-is-the-reference-implementation.md)).
+The Python host. It runs the Rust core in [`../rust/`](../rust/README.md), the reference implementation, through a compiled extension, so it parses, type-checks, validates records, and evaluates exactly as [`../spec/SPEC.md`](../spec/SPEC.md) says and passes the whole conformance corpus ([ADR 008](../docs/adr/008-the-rust-core-is-the-reference-implementation.md)). Rule sets, match modes, and the Postgres and ClickHouse targets are Python.
 
 ## Install
 
@@ -12,7 +12,7 @@ pip install "amino[postgres] @ git+https://github.com/raiderrobert/amino.git#sub
 pip install "amino[clickhouse] @ git+https://github.com/raiderrobert/amino.git#subdirectory=python"
 ```
 
-Python 3.10 or newer. The database extras are only needed to execute what a SQL target produces; the package imports no driver.
+Python 3.10 or newer. Installing from Git builds the extension, which needs a Rust toolchain, 1.88 or newer. The database extras are only needed to execute what a SQL target produces; the package imports no driver.
 
 ## Use
 
@@ -32,8 +32,9 @@ The full public API is in [API.md](API.md). The language, the targets, and the s
 
 ```
 amino/            the package; docs/architecture.md describes each module
+../rust/amino-py/ the extension's Rust source, built into amino/_native by maturin
 tests/            unit tests and the conformance runner; no external services
-tests/integration/ parity suite against Postgres and ClickHouse; skips when they are down
+tests/integration/ the SQL corpus and parity suite against Postgres and ClickHouse; skips when they are down
 examples/         predate the current API and do not run; being reworked
 ```
 
@@ -42,10 +43,12 @@ examples/         predate the current API and do not run; being reworked
 From this directory:
 
 ```bash
-uv sync --all-extras
+uv sync --all-extras                     # builds the extension; needs Rust
 uv run pytest tests                      # includes spec/conformance via test_conformance.py
-uv run ruff check && uv run ruff format --check
+uv run ruff check amino tests && uv run ruff format --check amino tests
 uv run ty check amino
 ```
+
+`uv sync` and `uv run` rebuild the extension when the Rust source in `../rust/amino-core` or `../rust/amino-py` changes. On a Mac whose default rustup toolchain is x86_64, set `RUSTUP_TOOLCHAIN=stable-aarch64-apple-darwin` so the extension matches the interpreter.
 
 Or `just test`, `just tidy`, `just test-integration` here, or from the repository root, which delegates here. The integration suite needs the databases from `../scripts/dev-db.sh up` (or `just db-up`).

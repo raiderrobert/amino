@@ -59,7 +59,7 @@ Each file is self-contained, so a host can run one file in isolation.
 - `operators`, if present at file level, is a preset name (`standard` or `minimal`), a list of built-in operator tokens, or an object with a `preset` and a list of `custom` operator definitions (SPEC.md §6.4, §6.5). Default `standard`. A custom definition has the properties of SPEC.md §6.5; `associativity` is omitted for a prefix operator. Parse cases never evaluate a custom operator, so a runner registers it with a placeholder implementation. The grammar check builds the derived grammar of every file with custom operators.
 - `expect` is `accept` or `reject`.
 - `type` on an accept is the result type (SPEC.md §7.6).
-- `error` on a reject is an expression error code from SPEC.md §11. The Python host's errors have no code yet, so its runner maps each code to an error class; that mapping is a stopgap, not a conforming way to report errors.
+- `error` on a reject is an expression error code from SPEC.md §11.
 - `expression_text` replaces `expression` for text that JSON cannot carry, such as an unpaired surrogate or bytes that are not UTF-8. It has a `utf16` form, a list of UTF-16 code units, and a `utf8` form, the bytes as a hexadecimal string, which may be invalid UTF-8. A host whose strings are UTF-16 or code points (TypeScript, Python) builds the text from `utf16`; a host whose strings are bytes (Go, Rust) builds it from `utf8`. A case without the form a host needs does not apply to that host. These cases live in `parse/non-scalar.json`, so every other file loads with any standard JSON library.
 - `expression` may be a macro, for inputs too long to write out. The host expands it before parsing:
   - `@deep:N` is `N` opening parentheses, `score > 1`, and `N` closing parentheses. Its nesting depth is `N` (SPEC.md §6.6). `@deep:N:TEXT` puts `TEXT` in place of `score > 1`.
@@ -87,7 +87,7 @@ Each file is self-contained, so a host can run one file in isolation.
 ```
 
 - Every record has an integer `id`.
-- `matches` is the sorted list of ids whose outcome is true (SPEC.md §9.8). `unknown` and `error`, when present, list the ids whose outcome is unknown or error; every other id's outcome is false. Every host checks `matches`. A host that reports outcomes (SPEC.md §9.7) also checks `unknown` and `error`; the Rust core does.
+- `matches` is the sorted list of ids whose outcome is true (SPEC.md §9.8). `unknown` and `error`, when present, list the ids whose outcome is unknown or error; every other id's outcome is false. Every host checks `matches`. A host that reports outcomes (SPEC.md §9.7) also checks `unknown` and `error`; the Rust core and the Python host do.
 - `reject`, instead of the outcome lists, means that asking whether the expression matches must be rejected with that code (SPEC.md §9.8).
 - `sql: "unsupported"` means a SQL target must refuse to compile the expression (SPEC.md §10.4, §10.5). In a corpus run each leaf field path of primitive or custom type maps to a column named with its segments joined by `_`, struct and list fields have no column of their own, and no function is configured for SQL. A SQL target also refuses every `reject` case.
 - `functions` maps schema-declared functions to corpus test functions, which every runner implements:
