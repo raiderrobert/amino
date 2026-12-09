@@ -8,7 +8,8 @@ version = "0.1.0"
 description = "A small expression language for building rules engines, query languages, and other features where users write conditions over your data"
 authors = [{name = "Robert Roskam", email = "raiderrobert@gmail.com"}]
 readme = "README.md"
-license = {text = "MIT"}
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 
 [project.optional-dependencies]
