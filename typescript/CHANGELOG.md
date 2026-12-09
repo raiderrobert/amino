@@ -37,7 +37,7 @@ A function is no longer called when a required argument is missing; the call is 
 
 ### Evaluation errors are reported
 
-A function or custom operator that throws still makes the rule not match. The new `CompiledRules.outcomes()` reports it as `{ kind: "error", code: "evaluation", message }`, beside values and `{ kind: "unknown" }`.
+A function or custom operator that throws still makes the rule not match. The new `CompiledRules.outcomes()` reports it as `{ kind: "error", code: "evaluation", message }`, beside values and `{ kind: "unknown" }`. Whatever a callback throws, even a value that cannot be turned into text, is reported this way, and the engine keeps working.
 
 ### Match modes
 
@@ -56,7 +56,7 @@ A function or custom operator that throws still makes the rule not match. The ne
 
 ### Options
 
-- `customOperators[].inputTypes` must name types as schema text writes them, such as `["Int", "Int"]` or `["ipv4", "cidr"]`. Leaving it out, or using `"*"`, throws `config`; the type check picks among the definitions of a token by operand type (SPEC.md §7.5).
+- `customOperators[].inputTypes` must name types as schema text writes them, such as `["Int", "Int"]` or `["ipv4", "cidr"]`. Leaving it out, or using `"*"`, throws `config`; the type check picks among the definitions of a token by operand type (SPEC.md §7.5). A `kind` other than `infix` or `prefix`, or an `associativity` other than `left`, `right`, or `none`, throws `config` too.
 - Associativity is respected, and `"none"` is accepted. Without `associativity`, an infix operator takes the associativity of the operators already at its binding power, so an operator at 40 is non-associative like the comparisons and `a near b near c` is a syntax error; before, every operator was left-associative unless it said otherwise.
 - A registration SPEC.md §6.5 forbids throws `operator_conflict`, for example a built-in token such as `=` with another binding power. Registering `=` at binding power 40 with named input types is now an overload rather than a conflict.
 - `types` can no longer replace a built-in custom type such as `email`; that throws `config`. Use a new name.
@@ -66,7 +66,9 @@ A function or custom operator that throws still makes the rule not match. The ne
 ### The schema and the expression tree
 
 - `exportSchema()` and `Schema.export()` write constraints in the order the schema wrote them, and put spaces inside struct braces: `struct A { b: Str }` and `x: Int {min: 0, max: 5}`, where the old text was `struct A {b: Str}` and `x: Int {max: 5, min: 0}`. Both denote the same schema.
-- `FunctionDef` gains `returnOptional`, and `MatchResult` gains `diagnostics`; both are optional in the types, so existing literals still type-check. `new Schema()`, `Schema.validate(customTypes)`, and `new Expression(root, schema, types)` work as before, and `export()` writes what the schema's arrays hold, including constraint lists changed in place. `new CompiledRules(engine, rules, config)` still takes rules written as functions, `{ id, fn, meta }`: `fn` gets the validated record, without the fields loose mode made missing, and the engine's functions, and its value is read like an expression's, so it matches only when it is `true`. `Schema.validate()` checks names, references, and cycles, as it did; `loadSchema()` checks the rest of SPEC.md §5.8.
+- `Schema.export()` writes text that reads back as the same schema. A constraint value the parser read is written as it was read, so a float stays a float after other values in its list change. A new number is written as a float in a `Float` field and exactly elsewhere, so `2 ** 60` is `1152921504606846976`, not `1152921504606847000`. Anything schema text cannot say, such as a string with a quote or a line break, a name with a space, or `NaN`, throws `schema_validation` instead of being written as text that means something else.
+- `Engine.exportSchema()` writes the schema the engine was built with. Editing `engine.schema` used to change both the export and what the engine checked; the engine cannot change now, so the export no longer follows the edits either.
+- `FunctionDef` gains `returnOptional`, and `MatchResult` gains `diagnostics`; both are optional in the types, so existing literals still type-check. `new Schema()`, `Schema.validate(customTypes)`, and `new Expression(root, schema, types)` work as before, and `export()` writes what the schema's arrays hold, including constraint lists changed in place. `new CompiledRules(engine, rules, config)` still takes rules written as functions, `{ id, fn, meta }`: `fn` gets the record as the core validated it and the engine's functions, and its value is read like an expression's, so it matches only when it is `true`. The record's declared fields are copies, read once and frozen, so a getter cannot hand `fn` a value validation never saw and one rule cannot change what the next one sees; loose mode leaves out the fields it made missing, and undeclared fields are passed as they are. `Schema.validate()` checks names, references, and cycles, as it did; `loadSchema()` checks the rest of SPEC.md §5.8.
 - A `schema_validation` error from `loadSchema()` no longer names the field: `AminoError.field` is `undefined`, and the message names only the problem, such as `unknown type Unknown`. `Schema.validate()` and strict record validation still set `field`.
 - Schema text with an unpaired surrogate throws `schema_parse`, as SPEC.md §4.1 says.
 - A list literal's `type` is its static type, such as `List[Str|Str]` for `['a', 'b']`, not `List`.
