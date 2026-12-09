@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::error::{Code, Error, Result};
-use crate::expr::check::{Checker, CustomSignature};
+use crate::expr::check::{Checker, CustomSignature, TreeNode, tree_nodes};
 use crate::expr::ops::{OperatorDef, OperatorSet, Preset, check_registration, operator_set};
 use crate::expr::parse::{Node, parse_expression};
 use crate::schema::{Schema, check_custom_type_name};
@@ -258,6 +258,18 @@ impl Engine {
             customs: &inner.signatures,
             selections: Default::default(),
         }
+    }
+
+    /// Parses and type-checks expression text, then lists the checked tree in post-order with each node's static
+    /// type and selected operator definition (see [`TreeNode`]). Returns the nodes and the result type name. Hosts
+    /// that compile expressions themselves, such as SQL targets, read this tree.
+    pub fn tree(&self, text: &str) -> Result<(Vec<TreeNode>, String)> {
+        let inner = &*self.0;
+        let node = parse_expression(text, &inner.ops, inner.max_length, inner.max_depth)?;
+        let checker = self.checker();
+        let ty = checker.check(&node)?;
+        let nodes = tree_nodes(&inner.schema, &inner.ops, &inner.signatures, &node, &checker.selections.take());
+        Ok((nodes, inner.schema.type_name(&ty)))
     }
 
     /// Parses and type-checks expression text, reporting errors in the order of SPEC.md §7.7.

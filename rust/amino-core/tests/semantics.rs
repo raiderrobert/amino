@@ -409,3 +409,83 @@ fn float_zero_is_positive_zero() {
         }
     }
 }
+
+#[test]
+fn the_checked_tree_is_listed_in_post_order() {
+    use amino_core::TreeNode as T;
+    let engine = Engine::builder("a: Int\nb: Bool?\nf: (x: Int) -> Int")
+        .operator(op("^", Fixity::InfixRight, 70, &["Int", "Int"], "Int"))
+        .unwrap()
+        .build()
+        .unwrap();
+    let (nodes, ty) = engine.tree("not (a = 1 or b) and f(a ^ a ^ 2) in [1, 2.5] and (b) is not missing").unwrap();
+    assert_eq!(ty, "Bool");
+    let shape: Vec<String> = nodes
+        .iter()
+        .map(|n| match n {
+            T::Literal { value, type_name } => format!("{value}:{type_name}"),
+            T::Field { path, type_name } => format!("{path}:{type_name}"),
+            T::Call { name, args, type_name } => format!("{name}/{args}:{type_name}"),
+            T::Prefix { token, custom, .. } => format!("pre {token} {custom:?}"),
+            T::Infix { token, custom, type_name } => format!("{token} {custom:?}:{type_name}"),
+            T::Presence { negated } => format!("presence {negated}"),
+        })
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            "a:Int",
+            "1:Int",
+            "= None:Bool",
+            "b:Bool",
+            "or None:Bool",
+            "pre not None",
+            "a:Int",
+            "a:Int",
+            "2:Int",
+            "^ Some(0):Int",
+            "^ Some(0):Int",
+            "f/1:Int",
+            "[1, 2.5]:List[Int|Float]",
+            "in None:Bool",
+            "and None:Bool",
+            "b:Bool",
+            "presence true",
+            "and None:Bool",
+        ]
+    );
+    assert_eq!(engine.tree("a >").unwrap_err().code, Code::Syntax);
+}
+
+#[test]
+fn schema_export_denotes_the_same_schema() {
+    let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/conformance");
+    let mut schemas = Vec::new();
+    for kind in ["schema", "parse", "eval"] {
+        for entry in std::fs::read_dir(corpus.join(kind)).unwrap() {
+            let doc: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(entry.unwrap().path()).unwrap()).unwrap();
+            if let Some(s) = doc.get("schema").and_then(|s| s.as_str()) {
+                schemas.push(s.to_owned());
+            }
+            for case in doc["cases"].as_array().unwrap() {
+                if case["expect"] == "accept"
+                    && let Some(s) = case.get("schema").and_then(|s| s.as_str())
+                {
+                    schemas.push(s.to_owned());
+                }
+            }
+        }
+    }
+    schemas.push("struct P { x: Int {min: -1, max: 2.5}, tags: List[Str?|Int] {maxItems: 3, unique: true} }\np: P?\ncode: Str {pattern: '[A-Z]{2}', oneOf: ['AB', 'CD']}\nratio: Float {const: 0.000001}\nflag: Bool {const: false}\nf: (a: Int, b: P?) -> List[Int]?".into());
+    let mut checked = 0;
+    for text in &schemas {
+        let Ok(engine) = Engine::new(text) else { continue };
+        let exported = engine.schema().export();
+        assert!(amino_core::schema::parse::matches_grammar(&exported), "{exported}");
+        let again = Engine::new(&exported).unwrap_or_else(|e| panic!("{exported}\n{e}"));
+        assert_eq!(again.schema().export(), exported);
+        checked += 1;
+    }
+    assert!(checked > 50, "{checked}");
+}

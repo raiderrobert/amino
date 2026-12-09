@@ -194,6 +194,16 @@ impl Schema {
 
     /// The value of `v` as type `ty` when it conforms (SPEC.md §8.2), constraints of nested struct fields included.
     pub fn conform(&self, v: &Json, ty: &Ty) -> Option<Value> {
+        self.conform_with(v, ty, true)
+    }
+
+    /// The value of `v` as type `ty` when it conforms to the type alone, without the constraints of nested struct
+    /// fields: how SPEC.md §9.5 checks a function's result.
+    pub fn conform_unconstrained(&self, v: &Json, ty: &Ty) -> Option<Value> {
+        self.conform_with(v, ty, false)
+    }
+
+    fn conform_with(&self, v: &Json, ty: &Ty, constraints: bool) -> Option<Value> {
         match ty {
             Ty::Prim(p) => conform_prim(v, *p),
             Ty::Custom(i) => {
@@ -205,7 +215,7 @@ impl Schema {
                 Json::Array(items) => {
                     let mut out = Vec::with_capacity(items.len());
                     for item in items {
-                        out.push(self.conform_elem(item, elems)?);
+                        out.push(self.conform_elem(item, elems, constraints)?);
                     }
                     Some(Value::List(out))
                 }
@@ -219,8 +229,8 @@ impl Schema {
                             None | Some(Json::Null) if f.ty.optional => out.push(None),
                             None | Some(Json::Null) => return None,
                             Some(fv) => {
-                                let val = self.conform(fv, &f.ty.ty)?;
-                                if !self.constraints_hold(&val, &f.constraints) {
+                                let val = self.conform_with(fv, &f.ty.ty, constraints)?;
+                                if constraints && !self.constraints_hold(&val, &f.constraints) {
                                     return None;
                                 }
                                 out.push(Some(val));
@@ -236,11 +246,11 @@ impl Schema {
 
     /// One list element: its value under the first element type it conforms to, in the order written; null
     /// conforms only to an optional element type (SPEC.md §8.2).
-    fn conform_elem(&self, item: &Json, elems: &[Elem]) -> Option<Option<Value>> {
+    fn conform_elem(&self, item: &Json, elems: &[Elem], constraints: bool) -> Option<Option<Value>> {
         if matches!(item, Json::Null) {
             return elems.iter().any(|e| e.optional).then_some(None);
         }
-        elems.iter().find_map(|e| self.conform(item, &e.ty)).map(Some)
+        elems.iter().find_map(|e| self.conform_with(item, &e.ty, constraints)).map(Some)
     }
 
     /// Whether every constraint holds for a present value (SPEC.md §8.3).
