@@ -6,7 +6,9 @@
 
 use crate::record::{Json, Number};
 
-/// The deepest nesting of arrays and objects a record may have; deeper input is rejected rather than risk the stack.
+/// The deepest nesting of arrays and objects read into values. A value nested deeper is read as [`Json::Opaque`],
+/// which conforms to no type and is ignored in an undeclared field (SPEC.md §8.1), rather than risk the stack; it is
+/// checked only for balanced brackets and well-formed strings.
 pub const MAX_JSON_DEPTH: usize = 128;
 
 /// Parses JSON text into a [`Json`] value.
@@ -62,13 +64,37 @@ impl P<'_> {
     }
 
     fn nested(&mut self, f: fn(&mut Self) -> Result<Json, String>) -> Result<Json, String> {
-        self.depth += 1;
-        if self.depth > MAX_JSON_DEPTH {
-            return Err(self.error("nested too deeply"));
+        if self.depth >= MAX_JSON_DEPTH {
+            return self.skip();
         }
+        self.depth += 1;
         let v = f(self);
         self.depth -= 1;
         v
+    }
+
+    /// Skips an array or object without recursing, and reads it as [`Json::Opaque`].
+    fn skip(&mut self) -> Result<Json, String> {
+        let mut depth = 0usize;
+        while let Some(&c) = self.b.get(self.pos) {
+            match c {
+                b'"' => {
+                    self.string()?;
+                    continue;
+                }
+                b'[' | b'{' => depth += 1,
+                b']' | b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        self.pos += 1;
+                        return Ok(Json::Opaque);
+                    }
+                }
+                _ => {}
+            }
+            self.pos += 1;
+        }
+        Err(self.error("unterminated array or object"))
     }
 
     fn array(&mut self) -> Result<Json, String> {
@@ -264,6 +290,15 @@ mod tests {
             assert!(parse(bad).is_err(), "{bad:?} should be rejected");
         }
         assert!(parse(&"[".repeat(200)).is_err());
+        let deep = format!(r#"{{"a": 1, "junk": {}"x]"{}}}"#, "[".repeat(200), "]".repeat(200));
+        let Json::Object(entries) = parse(&deep).unwrap() else { panic!() };
+        assert_eq!(entries[1].0, "junk");
+        let mut v = &entries[1].1;
+        for _ in 0..127 {
+            let Json::Array(items) = v else { panic!() };
+            v = &items[0];
+        }
+        assert_eq!(v, &Json::Opaque);
         let Json::Number(zero) = parse("0e99999999999999999999").unwrap() else { panic!() };
         assert_eq!(zero.exact, Some(0));
     }
