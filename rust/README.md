@@ -8,9 +8,9 @@ The reference implementation of [`../spec/SPEC.md`](../spec/SPEC.md) ([ADR 008](
 
   | Build | Package entry point | Evaluates | `pattern` matcher | gzip, with the package's JavaScript | For |
   |---|---|---|---|---|---|
-  | `validator` | `@raiderrobert/amino/validator` | no | none needed | 43.5 KB | the browser composer |
-  | `browser` | `@raiderrobert/amino/browser` | yes | the browser's `RegExp`, which backtracks | 93.6 KB | evaluating in the browser, in a Web Worker for records the user did not write; never on a server |
-  | `full` | `@raiderrobert/amino` | yes | the `regex` crate, linear time | 198.2 KB | Node services |
+  | `validator` | `@raiderrobert/amino/validator` | no | none needed | 43.8 KB | the browser composer |
+  | `browser` | `@raiderrobert/amino/browser` | yes | the browser's `RegExp`, which backtracks | 94.9 KB | evaluating in the browser, in a Web Worker for records the user did not write; never on a server |
+  | `full` | `@raiderrobert/amino` | yes | the `regex` crate, linear time | 199.5 KB | Node services |
 
   The WebAssembly builds refuse a configured maximum depth above 250, since the JavaScript engine's call stack, not the core, bounds their recursion (ADR 008).
 

@@ -2,25 +2,34 @@
 
 Parse, type-check, and evaluate amino expressions in the browser or in Node. The package runs the Rust core in [`../rust/`](../rust/README.md), the reference implementation, compiled to WebAssembly, so it follows [`../spec/SPEC.md`](../spec/SPEC.md) exactly and passes every case in [`../spec/conformance/`](../spec/conformance/README.md) that applies to it. Upgrading from the pure-TypeScript version? [CHANGELOG.md](CHANGELOG.md) lists every change you can notice and what to do about each.
 
-Not published yet. Install from the repository:
+Not published yet. The WebAssembly modules are built, not committed, so installing straight from Git does not work. Build the package from a full checkout, pack it, and install the tarball:
 
 ```bash
-pnpm add github:raiderrobert/amino#path:typescript
+cd rust && just build-wasm              # needs the toolchain ../rust/README.md lists
+cd ../typescript && pnpm pack           # writes raiderrobert-amino-0.1.0.tgz; refuses to pack an unbuilt package
+cd /your/app && npm install /path/to/raiderrobert-amino-0.1.0.tgz
 ```
 
-Building it from the repository needs the Rust toolchain pinned in `../rust/justfile`, because the WebAssembly modules are built, not committed.
+CI installs that tarball into a fresh project and loads each entry point on Node 20, 22, 24, and 26, and through esbuild and Vite bundles.
 
 ## Three entry points
 
 | Import | Does | gzip, WebAssembly and JavaScript | For |
 |---|---|---|---|
-| `@raiderrobert/amino` | validates and evaluates; matches `pattern` constraints in linear time with the `regex` crate | 198.2 KB | Node services, and the default |
-| `@raiderrobert/amino/validator` | validates only | 43.5 KB | a browser that checks expressions as the user types |
-| `@raiderrobert/amino/browser` | validates and evaluates; matches `pattern` constraints with the browser's `RegExp` | 93.6 KB | evaluating in a browser |
+| `@raiderrobert/amino` | validates and evaluates; matches `pattern` constraints in linear time with the `regex` crate | 199.5 KB | Node services, and the default |
+| `@raiderrobert/amino/validator` | validates only | 43.8 KB | a browser that checks expressions as the user types |
+| `@raiderrobert/amino/browser` | validates and evaluates; matches `pattern` constraints with the browser's `RegExp` | 94.9 KB | evaluating in a browser |
 
 **The `browser` entry point must not evaluate untrusted records on a server.** `RegExp` backtracks, so a crafted value can take exponential time against a pattern such as `(a|a)*b`, and the match runs on the caller's thread. In a browser, evaluate records the user did not write in a Web Worker you can terminate ([ADR 008](../docs/adr/008-the-rust-core-is-the-reference-implementation.md)).
 
-In Node each entry point loads its WebAssembly module synchronously, from the file beside it. Elsewhere it loads the module with top-level `await`, from `new URL("…_bg.wasm", import.meta.url)`, before the import finishes, so the API stays synchronous. Vite, webpack 5, esbuild, and browsers' native modules handle that; the `.wasm` file has to be served as an asset.
+In Node each entry point loads its WebAssembly module synchronously, from the file beside it. Elsewhere it loads the module with top-level `await`, from `new URL("amino_<build>_bg.wasm", import.meta.url)`, before the import finishes, so the API stays synchronous. Each build's module has its own file name: `amino_full_bg.wasm`, `amino_browser_bg.wasm`, and `amino_validator_bg.wasm`, in `wasm/<build>/`.
+
+How that reaches a browser depends on the bundler. CI checks the Vite and esbuild setups below, by building a bundle and loading it:
+
+- **Vite**: set `build.target` to `"es2022"` or later, for top-level `await`. Vite copies each module as an asset. In development, add `optimizeDeps: { exclude: ["@raiderrobert/amino"] }` so its dependency prebundler leaves the package and its module URLs alone.
+- **esbuild**: use `format: "esm"` and `target: "es2022"` or later. esbuild leaves the module URLs as they are, so copy the `.wasm` file of each entry point you import from `node_modules/@raiderrobert/amino/wasm/<build>/` to the directory the bundle is served from.
+
+Other bundlers, and native modules served as files, need the same thing: top-level `await`, and each `.wasm` file where its URL points. Neither webpack nor a real browser is tested yet.
 
 ## Validating in the browser
 

@@ -7,9 +7,9 @@ The package now parses, type-checks, validates records, and evaluates with the R
 ### Installing and loading
 
 - The package ships three WebAssembly modules in `wasm/`, and three entry points: `@raiderrobert/amino`, the default, which validates and evaluates and matches `pattern` constraints in linear time; `@raiderrobert/amino/validator`, which only validates and is the smallest; and `@raiderrobert/amino/browser`, which evaluates with the browser's `RegExp` and must not evaluate untrusted records on a server ([ADR 008](../docs/adr/008-the-rust-core-is-the-reference-implementation.md)). See the README for sizes.
-- In Node each entry point loads its module synchronously, so `import` works as before. Elsewhere it loads the module with top-level `await` from `new URL("…_bg.wasm", import.meta.url)`, which Vite, webpack 5, esbuild, and browsers handle; a bundler has to copy the `.wasm` file as an asset.
-- Node 20 or newer. Building the package from the repository needs the Rust toolchain pinned in `rust/justfile`; installing it from a packed tarball does not.
-- An `Engine`, `CompiledRules`, or their records hold WebAssembly memory. The garbage collector frees it, but slowly; call the new `free()` to free it at once, for example when compiling rules per request. Callbacks that refer back to their engine do not keep it alive.
+- In Node each entry point loads its module synchronously, so `import` works as before. Elsewhere it loads the module with top-level `await` from `new URL("amino_<build>_bg.wasm", import.meta.url)`. The README says what Vite and esbuild need; other bundlers need top-level `await` and each `.wasm` file where its URL points.
+- Node 20 or newer. `pnpm add github:…#path:typescript` no longer works, because the WebAssembly modules are built, not committed: build the package from a full checkout with the Rust toolchain pinned in `rust/justfile`, pack it, and install the tarball. `pnpm pack` refuses to pack an unbuilt package, and the package is marked private until it is published.
+- An `Engine`, `CompiledRules`, or their records hold WebAssembly memory. The garbage collector frees it, but slowly; call the new `free()` to free it at once, for example when compiling rules per request. Freeing twice does nothing, and an engine or rule set used after it is freed, or rules whose engine is freed, throw `config`. Callbacks that refer back to their engine do not keep it alive.
 
 ### Expressions are checked as the spec says
 
@@ -25,7 +25,7 @@ The package now parses, type-checks, validates records, and evaluates with the R
 | a control character or an unpaired surrogate in a string literal | accepted | `syntax` |
 | past `maxLength` | `syntax` | `length_exceeded` |
 
-`maxLength` now counts octets of UTF-8, not UTF-16 code units, and `maxDepth` counts nesting as SPEC.md §6.6 defines it, so `(((a > 1)))` is depth 3 and passes `maxDepth: 3`, where it failed before. `maxDepth` can be at most 250 in these builds.
+`maxLength` now counts octets of UTF-8, not UTF-16 code units, and `maxDepth` counts nesting as SPEC.md §6.6 defines it, so `(((a > 1)))` is depth 3 and passes `maxDepth: 3`, where it failed before. Both must be positive integers; `maxDepth` can be at most 250 in these builds and `maxLength` at most 1,000,000, and anything else throws `config`.
 
 Every `AminoError` now has `offset`, where in the text the error is, counted in Unicode scalar values, and `detail`, the message without the code in front. `message` keeps its `code: …` form.
 
@@ -51,6 +51,7 @@ A function or custom operator that throws still makes the rule not match. The ne
 - Numbers keep their exact values: an integer outside JavaScript's safe range, such as `2 ** 60`, a `bigint`, and a value from `JSON.rawJSON` reach the core as the exact integer. A `bigint` used to be rejected. `Infinity` does not conform to `Float`.
 - Strings compare by code point, as SPEC.md §9.4 says, not by UTF-16 code unit, so text outside the Basic Multilingual Plane orders differently.
 - Keys the schema does not declare are ignored, whatever their values, including values with no JSON form such as a cycle.
+- Records are read the same way on every Node version: each object's own enumerable properties, never its `toJSON` method, so a `Date` in a `Str` field does not conform. `undefined` makes a field missing; a function or a symbol in a declared field is present and does not conform. Every array position is read, and a hole is `null`.
 - `MatchResult.warnings` is still a list of strings, with new wording: one warning per field path loose mode made missing, such as `Field 'score' is missing or does not conform to the schema, so it is treated as missing`. The new `MatchResult.diagnostics` gives the same warnings as `{ code: "record_validation", field, message }`.
 
 ### Options
@@ -59,13 +60,15 @@ A function or custom operator that throws still makes the rule not match. The ne
 - Associativity is respected, and `"none"` is accepted. Without `associativity`, an infix operator takes the associativity of the operators already at its binding power, so an operator at 40 is non-associative like the comparisons and `a near b near c` is a syntax error; before, every operator was left-associative unless it said otherwise.
 - A registration SPEC.md §6.5 forbids throws `operator_conflict`, for example a built-in token such as `=` with another binding power. Registering `=` at binding power 40 with named input types is now an overload rather than a conflict.
 - `types` can no longer replace a built-in custom type such as `email`; that throws `config`. Use a new name.
-- An unknown token in an `operators` list, such as `["=", "bogus"]`, throws `config`; it was ignored before.
+- An unknown token in an `operators` list, such as `["=", "bogus"]` or `["standard"]`, throws `config`; it was ignored before. An empty list enables only `and`, `or`, and `not`.
 - `functions` entries the schema does not declare are ignored, as before.
 
 ### The schema and the expression tree
 
 - `exportSchema()` and `Schema.export()` write constraints in the order the schema wrote them, and put spaces inside struct braces: `struct A { b: Str }` and `x: Int {min: 0, max: 5}`, where the old text was `struct A {b: Str}` and `x: Int {max: 5, min: 0}`. Both denote the same schema.
-- `Schema.validate()` is gone; `loadSchema()` validates. `FunctionDef` gains `returnOptional`.
+- `FunctionDef` gains `returnOptional`, and `MatchResult` gains `diagnostics`; both are optional in the types, so existing literals still type-check. `new Schema()`, `Schema.validate(customTypes)`, `new CompiledRules(engine, [], config)`, and `new Expression(root, schema, types)` work as before, and `export()` writes what the schema's arrays hold. `Schema.validate()` checks names, references, and cycles, as it did; `loadSchema()` checks the rest of SPEC.md §5.8.
+- A `schema_validation` error from `loadSchema()` no longer names the field in `AminoError.field`; its message does. `Schema.validate()` and strict record validation still set `field`.
+- Schema text with an unpaired surrogate throws `schema_parse`, as SPEC.md §4.1 says.
 - A list literal's `type` is its static type, such as `List[Str|Str]` for `['a', 'b']`, not `List`.
 - A literal integer outside the safe range is a `bigint`, not a rounded number.
 - `def.fn` on a `Unary` or `Binary` node is `undefined` for a built-in operator, which had a JavaScript implementation before. The new `def.custom` says which kind it is, and `def.associativity` can be `"none"`.
