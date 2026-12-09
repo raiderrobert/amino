@@ -90,10 +90,11 @@ AminoError
 ├── RuleEvaluationError         not raised; an evaluation error is an outcome
 ├── UnsupportedExpressionError  a target cannot render part of an expression
 ├── OperatorConflictError       operator registration SPEC.md §6.5 forbids
+├── ConfigError                 an option or registration the core refuses; also a ValueError
 └── EngineAlreadyFrozenError    registration after registration closed
 ```
 
-Every error carries `message`, and where it applies, `field`, `expected`, and `got`. Errors from the core also carry `code`, the error code of SPEC.md §11, and `offset`.
+Every error carries `message`, and where it applies, `field`, `expected`, and `got`, with `code`, the error code of SPEC.md §11, and `offset`.
 
 ## Package layout
 

@@ -26,7 +26,7 @@ engine.eval(
 ).matched   # ['decline']
 ```
 
-The full public API is in [API.md](API.md). The language, the targets, and the security model are documented for all hosts in [`../docs/`](../docs/README.md).
+The full public API is in [API.md](API.md). Upgrading from the pure-Python version? [CHANGELOG.md](CHANGELOG.md) lists every change you can notice and what to do about each. The language, the targets, and the security model are documented for all hosts in [`../docs/`](../docs/README.md).
 
 ## Layout
 

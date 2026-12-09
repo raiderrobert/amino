@@ -66,8 +66,8 @@ In `score` mode, a true `Bool` rule adds 1 and an `Int` or `Float` rule adds its
 
 Before evaluation, each decision is checked against the schema: required fields present, types correct, constraints satisfied, custom type validators pass. Behaviour depends on `decisions_mode` set at `load_schema()`:
 
-- `'loose'` (default): each non-conforming field is made missing and a warning naming its path is added to `result.warnings`. Evaluation proceeds on what remains.
-- `'strict'`: any non-conforming decision raises `DecisionValidationError`.
+- `'loose'` (default): each non-conforming field is made missing and a warning naming its path is added to `result.warnings`, and to `result.diagnostics` with the code `record_validation` and the path in `field`. Evaluation proceeds on what remains.
+- `'strict'`: any non-conforming decision raises `DecisionValidationError`, whose `field` is the first path that did not conform.
 
 Values are never coerced. `"600"` is not `600`, and `True` is not `1`. A JSON-style number with no fractional part, such as `5.0`, is an `Int`. [SPEC.md §8](../spec/SPEC.md#8-records) has the rules.
 
@@ -138,7 +138,7 @@ Mapped values are spliced into the SQL verbatim. They are trusted fragments writ
 
 ### What raises
 
-Backends never degrade silently. `UnsupportedExpressionError` is raised for:
+Backends never degrade silently. `UnsupportedExpressionError`, with the code `unsupported`, is raised for:
 
 - an expression whose type is not `Bool`
 - a nested field, or a struct or list field, with no column mapping
