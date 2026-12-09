@@ -22,6 +22,7 @@ env:
   BINARYEN_SHA256: e959f2170af4c20c552e9de3a0253704d6a9d2766e8fdb88e4d6ac4bae9388fe
   JUST_VERSION: 1.59.0
   UV_VERSION: 0.13.13
+  MATURIN_VERSION: 1.16.0
   NODE_VERSION: 24.23.0
   PNPM_VERSION: 12.18.0
 
@@ -124,3 +125,102 @@ jobs:
           RUSTUP_TOOLCHAIN: ${{ env.RUST_TOOLCHAIN }}
           AMINO_WASM_TOOLCHAIN: ${{ env.WASM_TOOLCHAIN }}
         run: just wrappers
+
+  python:
+    name: Python package
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: amino
+          POSTGRES_PASSWORD: amino
+          POSTGRES_DB: amino
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U amino -d amino"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+      clickhouse:
+        image: clickhouse/clickhouse-server:24.8
+        env:
+          CLICKHOUSE_USER: amino
+          CLICKHOUSE_PASSWORD: amino
+          CLICKHOUSE_DB: amino
+        ports:
+          - 18123:8123
+        options: >-
+          --health-cmd "wget -qO- http://localhost:8123/ping"
+          --health-interval 2s --health-timeout 5s --health-retries 60
+    defaults:
+      run:
+        working-directory: python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+          key: python
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+      - run: uv sync --locked --all-extras
+      - name: Lint and type-check
+        run: |
+          uv run --locked ruff check --no-fix amino tests
+          uv run --locked ruff format --check amino tests
+          uv run --locked ty check amino
+      - name: Tests, the conformance corpus, and the SQL corpus against Postgres and ClickHouse
+        env:
+          AMINO_REQUIRE_DATABASES: "1"
+        run: uv run --locked pytest tests -p no:cacheprovider
+
+  wheels:
+    name: Python wheel (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-24.04
+            target: x86_64
+          - name: linux-aarch64
+            os: ubuntu-24.04-arm
+            target: aarch64
+          - name: macos-universal2
+            os: macos-15
+            target: universal2-apple-darwin
+          - name: windows-x86_64
+            os: windows-2025
+            target: x64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build an abi3 wheel
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          working-directory: python
+          target: ${{ matrix.target }}
+          manylinux: "2_28"
+          maturin-version: ${{ env.MATURIN_VERSION }}
+          rust-toolchain: ${{ env.RUST_TOOLCHAIN }}
+          args: --release --locked --out dist
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Test the wheel on the oldest supported Python
+        shell: bash
+        run: |
+          uv venv --python 3.10 "$RUNNER_TEMP/venv"
+          python="$RUNNER_TEMP/venv/bin/python"
+          [ -x "$python" ] || python="$RUNNER_TEMP/venv/Scripts/python.exe"
+          uv pip install --python "$python" python/dist/*.whl pytest
+          "$python" -m pytest python/tests --import-mode=importlib -m "not integration" -p no:cacheprovider
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheel-${{ matrix.name }}
+          path: python/dist/*.whl
+          if-no-files-found: error
