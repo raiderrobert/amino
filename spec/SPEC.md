@@ -947,38 +947,38 @@ This section is non-normative. It summarizes where the hosts disagree with this 
 
 The Rust core, the reference implementation (§3.6), passes every case, including each eval case's `unknown` and `error` lists. It has no SQL targets yet. Its WebAssembly builds take a configured maximum depth up to 250; its native builds take 1,000 (§6.6, ADR 008).
 
-The Python host runs the core through its Python binding (ADR 008), so it too passes every case, with the same `unknown` and `error` lists. Its SQL targets are its own. Both emit a call to any declared function instead of refusing one not configured for SQL; the Postgres target also binds the two parameters of `contains` in the wrong order when both operands are literals, and compares a `bigint` parameter with a `double precision` column in floating point.
+The Python host runs the core through its Python binding, and the TypeScript host through its WebAssembly builds (ADR 008), so they too pass every case that applies to them, with the same `unknown` and `error` lists. The TypeScript host has no SQL targets. The Python host's SQL targets are its own. Both emit a call to any declared function instead of refusing one not configured for SQL; the Postgres target also binds the two parameters of `contains` in the wrong order when both operands are literals, and compares a `bigint` parameter with a `double precision` column in floating point.
 
-The table covers the other hosts.
+The table covers the Go host.
 
-| Area | Go | TypeScript |
-|---|---|---|
-| Truncated input (§6.1) | conforms | conforms |
-| Undeclared functions (§6.2) | conforms | conforms |
-| Built-in operator types (§7.3) | accepts `=` between lists; checks only the first list element | same as Go |
-| Function arity and argument types (§7.4) | conforms | conforms |
-| Custom operators (§6.5, §7.5) | every operator left- or right-associative | same as Go |
-| List or struct result (§7.6) | accepted | accepted |
-| Non-`Bool` matching (§9.8) | truthiness | truthiness |
-| Integer range (§4.4) | conforms | rounded to a JavaScript number |
-| Limits (§6.6, §7.7) | depth counted by parser recursion; length reported as `syntax`; a bad character is reported before the depth limit | same as Go |
-| Chained comparisons and `not` as a comparison operand (§6.3) | accepted | accepted |
-| `not internal`, `1and`, uppercase keywords (§4.3, §4.4, §6.3) | `not internal` fails; `1and` accepted; `AND` reported as `unknown_field` | same as Go |
-| Control characters and unpaired surrogates in strings (§4.4) | accepted | accepted |
-| Whitespace and commas (§4.4, §6.2) | accepts `lower (x)`, `a . b`, `['a' 'b']` | same as Go |
-| Presence tests (§6.7) | none | none |
-| Error order (§7.7) | reports `unknown_field` before a later syntax error or out-of-range literal | same as Go |
-| Missing values and errors (§9) | errors turned into false by `and` and `or`, so `not` can match; `is_null(field)` never sees null for an absent field | same as Go |
-| Outcome reporting (§9.7) | none | none |
-| Record numbers (§8.2) | compares numbers as float64; `1e400` accepted | all numbers are JavaScript numbers; `1e400` accepted |
-| Record validation (§8) | struct fields not validated; unpaired surrogates become U+FFFD | struct fields not validated; unpaired surrogates accepted |
-| String order (§9.4) | conforms | UTF-16 code unit order |
-| Schema grammar (§5) | type names only inside `List[...]`, no space before `\|`; no list results; several declarations per line; optional commas in constraints; reserved words accepted as names | same as Go |
-| Schema validation (§5.6, §5.8) | constraint keys, kinds, and patterns unchecked; cycles through lists, structs named like primitives or reserved type names accepted; optional parameter order unchecked | same as Go |
-| Pattern limits (§5.11) | not checked | not checked |
-| Presence test operand in parentheses (§6.7), `_` as a keyword operator token (§6.5) | no presence test; `_(x)` read as the operator | same as Go |
-| Error codes (§11) | conforms, except `decision_validation` | same as Go |
-| SQL targets (§10) | rows not yet compared against databases; both targets compile non-`Bool` expressions and emit any declared function | no SQL targets |
+| Area | Go |
+|---|---|
+| Truncated input (§6.1) | conforms |
+| Undeclared functions (§6.2) | conforms |
+| Built-in operator types (§7.3) | accepts `=` between lists; checks only the first list element |
+| Function arity and argument types (§7.4) | conforms |
+| Custom operators (§6.5, §7.5) | every operator left- or right-associative |
+| List or struct result (§7.6) | accepted |
+| Non-`Bool` matching (§9.8) | truthiness |
+| Integer range (§4.4) | conforms |
+| Limits (§6.6, §7.7) | depth counted by parser recursion; length reported as `syntax`; a bad character is reported before the depth limit |
+| Chained comparisons and `not` as a comparison operand (§6.3) | accepted |
+| `not internal`, `1and`, uppercase keywords (§4.3, §4.4, §6.3) | `not internal` fails; `1and` accepted; `AND` reported as `unknown_field` |
+| Control characters and unpaired surrogates in strings (§4.4) | accepted |
+| Whitespace and commas (§4.4, §6.2) | accepts `lower (x)`, `a . b`, `['a' 'b']` |
+| Presence tests (§6.7) | none |
+| Error order (§7.7) | reports `unknown_field` before a later syntax error or out-of-range literal |
+| Missing values and errors (§9) | errors turned into false by `and` and `or`, so `not` can match; `is_null(field)` never sees null for an absent field |
+| Outcome reporting (§9.7) | none |
+| Record numbers (§8.2) | compares numbers as float64; `1e400` accepted |
+| Record validation (§8) | struct fields not validated; unpaired surrogates become U+FFFD |
+| String order (§9.4) | conforms |
+| Schema grammar (§5) | type names only inside `List[...]`, no space before `\|`; no list results; several declarations per line; optional commas in constraints; reserved words accepted as names |
+| Schema validation (§5.6, §5.8) | constraint keys, kinds, and patterns unchecked; cycles through lists, structs named like primitives or reserved type names accepted; optional parameter order unchecked |
+| Pattern limits (§5.11) | not checked |
+| Presence test operand in parentheses (§6.7), `_` as a keyword operator token (§6.5) | no presence test; `_(x)` read as the operator |
+| Error codes (§11) | conforms, except `decision_validation` |
+| SQL targets (§10) | rows not yet compared against databases; both targets compile non-`Bool` expressions and emit any declared function |
 
 ## 15. Open issues
 

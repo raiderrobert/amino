@@ -61,11 +61,11 @@ cur.execute(f"SELECT id FROM applications WHERE {q.sql}", q.params)
 
 Same text, same parse, opposite direction. Which backend compiles the expression is one line, so one query box can front several stores, and a rule evaluated in the application and a query run in the database cannot drift apart. See [docs/targets.md](docs/targets.md) for the targets and for writing your own.
 
-**Across client and server.** The browser checks the expression as the user types, against the same schema the server uses. The TypeScript host does the checking in the browser; the server parses the text again when it arrives.
+**Across client and server.** The browser checks the expression as the user types, against the same schema the server uses. The npm package's validator, the Rust core compiled to WebAssembly, does the checking in the browser; the server parses the text again when it arrives.
 
 ```ts
 // browser
-import { loadSchema } from "@raiderrobert/amino";
+import { loadSchema } from "@raiderrobert/amino/validator";
 
 const engine = loadSchema(await fetch("/api/search/schema").then((r) => r.text()));
 

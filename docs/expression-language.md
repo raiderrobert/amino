@@ -102,7 +102,7 @@ A custom operator has a Python implementation, so only the Python target can exe
 
 Parsing resolves every node's type from the schema and annotates the AST. The root's type is the expression's result type: `Bool` for a predicate, `Int` or `Float` for a scoring expression.
 
-[SPEC.md §7](../spec/SPEC.md#7-typing) defines the rules every host must apply. The Python host applies all of them, since it runs the Rust core; the Go and TypeScript hosts apply most of them. A type error raises `TypeMismatchError`, and an unknown field, function, or operator raises `RuleParseError` with the code `unknown_field`, `unknown_function`, or `unknown_operator`. So `name = 5` on a `Str` field, `score contains 'x'` on an `Int` field, and a call to a function the schema does not declare are all rejected when the expression is parsed.
+[SPEC.md §7](../spec/SPEC.md#7-typing) defines the rules every host must apply. The Python and TypeScript hosts apply all of them, since they run the Rust core; the Go host applies most of them. A type error raises `TypeMismatchError`, and an unknown field, function, or operator raises `RuleParseError` with the code `unknown_field`, `unknown_function`, or `unknown_operator`. So `name = 5` on a `Str` field, `score contains 'x'` on an `Int` field, and a call to a function the schema does not declare are all rejected when the expression is parsed.
 
 An operator token with several definitions, built-in and custom, picks one by the operands' types ([SPEC.md §7.5](../spec/SPEC.md#75-overloads-and-custom-operators)). This is how a domain can give `<` a different implementation for `ipv4` operands.
 
@@ -110,7 +110,7 @@ An operator token with several definitions, built-in and custom, picks one by th
 
 ## Result types
 
-An expression usually has type `Bool`. Expressions of type `Int` or `Float` are valid and are used by the Python target's `score` match mode, where a true `Bool` rule adds `1`. Only a `Bool` expression can match a record, so the Python target rejects a rule of another type in every other mode; the Go and TypeScript hosts still treat other values as true or false. SQL targets accept only `Bool` roots since they produce a `WHERE` predicate.
+An expression usually has type `Bool`. Expressions of type `Int` or `Float` are valid and are used by the `score` match mode, where a true `Bool` rule adds `1`. Only a `Bool` expression can match a record, so the Python and TypeScript hosts reject a rule of another type in every other mode; the Go host still treats other values as true or false. SQL targets accept only `Bool` roots since they produce a `WHERE` predicate.
 
 ## Missing values and errors
 
@@ -120,7 +120,7 @@ A comparison with a missing field is neither true nor false but unknown, as in S
 status != 'closed' or status is missing
 ```
 
-When a function fails, the expression's outcome is an error, never a match, and the evaluator reports it. [SPEC.md §9](../spec/SPEC.md#9-evaluation) has the full rules. The Python host follows them; the Go and TypeScript hosts do not implement them or the presence test yet, and the corpus marks each case they fail.
+When a function fails, the expression's outcome is an error, never a match, and the evaluator reports it. [SPEC.md §9](../spec/SPEC.md#9-evaluation) has the full rules. The Python and TypeScript hosts follow them; the Go host does not implement them or the presence test yet, and the corpus marks each case it fails.
 
 ## What is deliberately absent
 

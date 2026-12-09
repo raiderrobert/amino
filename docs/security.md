@@ -79,7 +79,7 @@ The Go host was written against the corpus after the gaps above were known, and 
 
 ### TypeScript
 
-Same position as Go: written against the corpus, and enforces guarantees 1, 2, 4, and 5. Guarantee 6 is partial for the same reasons as Go, plus two of its own: it orders strings by UTF-16 code unit rather than by code point, and it reads every number as a JavaScript number. The `typescript` entries in the corpus's `xfail` maps list every known gap. It has no SQL targets, so guarantee 3 does not apply to it. Its `validate()` is the browser-side feedback described under "What amino does not guarantee": a convenience, re-parsed by the server.
+Updated on 2026-12-09, when the npm package moved onto the Rust core compiled to WebAssembly. Parsing, type checking, record validation, and evaluation are the core's, so guarantees 1, 2, 4, and 5 hold as they do there; expressions are capped at 10,000 octets and 100 levels of nesting by default, and the WebAssembly builds refuse a configured depth above 250. Guarantee 6 holds for what the corpus tests: the package passes every case that applies to it. It has no SQL targets, so guarantee 3 does not apply to it. The `browser` entry point matches `pattern` with the browser's backtracking `RegExp`, so it must not evaluate untrusted records on a server (ADR 008). Its `validate()` is the browser-side feedback described under "What amino does not guarantee": a convenience, re-parsed by the server.
 
 ## Reporting
 

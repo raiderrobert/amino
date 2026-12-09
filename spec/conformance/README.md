@@ -87,7 +87,7 @@ Each file is self-contained, so a host can run one file in isolation.
 ```
 
 - Every record has an integer `id`.
-- `matches` is the sorted list of ids whose outcome is true (SPEC.md §9.8). `unknown` and `error`, when present, list the ids whose outcome is unknown or error; every other id's outcome is false. Every host checks `matches`. A host that reports outcomes (SPEC.md §9.7) also checks `unknown` and `error`; the Rust core and the Python host do.
+- `matches` is the sorted list of ids whose outcome is true (SPEC.md §9.8). `unknown` and `error`, when present, list the ids whose outcome is unknown or error; every other id's outcome is false. Every host checks `matches`. A host that reports outcomes (SPEC.md §9.7) also checks `unknown` and `error`; the Rust core and the Python and TypeScript hosts do.
 - `reject`, instead of the outcome lists, means that asking whether the expression matches must be rejected with that code (SPEC.md §9.8).
 - `sql: "unsupported"` means a SQL target must refuse to compile the expression (SPEC.md §10.4, §10.5). In a corpus run each leaf field path of primitive or custom type maps to a column named with its segments joined by `_`, struct and list fields have no column of their own, and no function is configured for SQL. A SQL target also refuses every `reject` case.
 - `functions` maps schema-declared functions to corpus test functions, which every runner implements:
@@ -99,7 +99,7 @@ Each file is self-contained, so a host can run one file in isolation.
 - Records are validated in loose mode (SPEC.md §8.5).
 - Records may omit optional fields or set them to null; both are missing (SPEC.md §9.2).
 - `record_text`, at file level, sets record fields to text that JSON cannot carry, with the same `utf16` and `utf8` forms as `expression_text`: each entry names a record `id` and a `field`. Only `eval/non-scalar.json` uses it.
-- A runner reads record numbers without loss: `9007199254740993` and `9223372036854775807` reach the host as written, and `1e400` reaches it as a number too large for binary64. Go's runner uses `json.Decoder.UseNumber`; the Rust runner reads the corpus with `serde_json` and `arbitrary_precision`, and records with the core's own JSON reader. The TypeScript runner cannot, which is one reason for its expected failures in `eval/numbers.json`.
+- A runner reads record numbers without loss: `9007199254740993` and `9223372036854775807` reach the host as written, and `1e400` reaches it as a number too large for binary64. Go's runner uses `json.Decoder.UseNumber`; the Rust runner reads the corpus with `serde_json` and `arbitrary_precision`, and records with the core's own JSON reader; the TypeScript runner reads integers outside the safe range as `bigint` from their source text.
 
 ## Grammar check
 
@@ -110,7 +110,7 @@ Each file is self-contained, so a host can run one file in isolation.
 - Rust (the reference implementation): `cd rust && just conformance`. It checks every eval case's `unknown` and `error` lists as well as `matches`.
 - Python: `cd python && uv run pytest tests/test_conformance.py`
 - Go: `cd go && go test -run Conformance ./...`
-- TypeScript: `cd typescript && pnpm test`
+- TypeScript: `cd rust && just build-wasm`, then `cd typescript && pnpm test`. It runs the corpus through each of the package's three entry points.
 - Python's SQL targets: `just db-up`, then `cd python && uv run pytest tests/integration/test_sql_corpus.py`. This runs the eval cases through Postgres and ClickHouse over each file's conforming records, and checks that every `sql: "unsupported"` and `reject` case fails to compile; those compile checks run without a database.
 - Go's SQL targets: `cd go && go test -run TestCorpusUnsupported ./backend/` checks the compile half only: every `sql: "unsupported"` and `reject` case must fail to compile. Comparing selected rows needs a database driver, which the Go module does not depend on yet.
 

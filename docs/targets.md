@@ -150,7 +150,7 @@ Backends never degrade silently. `UnsupportedExpressionError`, with the code `un
 
 These are defects to close, per [security.md](security.md) guarantee 6, and are listed so a deployer can avoid them today.
 
-- **NULL.** SQL's three-valued logic and the Python evaluator now agree, since [SPEC.md §9](../spec/SPEC.md#9-evaluation) gives every target that logic for missing values. The Go and TypeScript evaluators still make a rule that references a missing field false, which for `not` gives the opposite answer.
+- **NULL.** SQL's three-valued logic and the Python evaluator now agree, since [SPEC.md §9](../spec/SPEC.md#9-evaluation) gives every target that logic for missing values. The TypeScript evaluator agrees too. The Go evaluator still makes a rule that references a missing field false, which for `not` gives the opposite answer.
 - **String comparison.** Postgres follows the column's collation. ClickHouse compares bytes. The Python evaluator compares code points, as [SPEC.md §9.4](../spec/SPEC.md#94-comparison-membership-containment-and-presence) and §10.3 require everywhere. ASCII data behaves identically everywhere.
 
 ## Writing a target

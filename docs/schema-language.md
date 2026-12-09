@@ -48,7 +48,7 @@ age: Int? {min: 13}        # constraint applies only when present
 
 A required field that is missing from a record is rejected in strict decisions mode, or dropped with a warning in loose mode. See [targets.md](targets.md#decision-validation).
 
-On SQL targets an optional field maps naturally to a nullable column, and comparisons against NULL follow SQL's three-valued logic. [SPEC.md §9](../spec/SPEC.md#9-evaluation) gives every target that logic: a comparison with a missing value is unknown, and an expression matches only when it is true. The Python evaluator does too; the Go and TypeScript evaluators do not yet. See [targets.md](targets.md#divergence-from-the-python-evaluator).
+On SQL targets an optional field maps naturally to a nullable column, and comparisons against NULL follow SQL's three-valued logic. [SPEC.md §9](../spec/SPEC.md#9-evaluation) gives every target that logic: a comparison with a missing value is unknown, and an expression matches only when it is true. The Python and TypeScript evaluators do too; the Go evaluator does not yet. See [targets.md](targets.md#divergence-from-the-python-evaluator).
 
 ## Constraints
 
