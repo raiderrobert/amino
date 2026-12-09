@@ -210,7 +210,7 @@ describe("record validation", () => {
     const e = loadSchema("x: List[Int]?");
     const r = e.eval([{ id: "r", expr: "x is missing" }], { x: cyclic });
     expect(r.matched).toEqual(["r"]);
-    expect(r.diagnostics.map((d) => d.field)).toEqual(["x"]);
+    expect(r.diagnostics?.map((d) => d.field)).toEqual(["x"]);
   });
   it("big integers keep their exact values", () => {
     const e = loadSchema("n: Int");

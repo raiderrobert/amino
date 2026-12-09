@@ -1,4 +1,4 @@
-import init, { Engine, language_version } from "../../wasm/validator/amino_wasm.js";
+import init, { Engine, language_version } from "../../wasm/validator/amino_validator.js";
 import type { ValidatorRuntime } from "../raw.js";
 
 await init();

@@ -53,13 +53,27 @@ function outcome(raw: { value?: Value; int?: string; error?: string; rejected?: 
   return { kind: "unknown" };
 }
 
+const FREED = "the engine was freed";
+
 /** Validation, which every build has. */
 export class CoreValidator<R extends RawEngine = RawEngine> {
+  private released = false;
+
   /** @internal */
   constructor(
-    readonly raw: R,
+    private readonly handle: R,
     readonly callables: readonly Callable[] = [],
   ) {}
+
+  /** The WebAssembly engine. Throws AminoError `config` once the engine is freed. */
+  get raw(): R {
+    if (this.released) throw new AminoError("config", FREED);
+    return this.handle;
+  }
+
+  get freed(): boolean {
+    return this.released;
+  }
 
   /** Parses and type-checks an expression without throwing: the call a composer makes on every keystroke. */
   validate(text: string): Validation {
@@ -67,15 +81,25 @@ export class CoreValidator<R extends RawEngine = RawEngine> {
     return decode(this.raw.check(text));
   }
 
+  /** Releases the engine's WebAssembly memory now. Freeing twice does nothing; using the engine after throws. */
   free(): void {
-    this.raw.free();
+    if (this.released) return;
+    this.released = true;
+    this.handle.free();
   }
 }
 
 /** Records validated once by `CoreEvaluator.load`, bound to that engine. */
 export class CoreRecords {
+  private released = false;
+
   /** @internal */
-  constructor(readonly raw: RawRecords) {}
+  constructor(private readonly handle: RawRecords) {}
+
+  get raw(): RawRecords {
+    if (this.released) throw new AminoError("config", "the records were freed");
+    return this.handle;
+  }
 
   get length(): number {
     return this.raw.length;
@@ -87,7 +111,9 @@ export class CoreRecords {
   }
 
   free(): void {
-    this.raw.free();
+    if (this.released) return;
+    this.released = true;
+    this.handle.free();
   }
 }
 
@@ -136,11 +162,20 @@ export class CoreEvaluator extends CoreValidator<RawEvaluator> {
 
 /** A compiled expression. It keeps its engine, which holds the functions the expression may call. */
 export class CoreRule {
+  private released = false;
+
   /** @internal */
   constructor(
-    readonly raw: RawRule,
+    private readonly handle: RawRule,
     readonly engine: CoreEvaluator,
   ) {}
+
+  /** The WebAssembly rule. Throws AminoError `config` once the rule or its engine is freed. */
+  get raw(): RawRule {
+    if (this.released) throw new AminoError("config", "the rule was freed");
+    if (this.engine.freed) throw new AminoError("config", FREED);
+    return this.handle;
+  }
 
   get type(): string {
     return this.raw.result_type;
@@ -172,6 +207,8 @@ export class CoreRule {
   }
 
   free(): void {
-    this.raw.free();
+    if (this.released) return;
+    this.released = true;
+    this.handle.free();
   }
 }

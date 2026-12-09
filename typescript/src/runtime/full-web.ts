@@ -1,4 +1,4 @@
-import init, { Engine, language_version, parse_schema, set_host } from "../../wasm/full/amino_wasm.js";
+import init, { Engine, language_version, parse_schema, set_host } from "../../wasm/full/amino_full.js";
 import { host } from "../host.js";
 import type { EvaluatorRuntime } from "../raw.js";
 

@@ -1,7 +1,7 @@
 /** The public API, over a loaded WebAssembly build. Each entry point binds it to its build. */
 import { buildTree, type Node } from "./ast.js";
 import { CoreEvaluator, type CoreOutcome, type CoreRecords, CoreValidator, type CoreRule } from "./core.js";
-import { AminoError, toError } from "./errors.js";
+import { AminoError, ILL_FORMED, toError, wellFormed } from "./errors.js";
 import { build, type Options, type ResolvedOperator } from "./registration.js";
 import type { EvaluatorRuntime, ValidatorRuntime } from "./raw.js";
 import { Schema } from "./schema.js";
@@ -41,8 +41,8 @@ export interface MatchResult {
   score: number | null;
   /** one message per field loose mode made missing */
   warnings: string[];
-  /** the same warnings with their code and field path */
-  diagnostics: Diagnostic[];
+  /** the same warnings with their code and field path; every result the package returns has it */
+  diagnostics?: Diagnostic[];
 }
 
 /** An expression's outcome for one record (SPEC.md §9.7): its value, unknown, or an evaluation error. */
@@ -51,6 +51,7 @@ export type Outcome = Exclude<CoreOutcome, { kind: "rejected" }>;
 const BUILTIN_TYPES = ["ipv4", "ipv6", "cidr", "email", "uuid"];
 
 function construct<R>(runtime: { Engine: new (...args: ReturnType<typeof build>["args"]) => R }, schema: string, options: Options, evaluates: boolean) {
+  if (typeof schema !== "string" || !wellFormed(schema)) throw new AminoError("schema_parse", ILL_FORMED);
   const built = build(schema, options, evaluates);
   try {
     return { raw: new runtime.Engine(...built.args), built };
@@ -59,13 +60,15 @@ function construct<R>(runtime: { Engine: new (...args: ReturnType<typeof build>[
   }
 }
 
+/** Reduces custom type names to their primitives: a map from name to base, or an object with a `base` method. */
+export type BaseTypes = ReadonlyMap<string, string> | { base(name: string): string };
+
 /** A parsed, type-checked expression ready for any target. */
 export class Expression {
-  /** @internal */
   constructor(
     readonly root: Node,
     readonly schema: Schema,
-    private readonly bases: ReadonlyMap<string, string>,
+    private readonly bases: BaseTypes = new Map(),
   ) {}
 
   /** The root's type: "Bool" for a predicate. */
@@ -75,9 +78,11 @@ export class Expression {
 
   /** Reduces a type name to its primitive: "email" -> "Str". Other names return themselves. */
   baseType(name: string): string {
-    return this.bases.get(name) ?? name;
+    return "base" in this.bases ? this.bases.base(name) : (this.bases.get(name) ?? name);
   }
 }
+
+const cores = new WeakMap<object, CoreEvaluator>();
 
 /**
  * Holds a validated schema plus the registered types, operators, and functions an expression may use. Built once,
@@ -95,6 +100,7 @@ export class EvaluatingEngine {
   constructor(runtime: EvaluatorRuntime, schemaText: string, options: Options = {}) {
     const { raw, built } = construct(runtime, schemaText, options, true);
     this.core = new CoreEvaluator(raw, built.callables);
+    cores.set(this, this.core);
     this.operators = built.operators;
     this.bases = new Map([
       ...BUILTIN_TYPES.map((n): [string, string] => [n, "Str"]),
@@ -166,13 +172,17 @@ export class EvaluatingEngine {
     }
   }
 
-  /** Releases the engine's WebAssembly memory now, instead of when it is garbage collected. */
+  /**
+   * Releases the engine's WebAssembly memory now, instead of when it is garbage collected. Freeing twice does nothing.
+   * Afterwards the engine and the rules it compiled throw AminoError `config`; free them in any order.
+   */
   free(): void {
     this.core.free();
   }
 }
 
-interface CompiledRule {
+/** One compiled rule of a rule set, as `Engine.compile` makes it. */
+export interface CompiledRule {
   id: string;
   rule: CoreRule;
   meta: Record<string, unknown>;
@@ -184,12 +194,18 @@ function warning(path: string): string {
 
 /** A rule set compiled once for repeated evaluation. Immutable; to change rules, compile again. */
 export class CompiledRules {
-  /** @internal */
+  private readonly core: CoreEvaluator;
+
+  /** Get one from `Engine.compile`. Constructed directly with no rules, it validates records and matches nothing. */
   constructor(
-    private readonly core: CoreEvaluator,
-    private readonly rules: CompiledRule[],
-    private readonly cfg: MatchConfig,
-  ) {}
+    engine: EvaluatingEngine | CoreEvaluator,
+    private readonly rules: CompiledRule[] = [],
+    private readonly cfg: MatchConfig = {},
+  ) {
+    const core = engine instanceof CoreEvaluator ? engine : cores.get(engine);
+    if (core === undefined) throw new AminoError("config", "CompiledRules needs an engine from this package");
+    this.core = core;
+  }
 
   private load(decisions: readonly Record<string, unknown>[]): { records: CoreRecords; missing: string[][] } {
     const records = this.core.load(decisions);
@@ -242,7 +258,8 @@ export class CompiledRules {
     }
   }
 
-  /** Releases the compiled rules' WebAssembly memory now, instead of when they are garbage collected. */
+  /** Releases the compiled rules' WebAssembly memory now, instead of when they are garbage collected. Freeing twice
+   * does nothing. */
   free(): void {
     for (const r of this.rules) r.rule.free();
   }

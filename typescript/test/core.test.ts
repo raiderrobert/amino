@@ -47,7 +47,9 @@ for (const [name, runtime] of [
         { kind: "value", value: 9007199254740993n },
       ]);
       expect(code(() => ints.compile("n").filter([{ n: 5 }]))).toBe("type_mismatch");
-      expect(Object.is(ints.compile("f").outcomes([{ f: -0 }])[0]?.kind === "value" && 0, 0)).toBe(true);
+      const negative = ints.compile("f").outcomes([{ f: -0 }])[0];
+      expect(negative?.kind).toBe("value");
+      expect(negative?.kind === "value" && Object.is(negative.value, 0)).toBe(true);
       const zero = ints.compile("f").outcomes('[{"f": -0.0}, {"f": -1e-400}]')[1];
       expect(zero?.kind === "value" && Object.is(zero.value, 0)).toBe(true);
     });

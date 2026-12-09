@@ -1,5 +1,5 @@
 /** Options, and how they reach the core: the preset, limits, and one line of text per registration. */
-import { AminoError } from "./errors.js";
+import { AminoError, wellFormed } from "./errors.js";
 import { type Callable, register } from "./host.js";
 import type { RawEngineArgs } from "./raw.js";
 
@@ -47,9 +47,9 @@ export interface Options {
   functions?: Record<string, Func>;
   /** "loose" (default) makes non-conforming record fields missing with a warning; "strict" throws. */
   decisionsMode?: "strict" | "loose";
-  /** Maximum expression nesting. Default 100; at most 250 in these WebAssembly builds. */
+  /** Maximum expression nesting: a positive integer, default 100, at most 250 in these WebAssembly builds. */
   maxDepth?: number;
-  /** Maximum expression length in octets of UTF-8. Default 10000. */
+  /** Maximum expression length in octets of UTF-8: a positive integer, default 10000, at most 1,000,000. */
   maxLength?: number;
 }
 
@@ -64,14 +64,38 @@ export interface ResolvedOperator {
   inputTypes: string[];
   returnType: string;
   isSymbol: boolean;
-  /** Whether this is a custom operator rather than a built-in one. */
-  custom: boolean;
+  /** Whether this is a custom operator rather than a built-in one. Every tree the package builds sets it. */
+  custom?: boolean;
 }
 
 const BUILTIN_LEVELS: Record<number, "left" | "none"> = { 10: "left", 20: "left", 40: "none" };
 
-function text(value: string, what: string): string {
+function text(value: unknown, what: string): string {
+  if (typeof value !== "string") throw new AminoError("config", `${what} must be a string`);
   if (/[\t\n]/.test(value)) throw new AminoError("config", `${what} cannot contain a tab or a line break`);
+  if (!wellFormed(value)) throw new AminoError("config", `${what} contains a lone surrogate`);
+  return value;
+}
+
+/** A limit as the core takes it: a positive integer that fits in 32 bits. The core applies its own maximum. */
+function limit(value: number | undefined, fallback: number, what: string): number {
+  if (value === undefined) return fallback;
+  if (!Number.isInteger(value) || value < 1 || value > 0xffffffff) {
+    throw new AminoError("config", `${what} must be a positive integer, got ${String(value)}`);
+  }
+  return value;
+}
+
+/**
+ * The preset as the core reads it: a name, or an explicit list written as a line break followed by each token and a
+ * line break, so that the list `["standard"]`, a list holding an empty token, and the empty list stay distinct.
+ */
+function preset(value: Options["operators"]): string {
+  if (value === undefined) return "standard";
+  if (Array.isArray(value)) return `\n${value.map((t) => `${text(t, "an operator token")}\n`).join("")}`;
+  if (value !== "standard" && value !== "minimal") {
+    throw new AminoError("config", `unknown operator preset "${String(value)}"`);
+  }
   return value;
 }
 
@@ -137,19 +161,14 @@ export function build(schema: string, options: Options, evaluates: boolean): Bui
     lines.push(["O", op.token, fixity, bp, op.returnType, add(op.fn, false), ...op.inputTypes].join("\t"));
   }
   for (const [name, fn] of Object.entries(options.functions ?? {})) {
-    if (!/[\t\n]/.test(name)) lines.push(["F", name, add(fn, false)].join("\t"));
-  }
-  const preset = options.operators ?? "standard";
-  const ops = Array.isArray(preset) ? preset.join("\n") || "minimal" : preset;
-  if (Array.isArray(preset) && preset.some((t) => t.includes("\n"))) {
-    throw new AminoError("config", "an operator token cannot contain a line break");
+    if (!/[\t\n]/.test(name) && wellFormed(name) && typeof fn === "function") lines.push(["F", name, add(fn, false)].join("\t"));
   }
   return {
     args: [
       schema,
-      ops,
-      options.maxLength ?? 10_000,
-      options.maxDepth ?? 100,
+      preset(options.operators),
+      limit(options.maxLength, 10_000, "maxLength"),
+      limit(options.maxDepth, 100, "maxDepth"),
       mode === "strict",
       lines.filter((l) => !l.startsWith("F\t") || l.split("\t")[2] !== "").join("\n"),
       register(callables),

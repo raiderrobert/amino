@@ -25,8 +25,8 @@ describe("web entry points", () => {
       expect(engine.eval([{ id: "r", expr: "f(x)" }], { x: 2 }).matched).toEqual(["r"]);
       expect(entry.languageVersion()).toBe("0.2");
     }
-    expect(fetched.some((u) => u.endsWith("/wasm/full/amino_wasm_bg.wasm"))).toBe(true);
-    expect(fetched.some((u) => u.endsWith("/wasm/browser/amino_wasm_bg.wasm"))).toBe(true);
+    expect(fetched.some((u) => u.endsWith("/wasm/full/amino_full_bg.wasm"))).toBe(true);
+    expect(fetched.some((u) => u.endsWith("/wasm/browser/amino_browser_bg.wasm"))).toBe(true);
   });
 
   it("validate after loading the validator build", async () => {
@@ -38,6 +38,6 @@ describe("web entry points", () => {
     expect(engine.check("x")).toBe("Int");
     const bad = engine.validate("x near 'a'");
     expect(bad.ok === false && bad.error.code).toBe("type_mismatch");
-    expect(fetched.some((u) => u.endsWith("/wasm/validator/amino_wasm_bg.wasm"))).toBe(true);
+    expect(fetched.some((u) => u.endsWith("/wasm/validator/amino_validator_bg.wasm"))).toBe(true);
   });
 });

@@ -8,7 +8,7 @@
  * Loads the WebAssembly module with top-level `await`, from the file beside it, before the module finishes loading.
  */
 import { EvaluatingEngine } from "./engine.js";
-import { toError } from "./errors.js";
+import { AminoError, ILL_FORMED, toError, wellFormed } from "./errors.js";
 import type { Options } from "./registration.js";
 import { runtime } from "./runtime/browser-web.js";
 import { Schema } from "./schema.js";
@@ -28,6 +28,7 @@ export function loadSchema(schemaText: string, options: Options = {}): Engine {
 
 /** Parses schema text without validating it (SPEC.md §5). Throws AminoError `schema_parse`. */
 export function parseSchema(text: string): Schema {
+  if (typeof text !== "string" || !wellFormed(text)) throw new AminoError("schema_parse", ILL_FORMED);
   try {
     return new Schema(runtime.parseSchema(text));
   } catch (e) {

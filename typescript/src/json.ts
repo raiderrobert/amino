@@ -9,91 +9,94 @@ const OPAQUE = '"\\ud800"';
 const MAX_DEPTH = 128;
 
 function number(value: number): string {
+  if (Number.isSafeInteger(value)) return String(value);
   if (!Number.isFinite(value)) return value < 0 ? "-1e400" : "1e400";
-  if (Number.isInteger(value) && !Number.isSafeInteger(value)) return BigInt(value).toString();
-  return JSON.stringify(value);
+  if (Number.isInteger(value)) return BigInt(value).toString();
+  return String(value);
 }
 
-function write(value: unknown, out: string[], path: unknown[], strict: boolean): void {
-  const raw = JSON as unknown as { isRawJSON?: (v: unknown) => boolean };
-  if (value === null || value === undefined) {
-    out.push("null");
-  } else if (raw.isRawJSON?.(value)) {
-    out.push((value as { rawJSON: string }).rawJSON);
-  } else if (typeof value === "bigint") {
-    out.push(value.toString());
-  } else if (typeof value === "number") {
-    out.push(number(value));
-  } else if (typeof value === "string" || typeof value === "boolean") {
-    out.push(JSON.stringify(value));
-  } else if (typeof value === "object") {
-    if (path.includes(value) || path.length >= MAX_DEPTH) {
-      if (strict) throw new TypeError(path.includes(value) ? "the value contains itself" : "the value nests too deeply");
-      out.push(OPAQUE);
-      return;
-    }
-    path.push(value);
-    if (Array.isArray(value)) {
-      out.push("[");
-      value.forEach((item, i) => {
-        if (i > 0) out.push(",");
-        write(item, out, path, strict);
-      });
-      out.push("]");
-    } else {
-      out.push("{");
-      let first = true;
-      for (const [k, v] of Object.entries(value)) {
-        if (v === undefined || typeof v === "function" || typeof v === "symbol") continue;
-        if (!first) out.push(",");
-        first = false;
-        out.push(JSON.stringify(k), ":");
-        write(v, out, path, strict);
-      }
-      out.push("}");
-    }
-    path.pop();
-  } else if (strict) {
-    throw new TypeError(`a ${typeof value} has no JSON form`);
-  } else {
-    out.push(OPAQUE);
+const PLAIN = /^[^"\\\u0000-\u001f\ud800-\udfff]*$/;
+const keys = new Map<string, string>();
+
+function quote(s: string): string {
+  return PLAIN.test(s) ? `"${s}"` : JSON.stringify(s);
+}
+
+function key(k: string): string {
+  let quoted = keys.get(k);
+  if (quoted === undefined) {
+    quoted = quote(k);
+    if (keys.size < 4096) keys.set(k, quoted);
   }
+  return quoted;
+}
+
+function write(value: unknown, path: object[], strict: boolean): string {
+  switch (typeof value) {
+    case "string":
+      return quote(value);
+    case "boolean":
+      return value ? "true" : "false";
+    case "number":
+      return number(value);
+    case "bigint":
+      return value.toString();
+    case "undefined":
+      return "null";
+    case "object":
+      break;
+    default:
+      if (strict) throw new TypeError(`a ${typeof value} has no JSON form`);
+      return OPAQUE;
+  }
+  if (value === null) return "null";
+  const raw = JSON as unknown as { isRawJSON?: (v: unknown) => boolean };
+  if (raw.isRawJSON?.(value)) return (value as { rawJSON: string }).rawJSON;
+  if (path.length >= MAX_DEPTH || path.includes(value)) {
+    if (strict) throw new TypeError(path.includes(value) ? "the value contains itself" : "the value nests too deeply");
+    return OPAQUE;
+  }
+  path.push(value);
+  let out: string;
+  if (Array.isArray(value)) {
+    out = "[";
+    for (let i = 0; i < value.length; i++) {
+      if (i > 0) out += ",";
+      out += write(value[i], path, strict);
+    }
+    out += "]";
+  } else {
+    out = "{";
+    let first = true;
+    for (const k in value) {
+      if (!Object.hasOwn(value, k)) continue;
+      const v = (value as Record<string, unknown>)[k];
+      if (v === undefined) continue;
+      out += `${first ? "" : ","}${key(k)}:${write(v, path, strict)}`;
+      first = false;
+    }
+    out += "}";
+  }
+  path.pop();
+  return out;
 }
 
 /**
- * Serializes records for the core. `JSON.stringify` writes `2 ** 60` as `1152921504606847000`, a different integer, so
- * integers outside the safe range are written from their exact value, as is a `bigint`; a value made with
- * `JSON.rawJSON` is written as given. An infinite number is written as `1e400`, which conforms to no number type. A
- * value with no JSON form, such as a container that contains itself or one nested deeper than 128 levels, is written
- * as text that conforms to no type, so it does not stop the record from being validated: in an undeclared field it is
- * ignored, and in a declared one it does not conform.
+ * Serializes records for the core, the same way on every runtime. Each record's own enumerable properties are read
+ * directly: `toJSON` is never called, so a `Date` or an object with a `toJSON` method is read as the object it is.
+ * `undefined` makes a property absent and an array element null; every array position is written. Numbers keep their
+ * exact values: an integer outside the safe range, a `bigint`, and a value made with `JSON.rawJSON` reach the core as
+ * written, and an infinite number is written as `1e400`, which conforms to no number type. A value with no JSON form,
+ * such as a function, a symbol, a container that contains itself, or one nested deeper than 128 levels, is written as
+ * text that conforms to no type: in an undeclared field it is ignored, and in a declared one it does not conform.
  */
 export function serialize(records: readonly unknown[]): string {
-  const native = JSON as unknown as { rawJSON?: (text: string) => unknown };
-  if (native.rawJSON !== undefined) {
-    const raw = native.rawJSON;
-    const exact = (_key: string, value: unknown): unknown => {
-      if (typeof value === "bigint") return raw(value.toString());
-      if (typeof value !== "number") return value;
-      if (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value))) return raw(number(value));
-      return value;
-    };
-    try {
-      return JSON.stringify(records, exact);
-    } catch (e) {
-      if (!(e instanceof TypeError || e instanceof RangeError)) throw e;
-    }
-  }
-  const out: string[] = [];
-  write(records, out, [], false);
-  return out.join("");
+  return write(records, [], false);
 }
 
 /** Serializes what a function returned. Throws a TypeError for a value with no JSON form. */
 export function serializeValue(value: unknown): string {
-  const out: string[] = [];
-  write(value, out, [], true);
-  return out.join("");
+  return write(value, [], true);
 }
 
 const BITS = new BigUint64Array(1);

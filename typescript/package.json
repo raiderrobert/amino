@@ -1,6 +1,7 @@
 {
   "name": "@raiderrobert/amino",
   "version": "0.1.0",
+  "private": true,
   "description": "The amino expression language for TypeScript, on the Rust core compiled to WebAssembly: validate user-written conditions in the browser, and validate and evaluate them in Node",
   "license": "MIT",
   "type": "module",
@@ -26,13 +27,16 @@
   "files": [
     "dist",
     "wasm",
-    "LICENSE"
+    "LICENSE",
+    "README.md",
+    "CHANGELOG.md"
   ],
   "sideEffects": [
     "./dist/runtime/*.js"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "prepack": "node scripts/check-built.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest"
