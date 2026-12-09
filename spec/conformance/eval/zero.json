@@ -1,0 +1,19 @@
+{
+  "schema": "id: Int\nf: Float?\nnz: (x: Float) -> Bool\nmk: () -> Float",
+  "functions": {"nz": "is_negative_zero", "mk": "negative_zero"},
+  "records": [
+    {"id": 1, "f": 0.0},
+    {"id": 2, "f": -0.0},
+    {"id": 3, "f": -0},
+    {"id": 4, "f": -1e-400},
+    {"id": 5, "f": 1.5},
+    {"id": 6}
+  ],
+  "cases": [
+    {"expression": "nz(f)", "matches": [], "unknown": [6], "sql": "unsupported", "xfail": {"python": "keeps the sign of a negative zero given for a Float field", "go": "keeps the sign of a negative zero given for a Float field", "typescript": "keeps the sign of a negative zero given for a Float field", "python/postgres": "emits any declared function by name instead of refusing one not configured for SQL", "python/clickhouse": "emits any declared function by name instead of refusing one not configured for SQL", "go/postgres": "emits any declared function by name instead of refusing one not configured for SQL", "go/clickhouse": "emits any declared function by name instead of refusing one not configured for SQL"}},
+    {"expression": "nz(-0.0)", "matches": [], "sql": "unsupported", "xfail": {"python": "reads the literal -0.0 as negative zero", "go": "reads the literal -0.0 as negative zero", "typescript": "reads the literal -0.0 as negative zero", "python/postgres": "emits any declared function by name instead of refusing one not configured for SQL", "python/clickhouse": "emits any declared function by name instead of refusing one not configured for SQL", "go/postgres": "emits any declared function by name instead of refusing one not configured for SQL", "go/clickhouse": "emits any declared function by name instead of refusing one not configured for SQL"}},
+    {"expression": "nz(mk())", "matches": [], "sql": "unsupported", "xfail": {"python": "passes a function's negative zero result on", "go": "passes a function's negative zero result on", "typescript": "passes a function's negative zero result on", "python/postgres": "emits any declared function by name instead of refusing one not configured for SQL", "python/clickhouse": "emits any declared function by name instead of refusing one not configured for SQL", "go/postgres": "emits any declared function by name instead of refusing one not configured for SQL", "go/clickhouse": "emits any declared function by name instead of refusing one not configured for SQL"}},
+    {"expression": "mk() = 0", "matches": [1, 2, 3, 4, 5, 6], "sql": "unsupported", "xfail": {"python/postgres": "emits any declared function by name instead of refusing one not configured for SQL", "python/clickhouse": "emits any declared function by name instead of refusing one not configured for SQL", "go/postgres": "emits any declared function by name instead of refusing one not configured for SQL", "go/clickhouse": "emits any declared function by name instead of refusing one not configured for SQL"}},
+    {"expression": "f = 0", "matches": [1, 2, 3, 4], "unknown": [6]}
+  ]
+}

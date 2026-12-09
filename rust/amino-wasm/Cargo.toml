@@ -1,0 +1,24 @@
+[package]
+name = "amino-wasm"
+description = "WebAssembly bindings for amino-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["eval", "regex"]
+eval = ["amino-core/json"]
+regex = ["eval", "amino-core/regex"]
+
+[dependencies]
+amino-core = { path = "../amino-core", default-features = false }
+wasm-bindgen = "=0.2.130"
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+talc = "5.2.0"

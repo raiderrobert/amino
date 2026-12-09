@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -147,6 +148,11 @@ func operatorOptions(t *testing.T, raw json.RawMessage) []amino.Option {
 var testFunctions = map[string]amino.Func{
 	"fail":    func(args ...any) (any, error) { return nil, errors.New("corpus test function fail") },
 	"is_null": func(args ...any) (any, error) { return len(args) == 0 || args[0] == nil, nil },
+	"is_negative_zero": func(args ...any) (any, error) {
+		f, ok := args[0].(float64)
+		return ok && f == 0 && math.Signbit(f), nil
+	},
+	"negative_zero": func(args ...any) (any, error) { return math.Copysign(0, -1), nil },
 }
 
 func xfailForGo(xfail map[string]string) (string, bool) {

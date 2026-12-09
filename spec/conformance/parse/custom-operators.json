@@ -1,10 +1,11 @@
 {
-  "schema": "score: Int\nname: Str\nother: Str\nactive: Bool\nip: ipv4\nnet: ipv4\nprecedes: (s: Str) -> Bool",
+  "schema": "score: Int\nname: Str\nother: Str\nactive: Bool\nip: ipv4\nnet: ipv4\nprecedes: (s: Str) -> Bool\nx: Int\n_x: Str\n_: (x: Int) -> Str",
   "operators": {
     "preset": "standard",
     "custom": [
       {"token": "precedes", "fixity": "infix", "binding_power": 40, "associativity": "none", "input_types": ["Str", "Str"], "result_type": "Bool"},
       {"token": "~", "fixity": "prefix", "binding_power": 50, "input_types": ["Int"], "result_type": "Int"},
+      {"token": "_", "fixity": "prefix", "binding_power": 50, "input_types": ["Int"], "result_type": "Bool"},
       {"token": "|", "fixity": "infix", "binding_power": 60, "associativity": "left", "input_types": ["Int", "Int"], "result_type": "Int"},
       {"token": "|", "fixity": "infix", "binding_power": 60, "associativity": "left", "input_types": ["Str", "Str"], "result_type": "Str"},
       {"token": "^", "fixity": "infix", "binding_power": 70, "associativity": "right", "input_types": ["Int", "Int"], "result_type": "Int"},
@@ -30,6 +31,10 @@
     {"name": "built-in selected for a literal operand", "expression": "ip < '10.0.0.1'", "expect": "accept", "type": "Bool"},
     {"name": "built-in selected before an assignable custom overload", "expression": "ip < name", "expect": "accept", "type": "Bool"},
     {"name": "custom overload where the built-in rule fails", "expression": "active < active", "expect": "accept", "type": "Bool"},
-    {"name": "no definition accepts the operand types", "expression": "score < 'x'", "expect": "reject", "error": "type_mismatch", "grammar": "accept", "xfail": {"python": "built-in comparisons are not type-checked; ADR 005 consequence 2"}}
+    {"name": "no definition accepts the operand types", "expression": "score < 'x'", "expect": "reject", "error": "type_mismatch", "grammar": "accept", "xfail": {"python": "built-in comparisons are not type-checked; ADR 005 consequence 2"}},
+    {"name": "a name token is a keyword: a function call", "expression": "_(x)", "expect": "accept", "type": "Str", "xfail": {"python": "reads _(x) as the prefix operator _ applied to (x), not as a call of the function _", "go": "reads _(x) as the prefix operator _ applied to (x), not as a call of the function _", "typescript": "reads _(x) as the prefix operator _ applied to (x), not as a call of the function _"}},
+    {"name": "a name token is a keyword: a field", "expression": "_x", "expect": "accept", "type": "Str"},
+    {"name": "a name token is a keyword: the operator", "expression": "_ x", "expect": "accept", "type": "Bool"},
+    {"name": "a name token is a keyword: the operator before a group", "expression": "_ (x)", "expect": "accept", "type": "Bool"}
   ]
 }

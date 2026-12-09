@@ -16,7 +16,7 @@ Each file is self-contained, so a host can run one file in isolation.
 
 ## Fields common to every case
 
-- `xfail`, if present, maps a host name (`python`, `go`, `typescript`), or a host name and SQL target joined by `/` (`python/postgres`, `python/clickhouse`), to the reason that host or target fails the case today. A host whose name is in the map treats the case as an expected failure, and its runner fails when the case passes, so the marker comes off when the host is fixed. Every host not in the map must pass the case.
+- `xfail`, if present, maps a host name (`python`, `go`, `typescript`, `rust`), or a host name and SQL target joined by `/` (`python/postgres`, `python/clickhouse`), to the reason that host or target fails the case today. A host whose name is in the map treats the case as an expected failure, and its runner fails when the case passes, so the marker comes off when the host is fixed. Every host not in the map must pass the case.
 - `grammar`, on every reject case, is `accept` when the text is well formed and `reject` when it is not. A reject case with `"grammar": "accept"` is semantic: a rule outside the grammar rejects it, such as an unknown field, a type mismatch, or an out-of-range literal. A limit can reject text either way. See SPEC.md §3.3.
 
 ## Schema case format
@@ -87,17 +87,19 @@ Each file is self-contained, so a host can run one file in isolation.
 ```
 
 - Every record has an integer `id`.
-- `matches` is the sorted list of ids whose outcome is true (SPEC.md §9.8). `unknown` and `error`, when present, list the ids whose outcome is unknown or error; every other id's outcome is false. Every host checks `matches`. A host that reports outcomes (SPEC.md §9.7) also checks `unknown` and `error`; no host does yet.
+- `matches` is the sorted list of ids whose outcome is true (SPEC.md §9.8). `unknown` and `error`, when present, list the ids whose outcome is unknown or error; every other id's outcome is false. Every host checks `matches`. A host that reports outcomes (SPEC.md §9.7) also checks `unknown` and `error`; the Rust core does.
 - `reject`, instead of the outcome lists, means that asking whether the expression matches must be rejected with that code (SPEC.md §9.8).
 - `sql: "unsupported"` means a SQL target must refuse to compile the expression (SPEC.md §10.4, §10.5). In a corpus run each leaf field path of primitive or custom type maps to a column named with its segments joined by `_`, struct and list fields have no column of their own, and no function is configured for SQL. A SQL target also refuses every `reject` case.
 - `functions` maps schema-declared functions to corpus test functions, which every runner implements:
   - `fail` fails on every call.
   - `is_null` takes one argument and returns true when it is null, and false otherwise.
+  - `is_negative_zero` takes one `Float` argument and returns true when it is negative zero, and false otherwise.
+  - `negative_zero` takes no arguments and returns negative zero.
 - `nonconforming` lists the ids of records that do not conform to the schema. They test record validation. A SQL target leaves them out (SPEC.md §10.1).
 - Records are validated in loose mode (SPEC.md §8.5).
 - Records may omit optional fields or set them to null; both are missing (SPEC.md §9.2).
 - `record_text`, at file level, sets record fields to text that JSON cannot carry, with the same `utf16` and `utf8` forms as `expression_text`: each entry names a record `id` and a `field`. Only `eval/non-scalar.json` uses it.
-- A runner reads record numbers without loss: `9007199254740993` and `9223372036854775807` reach the host as written, and `1e400` reaches it as a number too large for binary64. Go's runner uses `json.Decoder.UseNumber`; a Rust runner needs `serde_json` with `arbitrary_precision`. The TypeScript runner cannot, which is one reason for its expected failures in `eval/numbers.json`.
+- A runner reads record numbers without loss: `9007199254740993` and `9223372036854775807` reach the host as written, and `1e400` reaches it as a number too large for binary64. Go's runner uses `json.Decoder.UseNumber`; the Rust runner reads the corpus with `serde_json` and `arbitrary_precision`, and records with the core's own JSON reader. The TypeScript runner cannot, which is one reason for its expected failures in `eval/numbers.json`.
 
 ## Grammar check
 
@@ -105,6 +107,7 @@ Each file is self-contained, so a host can run one file in isolation.
 
 ## Running against hosts and targets
 
+- Rust (the reference implementation): `cd rust && just conformance`. It checks every eval case's `unknown` and `error` lists as well as `matches`.
 - Python: `cd python && uv run pytest tests/test_conformance.py`
 - Go: `cd go && go test -run Conformance ./...`
 - TypeScript: `cd typescript && pnpm test`
@@ -113,7 +116,7 @@ Each file is self-contained, so a host can run one file in isolation.
 
 Each runner reads this directory directly; the corpus is never copied.
 
-A new host, such as the planned Rust host, joins by running every case from the start. It adds its name to the `xfail` map of each case it fails, with a reason, and works toward having none.
+A new host joins by running every case from the start. It adds its name to the `xfail` map of each case it fails, with a reason, and works toward having none.
 
 ## Adding cases
 

@@ -17,7 +17,7 @@ Amino is that language, built once, so the feature on top of it can be small. It
 - **Checked against a schema.** An expression can only name fields, functions, and operators you declared. Unknown names are rejected before anything runs.
 - **Safe to accept from people you don't trust.** Nothing a user types executes, and the language has no loops, assignment, or way to reach past the schema. See [docs/security.md](docs/security.md).
 - **Runs in more than one place.** The same expression decides for one record in process and selects all matching records in the database, with a test suite that keeps the answers identical.
-- **Small enough to reimplement.** A written [specification](spec/SPEC.md), two grammar files, and a conformance corpus. There are Python, Go, and TypeScript hosts, and the TypeScript one validates in the browser as the user types.
+- **Small enough to reimplement.** A written [specification](spec/SPEC.md), two grammar files, and a conformance corpus. There are Python, Go, and TypeScript hosts, and a Rust core that is the reference implementation; the TypeScript host validates in the browser as the user types.
 
 It borrows GraphQL's central move, a schema that decides what a client can say, and points it at a different problem. GraphQL lets clients choose which fields come back. Amino lets users choose which records do.
 
@@ -111,7 +111,7 @@ Python 3.10 or newer. Database drivers are optional extras, `amino[postgres]` an
 
 ## Specification
 
-The language is defined by [spec/SPEC.md](spec/SPEC.md), its grammars, and its conformance corpus, not by any host. Python is the reference implementation, and it is held to the spec like the Go and TypeScript hosts; where a host falls short, the corpus marks the case as an expected failure for that host. See [ADR 007](docs/adr/007-the-specification-is-normative.md) and [ADR 006](docs/adr/006-repository-layout-for-multiple-hosts.md).
+The language is defined by [spec/SPEC.md](spec/SPEC.md), its grammars, and its conformance corpus, not by any host. The Rust core in [`rust/`](rust/README.md) is the reference implementation and passes the whole corpus; it is held to the spec like the Python, Go, and TypeScript hosts, and where a host falls short, the corpus marks the case as an expected failure for that host. See [ADR 007](docs/adr/007-the-specification-is-normative.md), [ADR 008](docs/adr/008-the-rust-core-is-the-reference-implementation.md), and [ADR 006](docs/adr/006-repository-layout-for-multiple-hosts.md).
 
 ## Learn more
 

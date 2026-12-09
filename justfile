@@ -2,6 +2,7 @@
 # `just --list` shows every recipe; `just python::<recipe>` runs one host's recipe directly.
 
 mod python
+mod rust
 
 # List the available recipes.
 default:
@@ -11,7 +12,7 @@ default:
 install-dependencies: python::install-dependencies
 
 # Format and type-check every host.
-tidy: python::tidy tidy-go tidy-ts
+tidy: python::tidy rust::tidy tidy-go tidy-ts
 
 tidy-go:
     cd go && gofmt -l . && go vet ./...
@@ -20,13 +21,15 @@ tidy-ts:
     cd typescript && pnpm typecheck
 
 # Run the grammar check and every host's tests. Integration tests skip when the databases are down.
-test: check-spec test-python test-go test-ts
+test: check-spec test-python test-rust test-go test-ts
 
 # Check the conformance corpus against the PEG grammars in spec/grammar/.
 check-spec:
     uv run --locked --script scripts/check_grammar.py
 
 test-python: python::test
+
+test-rust: rust::test
 
 test-go:
     cd go && go vet ./... && go test ./...

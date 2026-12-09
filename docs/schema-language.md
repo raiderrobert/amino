@@ -68,7 +68,7 @@ Implemented constraint keys:
 | `min`, `max` | `Int`, `Float` | inclusive bounds |
 | `exclusiveMin`, `exclusiveMax` | `Int`, `Float` | exclusive bounds |
 | `minLength`, `maxLength`, `exactLength` | `Str` | character count |
-| `pattern` | `Str` | an I-Regexp (RFC 9485) the whole value must match |
+| `pattern` | `Str` | an I-Regexp (RFC 9485) the whole value must match, within the size limits of [SPEC.md §5.11](../spec/SPEC.md#511-implementation-limits) |
 | `oneOf` | any primitive or custom type | value is one of the listed literals |
 | `const` | any primitive or custom type | value equals this literal |
 | `minItems`, `maxItems` | `List` | element count |

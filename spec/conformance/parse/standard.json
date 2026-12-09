@@ -105,6 +105,14 @@
     {"name": "depth counts a call's argument list", "expression": "@deep:99:lower(name) = 'x'", "expect": "accept", "type": "Bool", "xfail": {"go": "counts parser recursion, not the nesting depth SPEC.md defines, so it rejects this text", "typescript": "counts parser recursion, not the nesting depth SPEC.md defines, so it rejects this text"}},
     {"name": "depth over the limit inside a call", "expression": "@deep:100:lower(name) = 'x'", "expect": "reject", "error": "depth_exceeded", "grammar": "accept", "xfail": {"python": "no depth limit; ADR 005 consequence 2"}},
     {"name": "an empty call adds no depth", "expression": "@deep:100:now_text() = 'x'", "expect": "accept", "type": "Bool", "xfail": {"go": "counts parser recursion, not the nesting depth SPEC.md defines, so it rejects this text", "typescript": "counts parser recursion, not the nesting depth SPEC.md defines, so it rejects this text"}},
-    {"name": "parenthesized list after in", "expression": "score in ([1, 2])", "expect": "accept", "type": "Bool"}
+    {"name": "parenthesized list after in", "expression": "score in ([1, 2])", "expect": "accept", "type": "Bool"},
+    {"name": "presence test on a parenthesized field", "expression": "(score) is missing", "expect": "accept", "type": "Bool", "xfail": {"python": "no presence test", "go": "no presence test", "typescript": "no presence test"}},
+    {"name": "presence test on a parenthesized call", "expression": "(lower(name)) is missing", "expect": "accept", "type": "Bool", "xfail": {"python": "no presence test", "go": "no presence test", "typescript": "no presence test"}},
+    {"name": "presence test on a parenthesized comparison", "expression": "(score > 0) is missing", "expect": "reject", "error": "type_mismatch", "grammar": "accept", "xfail": {"go": "no presence test, so is is a syntax error", "typescript": "no presence test, so is is a syntax error"}},
+    {"name": "a space inside an empty call adds depth", "expression": "@deep:100:now_text( ) = 'x'", "expect": "reject", "error": "depth_exceeded", "grammar": "accept", "xfail": {"python": "no depth limit"}},
+    {"name": "a space inside an empty call at the depth limit", "expression": "@deep:99:now_text( ) = 'x'", "expect": "accept", "type": "Bool", "xfail": {"go": "counts parser recursion, not the nesting depth SPEC.md defines", "typescript": "counts parser recursion, not the nesting depth SPEC.md defines"}},
+    {"name": "an empty list adds no depth", "expression": "@deep:100:score in []", "expect": "accept", "type": "Bool", "xfail": {"go": "counts parser recursion, not the nesting depth SPEC.md defines", "typescript": "counts parser recursion, not the nesting depth SPEC.md defines"}},
+    {"name": "a space inside an empty list adds depth", "expression": "@deep:100:score in [ ]", "expect": "reject", "error": "depth_exceeded", "grammar": "accept", "xfail": {"python": "no depth limit"}},
+    {"name": "presence test in two pairs of parentheses", "expression": "((score)) is missing", "expect": "accept", "type": "Bool", "xfail": {"python": "no presence test", "go": "no presence test", "typescript": "no presence test"}}
   ]
 }

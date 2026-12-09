@@ -5,7 +5,8 @@ One repository, one language, several hosts. [ADR 006](docs/adr/006-repository-l
 ```
 spec/           the specification: SPEC.md, grammar/ (PEG), and conformance/ (JSON corpus)
 docs/           language-agnostic docs and ADRs; docs/README.md orders them
-python/         reference implementation, held to the spec like the others; README, API.md, tests, toolchain
+rust/           reference implementation (ADR 008): amino-core, its Python and WebAssembly bindings, and their bench
+python/         the Python host, moving onto the Rust core; README, API.md, tests, toolchain
 typescript/     parse, validate, and evaluate for the browser and Node; no SQL targets
 go/             full runtime for services: parse, validate, evaluate, Postgres and ClickHouse targets
 scripts/        shared tooling: check_grammar.py checks the corpus against the grammars; dev-db.sh starts databases
@@ -13,9 +14,19 @@ scripts/        shared tooling: check_grammar.py checks the corpus against the g
 
 ## Working on a host
 
-Toolchains: Python 3.10 or newer with `uv`; Go 1.22 or newer; Node 18 or newer with `pnpm`; Docker for the SQL parity suite; [`just`](https://just.systems) for the root recipes.
+Toolchains: Rust 1.88 or newer; Python 3.10 or newer with `uv`; Go 1.22 or newer; Node 20 or newer with `pnpm` (22 or newer for the `rust/` wrapper tests); Docker for the SQL parity suite; [`just`](https://just.systems) for the root recipes. The WebAssembly builds in `rust/` also need the nightly toolchain pinned in `rust/justfile`, with `rust-src`, plus `wasm-bindgen-cli` and `wasm-opt`.
 
-Each host directory is self-contained and uses its own toolchain. For Python:
+Each host directory is self-contained and uses its own toolchain. For Rust:
+
+```bash
+cd rust
+just test                                # fmt, clippy, unit tests, the conformance corpus, and the grammar oracle
+just conformance                         # pass counts per corpus file
+just oracle                              # the parsers against spec/grammar/*.peg
+just wrappers                            # builds the bindings; the corpus through each, compared with the core
+```
+
+For Python:
 
 ```bash
 cd python
@@ -51,6 +62,7 @@ just db-up              # postgres:16 on :55432, clickhouse:24.8 on :18123, via 
 just test-integration   # SQL parity suites and the eval corpus through each SQL target, against live databases
 just db-down
 just python::tidy       # one host's recipe, run from the root
+just rust::wrappers
 ```
 
 Ports are non-default to avoid a local Postgres on 5432. Override with `AMINO_PG_PORT` and `AMINO_CH_PORT` for the script, and `AMINO_PG_DSN` and `AMINO_CH_URL` for the tests.
@@ -77,4 +89,4 @@ When a host and the spec disagree, the host has a bug or the spec has a gap. Clo
 
 ## Releases
 
-No host is published yet. Each host will version independently on its own registry once it has a first release; the language itself is versioned by [`spec/SPEC.md`](spec/SPEC.md), currently 0.1.
+No host is published yet. Each host will version independently on its own registry once it has a first release; the language itself is versioned by [`spec/SPEC.md`](spec/SPEC.md), currently 0.2.

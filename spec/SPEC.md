@@ -1,11 +1,11 @@
 # Amino Language Specification
 
 **Status**: Draft
-**Version**: 0.1
-**Date**: 2026-12-06
+**Version**: 0.2
+**Date**: 2026-12-08
 **Decision record**: [ADR 007](../docs/adr/007-the-specification-is-normative.md)
 
-This document specifies Amino language version 0.1: the schema language, the expression language, how expressions are typed and evaluated against records, and what a SQL target must preserve. It is normative for every implementation, including any reference implementation. Its audience is people implementing Amino and people reviewing changes to the language.
+This document specifies Amino language version 0.2: the schema language, the expression language, how expressions are typed and evaluated against records, and what a SQL target must preserve. It is normative for every implementation, including any reference implementation. Its audience is people implementing Amino and people reviewing changes to the language.
 
 The specification consists of this document, the grammars [`grammar/schema.peg`](grammar/schema.peg) and [`grammar/rules.peg`](grammar/rules.peg), and the conformance corpus in [`conformance/`](conformance/README.md).
 
@@ -148,7 +148,15 @@ A corpus case is not changed to match an implementation unless this specificatio
 
 ### 3.5 Versions and changes
 
-This document specifies Amino language version 0.1. Until version 1.0, any change may change which texts are accepted or what they mean; each such change increments the minor version. From 1.0, a change that makes previously accepted text rejected, or changes its meaning, increments the major version.
+This document specifies Amino language version 0.2. Version 0.2 changes version 0.1 in these ways, recorded as rules R24 to R29 of ADR 007:
+
+- §5.11 sets exact limits on `pattern` constraints. A schema processor now rejects patterns that version 0.1 required it to accept, such as `(a{100}){100}`.
+- §6.7 accepts a presence test whose operand is a field reference or function call in parentheses.
+- §9.8 says that an expression whose result type is a custom type based on `Bool` cannot match.
+- §4.4 and §8.2 give `Float` one zero, positive zero, so a function or operator never receives or returns negative zero (§9.5, §9.6).
+- §6.6 lets a host refuse configured limits above the largest it supports.
+
+Until version 1.0, any change may change which texts are accepted or what they mean; each such change increments the minor version. From 1.0, a change that makes previously accepted text rejected, or changes its meaning, increments the major version.
 
 A change to the language lands in this order: this document; the grammars, if the syntax changes; the corpus, with cases that fail on the old behavior and `xfail` markers for each host that does not have the new behavior yet; then each host.
 
@@ -156,7 +164,7 @@ An implementation MUST be able to report the language version it implements.
 
 ### 3.6 Reference implementations
 
-A reference implementation is a host that the project keeps complete and current as a working example. Python is the reference implementation today. A Rust implementation is planned to replace it; see ADR 007.
+A reference implementation is a host that the project keeps complete and current as a working example. The Rust core in `rust/` is the reference implementation; see [ADR 008](../docs/adr/008-the-rust-core-is-the-reference-implementation.md). Python was the reference implementation in version 0.1.
 
 A reference implementation MUST conform to this specification and has no authority to decide behavior. Where it disagrees with this specification, §3.4 applies to it as to any other host.
 
@@ -207,7 +215,7 @@ The same literal forms are used in expressions and in schema constraint values.
 | Literal | Grammar rule | Type | Value |
 |---|---|---|---|
 | Integer | `integer` | `Int` | The decimal integer written, with an optional leading `-`. Leading zeros are permitted and do not change the value. |
-| Float | `float` | `Float` | The IEEE 754 binary64 value nearest to the decimal number written, rounding ties to even. |
+| Float | `float` | `Float` | The IEEE 754 binary64 value nearest to the decimal number written, rounding ties to even. `-0.0` is positive zero. |
 | String | `string` | `Str` | The scalar values between the single quotes. |
 | Boolean | `boolean` | `Bool` | `true` or `false`. |
 | List | `list` | list of its element types | The elements in order. Elements are literals, including lists. |
@@ -303,7 +311,7 @@ The set of constraint keys is closed:
 | `minLength` | `Str` | non-negative `Int` | length ≥ constraint |
 | `maxLength` | `Str` | non-negative `Int` | length ≤ constraint |
 | `exactLength` | `Str` | non-negative `Int` | length = constraint |
-| `pattern` | `Str` | `Str`, an I-Regexp (RFC 9485) | the whole value matches the pattern |
+| `pattern` | `Str` | `Str`, an I-Regexp (RFC 9485) within the limits of §5.11 | the whole value matches the pattern |
 | `oneOf` | any primitive base | list of literals of the field's base type | value equals one element |
 | `const` | any primitive base | literal of the field's base type | value equals the constraint |
 | `minItems` | list | non-negative `Int` | element count ≥ constraint |
@@ -365,9 +373,36 @@ An implementation that exports a schema MUST produce schema text that matches `s
 
 ### 5.11 Implementation limits
 
-A schema processor MAY bound how deeply `List[...]` types nest, and how deeply list literals nest in constraint values, but MUST accept at least 32 levels of each; beyond its bound it MUST reject the schema with `schema_parse`. It MAY bound the numbers in an I-Regexp range quantifier such as `a{1,1000}`, but MUST accept bounds up to 1,000; beyond its bound it MUST reject the schema with `schema_validation`.
+A schema processor MAY bound how deeply `List[...]` types nest, and how deeply list literals nest in constraint values, but MUST accept at least 32 levels of each; beyond its bound it MUST reject the schema with `schema_parse`.
 
-Rationale: a recursive parser and a regular expression engine both need a bound on their input's structure. Stating a minimum keeps the bound from deciding which schemas are portable.
+Every schema processor accepts and rejects the same `pattern` constraints, whatever regular expression engine it matches with. A schema processor MUST reject with `schema_validation` a schema with a `pattern` that breaks any of these limits, and MUST accept every I-Regexp that breaks none of them:
+
+1. Every number in a range quantifier is at most 1,000.
+2. Groups nest at most 32 deep.
+3. On every path from the whole pattern down through nested pieces, the product of the counts of the range quantifiers is at most 1,000. The count of `{n,m}` is m, and the count of `{n}` and `{n,}` is n; a count of 0 is left out of the product, and `?`, `*`, and `+` have no count.
+4. The **cost** of the pattern is at most 10,000.
+
+The cost of a pattern is computed on its I-Regexp syntax (RFC 9485 §3):
+
+- The cost of an `i-regexp` is the sum of the costs of its branches, and the cost of a branch is the sum of the costs of its pieces. An empty branch costs 0.
+- The cost of a piece is the cost of its atom multiplied by the number of copies its quantifier asks for: 1 with no quantifier, `?`, or `*`; 2 with `+`; n with `{n}`; n + 1 with `{n,}`; and m with `{n,m}`.
+- The cost of an atom is: for a group, `(` `i-regexp` `)`, the cost of its `i-regexp`; for `.`, 2; for a category escape, `\p{…}` or `\P{…}`, 100; for a character class expression, `[…]`, 2, plus 100 for each category escape in it and 1 for each of its other items: a character or single-character escape, a range such as `a-z` (1 for the whole range), and a `-` at the start or end that stands for itself. The `^` of a negated class adds nothing. So `[ab]` costs 4, `[^a-z]` costs 3, and `[\p{L}\-]` costs 103. For any other atom, the cost is 1.
+
+Numbers are compared by their value, so `a{0001000}` is within limit 1 and `a{99999999999999999999}` is not. A range quantifier `{n,m}` whose m is less than its n, such as `a{2,1}`, is not a valid I-Regexp, as in XSD, so §5.6 rejects it before any limit applies.
+
+```
+code: Str {pattern: 'a{1001}'}                         # schema_validation: a bound over 1,000
+code: Str {pattern: '(a{10}){100}'}                    # product 1,000, cost 1,000: accepted
+code: Str {pattern: '(a{100}){100}'}                   # product 10,000: schema_validation
+code: Str {pattern: '((a{100}){0}){11}'}               # product 1,100, leaving out the 0: schema_validation
+code: Str {pattern: '\p{Lu}{100}'}                     # cost 10,000: accepted
+code: Str {pattern: '[ab]{1000}[ab]{1000}[ab]{500}'}   # cost 4 × 2,500 = 10,000: accepted
+code: Str {pattern: '(\p{L}{50})+a'}                   # cost 10,001: schema_validation
+```
+
+Rationale: a recursive parser and a regular expression engine both need a bound on their input's structure. Stating a minimum keeps the bound from deciding which schemas are portable. Regular expression engines bound what they compile in different ways: RE2 and Go refuse nested repetition whose counts multiply past 1,000, and the Rust `regex` crate refuses an automaton past a size limit, such as `\p{L}{1000}`, that a backtracking engine compiles. Limits computed from the pattern's text, which each of those engines meets, make every implementation accept and reject the same patterns. RFC 9485 §8 allows limits on both the range and the composition of quantifiers, which are limits 1 and 3. Limits 2 and 4 also reject patterns with no range quantifier, such as 10,001 literal characters, so they make the patterns Amino accepts a profile of I-Regexp. Rule 3 is RE2's; Go's own check is weaker only in that it skips what lies under a count of 0.
+
+Note: the cost charges a class 100 for each category escape, so it rejects some ordinary patterns, such as `[\p{L}\p{N}]{1,50}` (cost 10,100). Write such a pattern with `+` and bound the length with `maxLength`: `{pattern: '[\p{L}\p{N}]+', maxLength: 50}`. A later version may charge such classes less, which would not change any text accepted today.
 
 ## 6. Expression language
 
@@ -500,7 +535,7 @@ where `level_k1` names level k+1, `level_n1` names level n+1, `op_k` is an order
 
 For the standard operator set, b1 to b4 are 10, 20, 30, and 40, and the derived grammar is `rules.peg`, with `or_expr`, `and_expr`, `not_expr`, `cmp_expr`, and `operand` as levels 1 to 5, and `cmp_op` as `op_4`. `scripts/check_grammar.py` builds the derived grammar of every parse file with custom operators.
 
-Example: registering an infix keyword operator `precedes` with binding power 40 adds `'precedes' !id_cont` to `cmp_op`. Registering a prefix symbol operator `~` with binding power 50 adds a level between `cmp_expr` and `operand`: `level_50 <- '~' s level_50 / operand`. With a prefix keyword operator `t` and a function `t`, `t(x)` calls the function and `t (x)` applies the operator to `(x)`. `not(x)` applies `not`, since `not` cannot name a function.
+Example: registering an infix keyword operator `precedes` with binding power 40 adds `'precedes' !id_cont` to `cmp_op`. Registering a prefix symbol operator `~` with binding power 50 adds a level between `cmp_expr` and `operand`: `level_50 <- '~' s level_50 / operand`. With a prefix keyword operator `t` and a function `t`, `t(x)` calls the function and `t (x)` applies the operator to `(x)`. `not(x)` applies `not`, since `not` cannot name a function. A token made of name characters, such as `_` or `_1`, is a keyword token, not a symbol: with a prefix operator `_`, a function `_`, and a field `_x`, `_(x)` calls the function, `_x` is the field, and `_ x` applies the operator.
 
 An engine's operator set, custom types, schema, and functions MUST NOT change after it parses its first expression. A host MUST reject a later registration; the error code is host-defined (§11).
 
@@ -510,7 +545,7 @@ The **length** of an expression text is the number of octets in its UTF-8 encodi
 
 The **nesting depth** at a position in an expression text is the number of constructs that are open at that position: groups, list literals, function call argument lists, and prefix operator applications that began before the position and have not ended before it. A group or list literal covers the text between its brackets, an argument list covers the text between a call's parentheses, and a prefix operator application covers its operand. So an empty call `f()` covers no position and adds no depth. In a text that is cut short, a construct that never ends is open at every position after its start. The nesting depth of a text is the greatest nesting depth at any position in it.
 
-An expression validator MUST reject with `length_exceeded` an expression text longer than its maximum length, and with `depth_exceeded` one whose nesting depth exceeds its maximum depth, in the order §7.7 gives. The default maximum length is 10,000 octets and the default maximum depth is 100. A host MAY let the deployer configure either limit to another positive value, and MUST NOT offer a way to remove them. A host MAY refuse a configured maximum depth above 1,000 or a configured maximum length above 1,000,000 octets, with a host-defined code (§11).
+An expression validator MUST reject with `length_exceeded` an expression text longer than its maximum length, and with `depth_exceeded` one whose nesting depth exceeds its maximum depth, in the order §7.7 gives. The default maximum length is 10,000 octets and the default maximum depth is 100. A host MAY let the deployer configure either limit to another positive value, and MUST NOT offer a way to remove them. A host MAY refuse a configured maximum depth or maximum length above the largest it supports, with a host-defined code (§11). The largest it supports MUST be at least the default, and SHOULD be at least 1,000 for depth and 1,000,000 octets for length.
 
 ```
 ((((score > 1))))            # nesting depth 4
@@ -518,6 +553,7 @@ not not active               # nesting depth 2
 f(a, [1, 2])                 # nesting depth 2 at 1 and 2
 (((1 @                       # nesting depth 3 at 1: three groups are open
 f() = 'x'                    # nesting depth 0: the empty argument list covers nothing
+f( ) = 'x'                   # nesting depth 1 at the space between the parentheses
 ```
 
 Rationale: the limits bound the cost of parsing untrusted text (§12). The depth is defined on the text, not on a particular parser's recursion, so that every host accepts and rejects the same texts.
@@ -526,13 +562,15 @@ Rationale: the limits bound the cost of parsing untrusted text (§12). The depth
 
 `x is missing` is true when `x` is missing and false when it has a value. `x is not missing` is the reverse. Both are at the comparison level of §6.3: `score is missing and active` is `(score is missing) and active`, and `score is missing = true` is a syntax error.
 
-The operand of a presence test MUST be a field reference or a function call; otherwise the validator MUST reject the expression with `type_mismatch`. The operand MAY have any type, including a list or struct type. The result type is `Bool`. §9.4 gives the outcome.
+The operand of a presence test MUST be a field reference or a function call, alone or in parentheses, since parentheses change only grouping (§6.2); otherwise the validator MUST reject the expression with `type_mismatch`. The operand MAY have any type, including a list or struct type. The result type is `Bool`. §9.4 gives the outcome.
 
 ```
 assignee is missing          # true for records with no assignee
 customer.shipping is not missing
 lower(name) is missing       # true when name is missing, so lower is not invoked
 5 is missing                 # type_mismatch: a literal is never missing
+(score) is missing           # the same as score is missing
+(score > 0) is missing       # type_mismatch: the operand is a comparison, not a field or call
 ```
 
 ## 7. Typing
@@ -573,7 +611,7 @@ Assignability to a custom type checks only the base type. Whether a value passes
 | `<`, `>`, `<=`, `>=` | the operands are comparable, and their base types are not `Bool` | `Bool` |
 | `in`, `not in` | the left operand has a primitive base type; the right operand is a list literal, alone or in parentheses; every element is comparable with the left operand | `Bool` |
 | `contains` | both operands have base type `Str` | `Bool` |
-| `is missing`, `is not missing` | the operand is a field reference or a function call | `Bool` |
+| `is missing`, `is not missing` | the operand is a field reference or a function call, alone or in parentheses | `Bool` |
 
 An expression validator MUST reject an application of a built-in operator whose operands break its rule with `type_mismatch`, unless a custom definition is selected for it (§7.5).
 
@@ -641,12 +679,14 @@ A value conforms to a type when:
 | Type | Conforming values | Value for evaluation |
 |---|---|---|
 | `Int` | a number with no fractional part, from −2^63 to 2^63−1 | that integer |
-| `Float` | a number whose nearest IEEE 754 binary64 value, rounding ties to even, is finite | that binary64 value |
+| `Float` | a number whose nearest IEEE 754 binary64 value, rounding ties to even, is finite | that binary64 value; zero is positive zero |
 | `Str` | a string that is a sequence of Unicode scalar values | that string |
 | `Bool` | `true` or `false` | that boolean |
 | List `List[U1\|…\|Un]` | an array in which every element conforms to some Ui; a null element conforms only to an optional Ui | the array of element values, each the value under the first Ui, in the order written, that it conforms to |
 | Struct `S` | an object (§8.4 says when its fields conform) | the object |
 | Custom type | a value conforming to the base type, which the custom type's validator accepts | the base type's value |
+
+Zero has one `Float` value, positive zero: `-0.0`, `-0`, and `-1e-400` given for a `Float` field all have the value 0.0, as does a host's native negative zero.
 
 So `5.0` conforms to `Int` with the value 5, and `5` conforms to `Float` with the value 5.0. `5.5` does not conform to `Int`, `'5'` conforms to neither, and the JSON number `9007199254740993` given for a `Float` field has the value 9007199254740992.0. A number too large for binary64, such as `1e400`, does not conform to `Float`. In a list whose element type is a union, an element takes the value of the first member it conforms to: in `List[Int|Float]` the element `9007199254740993` keeps that value, and in `List[Float|Int]` it becomes 9007199254740992.0, so a `unique` constraint can hold for one and fail for the other.
 
@@ -739,12 +779,12 @@ An evaluator evaluates a function call as follows:
 3. If an argument is unknown and its parameter is required, the call is unknown, and the evaluator MUST NOT invoke the implementation.
 4. Otherwise, convert each argument to its parameter's declared type: an `Int` value passed as `Float` becomes the nearest binary64 value, rounding ties to even, and an element passed to a list parameter with a union element type takes the value under the first member, in the order written, that it conforms to, as in §8.2. If a converted value does not conform to the parameter's type (§8.2, without constraints), including a value its custom type's validator rejects, the call is error and the evaluator MUST NOT invoke the implementation.
 5. Invoke the implementation with the converted values, passing null for each optional parameter whose argument is unknown or omitted. The implementation therefore receives, for each parameter, either null for an optional parameter or a value of the parameter's declared type.
-6. If the implementation returns null and the result type is optional, the call is unknown. If it returns a value that conforms to the result type (§8.2, without constraints), the call has that value.
+6. If the implementation returns null and the result type is optional, the call is unknown. If it returns a value that conforms to the result type (§8.2, without constraints), the call has that value, with negative zero replaced by positive zero.
 7. Otherwise the call is error: when the implementation fails, when the engine has no implementation for the function, when it returns null for a required result type, or when it returns a non-conforming value.
 
 ### 9.6 Custom operators
 
-An application of a custom operator is error when any operand is error, and otherwise unknown when any operand is unknown; in both cases the evaluator MUST NOT invoke the implementation. Otherwise the evaluator converts and checks the operands as §9.5 step 4 does for arguments, then invokes the implementation; a failure, or a result that does not conform to the result type, is error.
+An application of a custom operator is error when any operand is error, and otherwise unknown when any operand is unknown; in both cases the evaluator MUST NOT invoke the implementation. Otherwise the evaluator converts and checks the operands as §9.5 step 4 does for arguments, then invokes the implementation; a failure, or a result that does not conform to the result type, is error. A result of negative zero is replaced by positive zero.
 
 ### 9.7 Reporting outcomes
 
@@ -759,6 +799,8 @@ Note: richer reporting, such as which subexpression failed, a trace of the evalu
 ### 9.8 Matching
 
 Only an expression whose result type is `Bool` can match. It **matches** a record when its outcome for that record is true. An outcome of false, unknown, or error does not match.
+
+The result type is the one §7.6 reports, so an expression whose result type is a custom type with base type `Bool` cannot match: for a field `flag` of such a type, matching `flag` is `type_mismatch`, while `flag and true` and `not flag` have result type `Bool` and can match. The outcome of `flag` is still its value (§9.7).
 
 An evaluator asked whether an expression of another result type matches a record MUST reject the expression with `type_mismatch`, and MUST NOT treat a value of another type as true or false.
 
@@ -812,7 +854,7 @@ Note: these requirements have costs in some databases. In Postgres, a comparison
 
 A SQL target MUST raise `unsupported` rather than produce an approximation when it cannot satisfy §10.1 for an expression, including for: a field path with no column; a presence test on a struct-typed field with no column; a custom operator for which the target has no rendering; a list literal anywhere other than the right operand of `in` or `not in`; an expression whose result type is not `Bool`; and a call to a function the developer has not configured as available in SQL.
 
-A developer configures a function as available in SQL by mapping it to a database function, in the same way as a column mapping. §10.1 holds for a call to it only when the database function behaves as the in-process implementation does under §9.5: it returns NULL when a required argument is NULL; it accepts NULL for an omitted optional argument; it returns the same value for the same arguments; and it never raises an error for any argument values that conforming records can supply, returning NULL where the in-process implementation fails. A target cannot check these properties; configuring the function asserts them.
+A developer configures a function as available in SQL by mapping it to a database function, in the same way as a column mapping. §10.1 holds for a call to it only when the database function behaves as the in-process implementation does under §9.5: it returns NULL when a required argument is NULL; it accepts NULL for an omitted optional argument; it returns the same value for the same arguments; it does not depend on the sign of a zero, which a column can hold and a record cannot; and it never raises an error for any argument values that conforming records can supply, returning NULL where the in-process implementation fails. A target cannot check these properties; configuring the function asserts them.
 
 Rationale: a database function that raises an error usually aborts the whole query, and the rows owed for every other record are lost with it. Requiring NULL where the in-process implementation fails keeps one failing record from changing the result for the rest; that record's outcome is error in process and unknown in SQL, and neither matches.
 
@@ -832,7 +874,7 @@ This section is normative. Every error an implementation reports for schema text
 | Code | Reported by | When | Section |
 |---|---|---|---|
 | `schema_parse` | schema processor | Schema text does not match `schema`, is not a sequence of scalar values, holds an out-of-range literal, or nests deeper than the processor's bound | §4, §5, §5.11 |
-| `schema_validation` | schema processor | A parsed schema breaks a rule of §5.8, or a `pattern` quantifier exceeds the processor's bound | §5.6–§5.8, §5.11 |
+| `schema_validation` | schema processor | A parsed schema breaks a rule of §5.8, or a `pattern` breaks a limit of §5.11 | §5.6–§5.8, §5.11 |
 | `syntax` | expression validator | Expression text does not match the grammar, is not a sequence of scalar values, or holds an out-of-range literal | §4, §6.1, §7.7 |
 | `length_exceeded` | expression validator | The text is longer than the maximum length | §6.6 |
 | `depth_exceeded` | expression validator | The nesting depth exceeds the maximum depth | §6.6 |
@@ -903,6 +945,8 @@ A SQL target compiling this expression, with `score` as a nullable column, selec
 
 This section is non-normative. It summarizes where the hosts disagree with this specification as of 2026-12-06. The authoritative list is the `xfail` map on each corpus case, which names each host or SQL target that fails the case and why. An expected failure records a known gap; a case without one is evidence of conformance for that case only, not for every requirement the corpus does not test.
 
+The Rust core, the reference implementation (§3.6), passes every case, including each eval case's `unknown` and `error` lists. It has no SQL targets yet. Its WebAssembly builds take a configured maximum depth up to 250; its native builds take 1,000 (§6.6, ADR 008). The table covers the other hosts.
+
 | Area | Python | Go | TypeScript |
 |---|---|---|---|
 | Truncated input (§6.1) | `IndexError` instead of a `syntax` error | conforms | conforms |
@@ -927,6 +971,8 @@ This section is non-normative. It summarizes where the hosts disagree with this 
 | String order (§9.4) | conforms | conforms | UTF-16 code unit order |
 | Schema grammar (§5) | type names only inside `List[...]`, no space before `\|`; no `?` on parameters or results; no list results; several declarations per line; optional commas in constraints; reserved words accepted as names | same, except `?` on parameters and results works | same as Go |
 | Schema validation (§5.6, §5.8) | constraint keys, kinds, and patterns unchecked; cycles through lists, structs named like primitives or reserved type names accepted | same, and optional parameter order unchecked | same as Go |
+| Pattern limits (§5.11) | not checked | not checked | not checked |
+| Presence test operand in parentheses (§6.7), `_` as a keyword operator token (§6.5) | no presence test; `_(x)` read as the operator | same | same |
 | Error codes (§11) | error classes only, so the corpus runner maps each code to a class and cannot tell `syntax` from `unknown_field`; `decision_validation` is not yet `record_validation` | conforms, except `decision_validation` | same as Go |
 | SQL targets (§10) | Postgres: `contains` binds its parameters in the wrong order when both operands are literals, and compares `bigint` with `double precision` in floating point; both targets compile non-`Bool` expressions and emit any declared function | rows not yet compared against databases; both targets compile non-`Bool` expressions and emit any declared function | no SQL targets |
 

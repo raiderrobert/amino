@@ -1,6 +1,6 @@
 # Amino Documentation
 
-Amino is a small expression language for building features where users write conditions over your data: rules engines, query languages, targeting, policies. It is one fixed grammar with vocabulary from a developer-defined schema, it is safe to accept from untrusted users, it compiles to multiple targets, and it has three host implementations, Python, Go, and TypeScript, held to one specification.
+Amino is a small expression language for building features where users write conditions over your data: rules engines, query languages, targeting, policies. It is one fixed grammar with vocabulary from a developer-defined schema, it is safe to accept from untrusted users, it compiles to multiple targets, and it has three host implementations, Python, Go, and TypeScript, and a Rust reference implementation, all held to one specification.
 
 The documents below are ordered so that reading them top to bottom is a sensible path.
 
@@ -28,9 +28,10 @@ The documents below are ordered so that reading them top to bottom is a sensible
 | Document | Covers |
 |---|---|
 | [targets.md](targets.md) | The Python evaluator (compile, eval, match modes, decision validation), Postgres, ClickHouse, shared SQL behaviour, known divergences, and writing a target. |
-| [../python/API.md](../python/API.md) | Every public function, class, and error in the Python host, the current reference implementation. |
+| [../python/API.md](../python/API.md) | Every public function, class, and error in the Python host. |
 | [../go/README.md](../go/README.md) | The Go host: API, how it differs from Python, and how to run its tests. |
 | [../typescript/README.md](../typescript/README.md) | The TypeScript host: validating in the browser, the evaluator for Node, and how it differs from Python. |
+| [../rust/README.md](../rust/README.md) | The Rust core, the reference implementation, with its Python and WebAssembly bindings. |
 
 ## Decision records
 
@@ -45,3 +46,4 @@ The documents below are ordered so that reading them top to bottom is a sensible
 | [005](adr/005-one-language-for-user-written-conditions.md) | One Language for User-Written Conditions |
 | [006](adr/006-repository-layout-for-multiple-hosts.md) | Repository Layout for Multiple Hosts |
 | [007](adr/007-the-specification-is-normative.md) | The Specification Is Normative |
+| [008](adr/008-the-rust-core-is-the-reference-implementation.md) | The Rust Core Is the Reference Implementation |

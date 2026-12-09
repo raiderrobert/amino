@@ -1,0 +1,13 @@
+{
+  "schema": "id: Int\ncode: Str? {pattern: 'a{02}'}",
+  "records": [
+    {"id": 1, "code": "aa"},
+    {"id": 2, "code": "a{02}"},
+    {"id": 3, "code": "a"}
+  ],
+  "nonconforming": [2, 3],
+  "cases": [
+    {"expression": "code is missing", "matches": [2, 3], "xfail": {"python": "no presence test", "go": "no presence test", "typescript": "no presence test", "python/postgres": "the Python parser has no presence test", "python/clickhouse": "the Python parser has no presence test"}},
+    {"expression": "code = 'aa'", "matches": [1], "unknown": [2, 3], "xfail": {"go": "does not read a{02} as two a's, so 'aa' does not conform"}}
+  ]
+}
