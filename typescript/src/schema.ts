@@ -79,6 +79,10 @@ function literalText(v: unknown): string {
   return String(v);
 }
 
+function snapshot(v: unknown): unknown {
+  return Array.isArray(v) ? v.map(snapshot) : v;
+}
+
 function sameValue(a: unknown, b: unknown): boolean {
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => sameValue(x, b[i]));
   return Object.is(a, b);
@@ -98,7 +102,7 @@ function field(f: RawField, literals: WeakMap<Field, Map<string, { value: unknow
           optional: t.optional,
         }
       : { name: f.field, kind: PRIMITIVES[t.name] ?? "Custom", typeName: t.name, elementTypes: [], constraints, optional: t.optional };
-  literals.set(out, new Map(f.constraints.map(([k, v]) => [k, { value: constraints[k], text: literalText(v) }])));
+  literals.set(out, new Map(f.constraints.map(([k, v]) => [k, { value: snapshot(constraints[k]), text: literalText(v) }])));
   return out;
 }
 

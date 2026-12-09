@@ -177,6 +177,62 @@ describe("the old public API", () => {
     expect(code(() => rules.evalOne({ x: "no" }))).toBe("record_validation");
   });
 
+  it("new CompiledRules(engine, rules, config) takes rules written as functions", () => {
+    const seen: [Record<string, unknown>, Record<string, unknown>][] = [];
+    const engine = loadSchema("x: Int\ny: Int\nf: (n: Int) -> Int", { functions: { f: (n) => n } });
+    const rules = new CompiledRules(
+      engine,
+      [
+        {
+          id: "r",
+          fn: (record, functions) => {
+            seen.push([record, functions]);
+            return record["x"] === 1;
+          },
+          meta: { ordering: 1 },
+        },
+        { id: "never", fn: () => 1 },
+        {
+          id: "boom",
+          fn: () => {
+            throw new RangeError("no");
+          },
+        },
+      ],
+      {},
+    );
+    const result = rules.evalOne({ x: 1, y: "bad", extra: true });
+    expect(result.matched).toEqual(["r"]);
+    expect(result.diagnostics?.map((d) => d.field)).toEqual(["y"]);
+    expect(seen[0]?.[0]).toEqual({ x: 1, extra: true });
+    expect(Object.keys(seen[0]?.[1] ?? {})).toEqual(["f"]);
+    expect(rules.outcomes([{ x: 2, y: 1 }])[0]).toEqual({
+      r: { kind: "value", value: false },
+      never: { kind: "value", value: 1 },
+      boom: { kind: "error", code: "evaluation", message: "RangeError: no" },
+    });
+    const score = new CompiledRules(engine, [{ id: "a", fn: () => 2 }, { id: "b", fn: () => true }], { mode: "score" });
+    expect(score.evalOne({ x: 1, y: 1 }).score).toBe(3);
+    expect(code(() => new CompiledRules(engine, [{ id: "bad" } as never], {}))).toBe("config");
+    rules.free();
+    expect(code(() => rules.evalOne({ x: 1, y: 1 }))).toBe("config");
+    const empty = new CompiledRules(engine, [], {});
+    empty.free();
+    expect(code(() => empty.evalOne({ x: 1, y: 1 }))).toBe("config");
+  });
+
+  it("export reflects a constraint list changed in place", () => {
+    const s = parseSchema("x: Int {oneOf: [1, 2]}\ncode: Str {oneOf: ['a', 'b']}");
+    (s.fields[0]?.constraints["oneOf"] as number[]).pop();
+    (s.fields[1]?.constraints["oneOf"] as string[]).splice(0, 1, "z");
+    s.validate(new Set());
+    expect(s.export()).toBe("x: Int {oneOf: [1]}\ncode: Str {oneOf: ['z', 'b']}");
+    const reloaded = loadSchema(s.export());
+    expect(reloaded.eval([{ id: "r", expr: "x = 2" }], { x: 2, code: "z" }).matched).toEqual([]);
+    expect(reloaded.eval([{ id: "r", expr: "code = 'a'" }], { x: 1, code: "a" }).matched).toEqual([]);
+    expect(reloaded.eval([{ id: "r", expr: "x = 1 and code = 'z'" }], { x: 1, code: "z" }).matched).toEqual(["r"]);
+  });
+
   it("new Expression(root, schema, types) takes a map or an object with base()", () => {
     const root: Node = { node: "variable", name: "c", type: "email" };
     const schema = new Schema();

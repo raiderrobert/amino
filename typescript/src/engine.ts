@@ -2,7 +2,7 @@
 import { buildTree, type Node } from "./ast.js";
 import { CoreEvaluator, type CoreOutcome, type CoreRecords, CoreValidator, type CoreRule } from "./core.js";
 import { AminoError, ILL_FORMED, toError, wellFormed } from "./errors.js";
-import { build, type Options, type ResolvedOperator } from "./registration.js";
+import { build, type Func, type Options, type ResolvedOperator } from "./registration.js";
 import type { EvaluatorRuntime, ValidatorRuntime } from "./raw.js";
 import { Schema } from "./schema.js";
 
@@ -83,6 +83,8 @@ export class Expression {
 }
 
 const cores = new WeakMap<object, CoreEvaluator>();
+const engineFunctions = new WeakMap<CoreEvaluator, Readonly<Record<string, Func>>>();
+const engineSchemas = new WeakMap<CoreEvaluator, () => Schema>();
 
 /**
  * Holds a validated schema plus the registered types, operators, and functions an expression may use. Built once,
@@ -101,6 +103,8 @@ export class EvaluatingEngine {
     const { raw, built } = construct(runtime, schemaText, options, true);
     this.core = new CoreEvaluator(raw, built.callables);
     cores.set(this, this.core);
+    engineFunctions.set(this.core, { ...(options.functions ?? {}) });
+    engineSchemas.set(this.core, () => this.schema);
     this.operators = built.operators;
     this.bases = new Map([
       ...BUILTIN_TYPES.map((n): [string, string] => [n, "Str"]),
@@ -142,7 +146,7 @@ export class EvaluatingEngine {
    */
   compile(rules: Rule[], match: MatchConfig = {}): CompiledRules {
     const seen = new Set<string>();
-    const compiled: CompiledRule[] = [];
+    const compiled: CompiledExpression[] = [];
     const score = (match.mode ?? "all") === "score";
     try {
       for (const r of rules) {
@@ -182,10 +186,62 @@ export class EvaluatingEngine {
 }
 
 /** One compiled rule of a rule set, as `Engine.compile` makes it. */
-export interface CompiledRule {
+export interface CompiledExpression {
   id: string;
   rule: CoreRule;
   meta: Record<string, unknown>;
+}
+
+/**
+ * A rule written as a function, as the old package's `CompiledRules` constructor took it. `fn` gets the validated
+ * record, without the fields loose mode made missing, and the engine's functions. Its value is used like an
+ * expression's: it matches when it is `true`; `null` or `undefined` is unknown, and a throw or a value of another
+ * kind is an evaluation error.
+ */
+export interface FunctionRule {
+  id: string;
+  fn: (record: Record<string, unknown>, functions: Record<string, Func>) => unknown;
+  meta?: Record<string, unknown>;
+}
+
+export type CompiledRule = CompiledExpression | FunctionRule;
+
+/** A record without the field paths loose mode made missing, and without declared top-level fields that are null. */
+function cleaned(record: Record<string, unknown>, missing: readonly string[], schema: Schema | undefined): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...record };
+  for (const f of schema?.fields ?? []) {
+    if (out[f.name] === null || out[f.name] === undefined) delete out[f.name];
+  }
+  for (const path of missing) {
+    const parts = path.split(".");
+    let holder: Record<string, unknown> | undefined = out;
+    for (const part of parts.slice(0, -1)) {
+      const next: unknown = holder?.[part];
+      if (next === null || typeof next !== "object" || Array.isArray(next)) {
+        holder = undefined;
+        break;
+      }
+      const copy: Record<string, unknown> = { ...(next as Record<string, unknown>) };
+      holder[part] = copy;
+      holder = copy;
+    }
+    if (holder !== undefined) delete holder[parts[parts.length - 1] as string];
+  }
+  return out;
+}
+
+function functionOutcome(rule: FunctionRule, record: Record<string, unknown>, functions: Record<string, Func>): Outcome {
+  let value: unknown;
+  try {
+    value = rule.fn(record, functions);
+  } catch (e) {
+    return { kind: "error", code: "evaluation", message: e instanceof Error ? `${e.name}: ${e.message}` : String(e) };
+  }
+  if (value === null || value === undefined) return { kind: "unknown" };
+  if (typeof value === "boolean" || typeof value === "number" || typeof value === "bigint" || typeof value === "string") {
+    return { kind: "value", value };
+  }
+  return { kind: "error", code: "evaluation", message: `rule "${rule.id}" returned a ${typeof value}` };
 }
 
 function warning(path: string): string {
@@ -196,7 +252,12 @@ function warning(path: string): string {
 export class CompiledRules {
   private readonly core: CoreEvaluator;
 
-  /** Get one from `Engine.compile`. Constructed directly with no rules, it validates records and matches nothing. */
+  private released = false;
+
+  /**
+   * Get one from `Engine.compile`. Constructed directly, as the old package allowed, it takes rules written as
+   * functions (`FunctionRule`), or none, and validates records with the engine.
+   */
   constructor(
     engine: EvaluatingEngine | CoreEvaluator,
     private readonly rules: CompiledRule[] = [],
@@ -204,10 +265,27 @@ export class CompiledRules {
   ) {
     const core = engine instanceof CoreEvaluator ? engine : cores.get(engine);
     if (core === undefined) throw new AminoError("config", "CompiledRules needs an engine from this package");
+    for (const r of rules) {
+      if (!("rule" in r) && typeof (r as FunctionRule).fn !== "function") {
+        throw new AminoError("config", `rule "${String((r as { id?: unknown }).id)}" needs a compiled rule or a fn`);
+      }
+    }
     this.core = core;
   }
 
+  /** Each rule's outcomes for loaded records, in rule order. */
+  private outcomesOf(records: CoreRecords, decisions: readonly Record<string, unknown>[], missing: string[][]): Outcome[][] {
+    const functions = engineFunctions.get(this.core) ?? {};
+    let views: Record<string, unknown>[] | undefined;
+    return this.rules.map((r) => {
+      if ("rule" in r) return r.rule.outcomes(records) as Outcome[];
+      views ??= decisions.map((d, i) => cleaned(d, missing[i] ?? [], engineSchemas.get(this.core)?.()));
+      return views.map((record) => functionOutcome(r, record, { ...functions }));
+    });
+  }
+
   private load(decisions: readonly Record<string, unknown>[]): { records: CoreRecords; missing: string[][] } {
+    if (this.released) throw new AminoError("config", "the rule set was freed");
     const records = this.core.load(decisions);
     const missing: string[][] = [];
     for (const r of records.reports()) {
@@ -228,14 +306,16 @@ export class CompiledRules {
   eval(decisions: Record<string, unknown>[]): MatchResult[] {
     const { records, missing } = this.load(decisions);
     try {
+      const score = (this.cfg.mode ?? "all") === "score";
+      const legacy = this.rules.some((r) => !("rule" in r));
       const values: unknown[][] =
-        (this.cfg.mode ?? "all") === "score"
-          ? this.rules.map((r) => r.rule.outcomes(records).map((o) => (o.kind === "value" ? o.value : null)))
-          : this.rules.map((r) => r.rule.filter(records));
+        score || legacy
+          ? this.outcomesOf(records, decisions, missing).map((os) => os.map((o) => (o.kind === "value" ? o.value : null)))
+          : this.rules.map((r) => (r as CompiledExpression).rule.filter(records));
       return decisions.map((d, i) =>
         this.match(
           d["id"],
-          this.rules.map((r, k) => ({ id: r.id, value: values[k]?.[i], meta: r.meta })),
+          this.rules.map((r, k) => ({ id: r.id, value: values[k]?.[i], meta: r.meta ?? {} })),
           missing[i] ?? [],
         ),
       );
@@ -249,9 +329,9 @@ export class CompiledRules {
    * object per record, from rule id to outcome. Throws for a record strict mode rejects, as `eval` does.
    */
   outcomes(decisions: Record<string, unknown>[]): Record<string, Outcome>[] {
-    const { records } = this.load(decisions);
+    const { records, missing } = this.load(decisions);
     try {
-      const all = this.rules.map((r) => r.rule.outcomes(records) as Outcome[]);
+      const all = this.outcomesOf(records, decisions, missing);
       return decisions.map((_, i) => Object.fromEntries(this.rules.map((r, k) => [r.id, all[k]?.[i] as Outcome])));
     } finally {
       records.free();
@@ -261,7 +341,8 @@ export class CompiledRules {
   /** Releases the compiled rules' WebAssembly memory now, instead of when they are garbage collected. Freeing twice
    * does nothing. */
   free(): void {
-    for (const r of this.rules) r.rule.free();
+    this.released = true;
+    for (const r of this.rules) if ("rule" in r) r.rule.free();
   }
 
   private match(

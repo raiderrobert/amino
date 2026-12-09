@@ -36,6 +36,8 @@ const schema: Schema = parseSchema("x: Int");
 schema.validate(new Set(["sku"]));
 const empty: string = new Schema().export();
 const rebuilt = new CompiledRules(engine, [], {});
+const legacy = new CompiledRules(engine, [{ id: "r", fn: () => true, meta: {} }], {});
+const legacyResult: MatchResult = legacy.evalOne({ x: 1 });
 const root: Node = { node: "variable", name: "x", type: "Int" };
 const expr = new Expression(root, schema, { base: (n: string) => n });
 const parsed: Expression = engine.parse("x = 1");
@@ -44,4 +46,4 @@ const message: string = checked.ok ? checked.type : checked.error.message;
 const validated = loadValidator("x: Int").validate("x = 1");
 const isError: boolean = isAminoError(new AminoError("config", "x")) && validated.ok;
 
-export { compiled, empty, expr, fn, isError, message, old, parsed, rebuilt, result };
+export { compiled, empty, expr, fn, isError, legacyResult, message, old, parsed, rebuilt, result };
