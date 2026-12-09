@@ -90,3 +90,15 @@ def test_a_later_registration_with_the_wrong_base_fails_when_registration_closes
     engine.register_type("Missing", base="Str", validator=lambda v: True)
     with pytest.raises(SchemaValidationError):
         engine.freeze()
+
+
+def test_a_duplicate_is_raised_at_once_even_with_many_unregistered_types():
+    with pytest.raises(SchemaValidationError, match="more than once"):
+        amino.load_schema("a: T1\nb: T2\nc: T3\nd: T4\ne: T5\nx: Int\nx: Str")
+
+
+def test_many_unregistered_types_wait_for_registration():
+    engine = amino.load_schema("a: T1\nb: T2\nc: T3\nd: T4\ne: T5")
+    for name in ("T1", "T2", "T3", "T4", "T5"):
+        engine.register_type(name, base="Str", validator=lambda v: True)
+    engine.freeze()

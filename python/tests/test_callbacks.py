@@ -171,3 +171,14 @@ def test_a_cycle_through_a_compiled_rule_is_collected():
     del engine, holder
     gc.collect()
     assert ref() is None
+
+
+def test_an_interrupt_from_a_validator_result_propagates():
+    class Answer:
+        def __bool__(self) -> bool:
+            raise KeyboardInterrupt
+
+    engine = amino.load_schema("code: zipcode")
+    engine.register_type("zipcode", base="Str", validator=lambda v: Answer())
+    with pytest.raises(KeyboardInterrupt):
+        engine.compile([{"id": "r", "rule": "code is missing"}]).eval_single({"code": "1"})

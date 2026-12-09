@@ -301,7 +301,10 @@ impl Schema {
                 x.len() == y.len() && x.iter().zip(y).all(|(p, q)| self.data_equal(p.as_ref(), q.as_ref()))
             }
             (Some(Value::Struct(i, x)), Some(Value::Struct(j, y))) => {
-                let (left, right) = (&self.structs[*i], &self.structs[*j]);
+                let (Some(left), Some(right)) = (self.structs.get(*i), self.structs.get(*j)) else { return false };
+                if x.len() != left.fields.len() || y.len() != right.fields.len() {
+                    return false;
+                }
                 let from_left =
                     left.fields.iter().zip(x).all(|(f, v)| {
                         self.data_equal(v.as_ref(), right.field(&f.name).and_then(|(k, _)| y[k].as_ref()))
@@ -348,9 +351,12 @@ impl Schema {
                 Some(Value::List(out))
             }
             (Ty::Struct(s), Value::Struct(from, fields)) => {
-                let source = &self.structs[*from];
-                let mut out = Vec::with_capacity(self.structs[*s].fields.len());
-                for f in &self.structs[*s].fields {
+                let (source, target) = (self.structs.get(*from)?, self.structs.get(*s)?);
+                if fields.len() != source.fields.len() {
+                    return None;
+                }
+                let mut out = Vec::with_capacity(target.fields.len());
+                for f in &target.fields {
                     let v = source.field(&f.name).and_then(|(i, _)| fields[i].as_ref());
                     out.push(match v {
                         None if f.ty.optional => None,
