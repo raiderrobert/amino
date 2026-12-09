@@ -1,5 +1,7 @@
 """Decision validation in strict and loose mode (SPEC.md section 8), through the public API."""
 
+import uuid
+
 import pytest
 
 import amino
@@ -72,3 +74,38 @@ def test_registered_type_validator_runs():
 
 def test_extra_keys_are_ignored():
     assert _eval("age: Int", {"age": 1, "id": 9, "other": [1]}).warnings == []
+
+
+def test_undeclared_values_of_any_type_are_ignored():
+    cyclic: list = []
+    cyclic.append(cyclic)
+    decision = {"age": 30, "id": uuid.UUID(int=0), "blob": object(), 7: "a key that is not a string", "loop": cyclic}
+    for mode in ("strict", "loose"):
+        result = _eval("age: Int", decision, mode=mode, rule="age = 30")
+        assert result.matched == ["r"]
+        assert result.id == uuid.UUID(int=0)
+        assert result.warnings == []
+
+
+def test_a_declared_value_with_no_json_form_does_not_conform():
+    result = _eval("age: Int?", {"age": object()}, mode="loose", rule="age is missing")
+    assert result.matched == ["r"]
+    assert result.diagnostics == [amino.Diagnostic("record_validation", "age", result.warnings[0])]
+    with pytest.raises(DecisionValidationError) as info:
+        _eval("age: Int?", {"age": object()}, mode="strict")
+    assert (info.value.code, info.value.field) == ("record_validation", "age")
+
+
+def test_strict_errors_name_the_first_failing_field():
+    with pytest.raises(DecisionValidationError) as info:
+        _eval("struct A { n: Int }\na: A\nb: Str", {"a": {"n": "x"}})
+    assert info.value.field == "a.n"
+    assert info.value.code == "record_validation"
+    assert "a.n" in info.value.message and "b" in info.value.message
+
+
+def test_loose_warnings_have_structured_diagnostics():
+    result = _eval("age: Int\nname: Str", {"age": "old"}, mode="loose")
+    assert [d.field for d in result.diagnostics] == ["age", "name"]
+    assert {d.code for d in result.diagnostics} == {"record_validation"}
+    assert [d.message for d in result.diagnostics] == result.warnings

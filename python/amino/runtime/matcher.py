@@ -1,7 +1,16 @@
 """Pattern matching and result handling."""
 
 import dataclasses
-from typing import Any
+from typing import Any, NamedTuple
+
+
+class Diagnostic(NamedTuple):
+    """A problem loose decision validation found (SPEC.md section 8.5): a field it made missing, with the code
+    ``record_validation``."""
+
+    code: str
+    field: str
+    message: str
 
 
 @dataclasses.dataclass
@@ -11,6 +20,7 @@ class MatchResult:
     excluded: list[str] = dataclasses.field(default_factory=list)
     score: float | None = None
     warnings: list[str] = dataclasses.field(default_factory=list)
+    diagnostics: list[Diagnostic] = dataclasses.field(default_factory=list)
 
 
 class Matcher:

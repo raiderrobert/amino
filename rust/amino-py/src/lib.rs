@@ -1,6 +1,7 @@
 //! Python bindings for amino-core: the native layer of the `amino` package in `python/`, which is the public API.
 
-use std::sync::{Arc, OnceLock};
+use std::cell::RefCell;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use amino_core::eval::{FunctionImpl, OperatorImpl};
 use amino_core::expr::ops::check_registration;
@@ -8,14 +9,15 @@ use amino_core::literal::Lit;
 use amino_core::record::Json;
 use amino_core::schema::parse::{Decl, FieldDecl, TypeExpr, TypeKind, parse_schema};
 use amino_core::schema::{Schema, check_custom_type_name};
-use amino_core::types::{CustomType, Elem, Prim, Ty, Validator, builtin_custom_types};
+use amino_core::types::{CustomType, Prim, Ty, Validator, builtin_custom_types};
 use amino_core::value::Value;
 use amino_core::{Compiled, Engine as CoreEngine, Error, Fixity, Mode, OperatorDef, Outcome, Preset, TreeNode};
-use pyo3::BoundObject;
 use pyo3::create_exception;
 use pyo3::exceptions::PyException;
+use pyo3::gc::PyVisit;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple};
+use pyo3::{BoundObject, PyTraverseError};
 
 create_exception!(
     _native,
@@ -34,77 +36,81 @@ fn config_error(message: impl Into<String>) -> PyErr {
 
 const ILL_FORMED: &str = "text contains a lone surrogate, which is not a Unicode scalar value";
 
-/// The deepest nesting of dicts, lists, and tuples a record may have.
+/// The deepest nesting of dicts, lists, and tuples read from a record; anything deeper is opaque.
 const MAX_RECORD_DEPTH: usize = 128;
 
-/// Converts a Python value to the JSON data model (SPEC.md §8.1). A bool is never a number. Nesting is bounded and a
-/// container that contains itself is refused, so a hostile record raises an error instead of exhausting the stack.
-fn to_json(obj: &Bound<'_, PyAny>) -> PyResult<Json> {
+/// Converts a Python value to the JSON data model (SPEC.md §8.1). A bool is never a number. A value with no JSON
+/// form becomes [`Json::Opaque`], which conforms to no type and is ignored in an undeclared field: an object of
+/// another type, a container that contains itself, nesting deeper than [`MAX_RECORD_DEPTH`], and, in a dict, an
+/// entry whose key is not a string, which no declared field can name. So a record's undeclared keys never stop it
+/// from being validated.
+fn to_json(obj: &Bound<'_, PyAny>) -> Json {
     to_json_at(obj, &mut Vec::new())
 }
 
-fn to_json_at(obj: &Bound<'_, PyAny>, path: &mut Vec<usize>) -> PyResult<Json> {
+fn to_json_at(obj: &Bound<'_, PyAny>, path: &mut Vec<usize>) -> Json {
     if obj.is_none() {
-        return Ok(Json::Null);
+        return Json::Null;
     }
     if let Ok(b) = obj.cast::<PyBool>() {
-        return Ok(Json::Bool(b.is_true()));
+        return Json::Bool(b.is_true());
     }
     if let Ok(i) = obj.cast::<PyInt>() {
-        return Ok(match i.extract::<i64>() {
+        return match i.extract::<i64>() {
             Ok(v) => Json::int(v),
             Err(_) => Json::Number(amino_core::record::Number {
                 exact: None,
                 float: i.extract::<f64>().unwrap_or(f64::INFINITY),
             }),
-        });
+        };
     }
     if let Ok(f) = obj.cast::<PyFloat>() {
-        return Ok(Json::float(f.value()));
+        return Json::float(f.value());
     }
     if let Ok(s) = obj.cast::<PyString>() {
-        return Ok(s.to_str().map_or(Json::NotScalar, |s| Json::Str(s.to_owned())));
+        return s.to_str().map_or(Json::NotScalar, |s| Json::Str(s.to_owned()));
     }
     let id = obj.as_ptr() as usize;
-    if path.contains(&id) {
-        return Err(config_error("a record contains itself"));
-    }
-    if path.len() >= MAX_RECORD_DEPTH {
-        return Err(config_error(format!("a record is nested more than {MAX_RECORD_DEPTH} deep")));
+    if path.contains(&id) || path.len() >= MAX_RECORD_DEPTH {
+        return Json::Opaque;
     }
     path.push(id);
     let result = if let Ok(d) = obj.cast::<PyDict>() {
         let mut entries = Vec::with_capacity(d.len());
         for (k, v) in d.iter() {
-            let key = k.cast::<PyString>().map_err(|_| config_error("record keys must be strings"))?;
-            let key = key.to_str().map_err(|_| config_error(ILL_FORMED))?;
-            entries.push((key.to_owned(), to_json_at(&v, path)?));
+            if let Ok(key) = k.cast::<PyString>().map_err(PyErr::from).and_then(|k| Ok(k.to_str()?.to_owned())) {
+                entries.push((key, to_json_at(&v, path)));
+            }
         }
-        Ok(Json::Object(entries))
+        Json::Object(entries)
     } else if let Ok(l) = obj.cast::<PyList>() {
-        l.iter().map(|v| to_json_at(&v, path)).collect::<PyResult<Vec<_>>>().map(Json::Array)
+        Json::Array(l.iter().map(|v| to_json_at(&v, path)).collect())
     } else if let Ok(t) = obj.cast::<PyTuple>() {
-        t.iter().map(|v| to_json_at(&v, path)).collect::<PyResult<Vec<_>>>().map(Json::Array)
+        Json::Array(t.iter().map(|v| to_json_at(&v, path)).collect())
     } else {
-        Err(config_error(format!("unsupported record value of type {}", obj.get_type().name()?)))
+        Json::Opaque
     };
     path.pop();
     result
 }
 
 fn records_of(records: &Bound<'_, PyAny>) -> PyResult<Vec<Json>> {
-    records.try_iter()?.map(|r| to_json(&r?)).collect()
+    records.try_iter()?.map(|r| Ok(to_json(&r?))).collect()
 }
 
-/// What validation reported for one record: `(warnings, None)`, or `(None, (code, message))` for a record strict
-/// mode rejected.
-type Report = (Option<Vec<String>>, Option<(String, String)>);
+/// What validation reported for one record: `(warnings, None)`, or `(None, (code, message, paths))` for a record
+/// strict mode rejected, where `paths` are the field paths that did not conform.
+type Report = (Option<Vec<String>>, Option<(String, String, Vec<String>)>);
 
-fn report(r: &amino_core::Result<Vec<String>>) -> Report {
+fn report(r: &amino_core::Result<Vec<String>>, rejected_paths: &[String]) -> Report {
     match r {
         Ok(w) => (Some(w.clone()), None),
-        Err(e) => (None, Some((e.code.as_str().to_owned(), e.message.clone()))),
+        Err(e) => (None, Some((e.code.as_str().to_owned(), e.message.clone(), rejected_paths.to_vec()))),
     }
+}
+
+fn reports(loaded: &amino_core::Loaded) -> Vec<Report> {
+    loaded.reports().iter().zip(loaded.rejected_paths()).map(|(r, p)| report(r, p)).collect()
 }
 
 /// One outcome as `(kind, value, message)`: kind is `value`, `unknown`, `error` (code `evaluation`), or `rejected`
@@ -126,38 +132,32 @@ fn value_object(py: Python<'_>, v: &Value) -> PyResult<Py<PyAny>> {
         Value::Int(i) => i.into_pyobject(py)?.into_any().unbind(),
         Value::Float(f) => PyFloat::new(py, *f).into_any().unbind(),
         Value::Str(s) => PyString::new(py, s).into_any().unbind(),
-        Value::List(_) | Value::Struct(_) | Value::Incomplete(_) => {
+        Value::List(_) | Value::Struct(..) | Value::Incomplete(..) => {
             unreachable!("SPEC.md §7.6 rejects list and struct results")
         }
     })
 }
 
-/// A value passed to developer code: a struct becomes a dict with every field, `None` for a missing one, and a list a
-/// list. `ty` is the declared type, which names a struct's fields.
-fn value_arg(py: Python<'_>, schema: &Schema, v: &Value, ty: Option<&Ty>) -> PyResult<Py<PyAny>> {
+/// A value passed to developer code: a struct becomes a dict with every field of its struct, `None` for a missing
+/// one, and a list a list.
+fn value_arg(py: Python<'_>, schema: &Schema, v: &Value) -> PyResult<Py<PyAny>> {
     match v {
-        Value::Struct(fields) | Value::Incomplete(fields) => {
+        Value::Struct(s, fields) | Value::Incomplete(s, fields) => {
             let d = PyDict::new(py);
-            if let Some(Ty::Struct(s)) = ty {
-                for (f, fv) in schema.structs[*s].fields.iter().zip(fields) {
-                    let item = match fv {
-                        Some(fv) => value_arg(py, schema, fv, Some(&f.ty.ty))?,
-                        None => py.None(),
-                    };
-                    d.set_item(&f.name, item)?;
-                }
+            for (f, fv) in schema.structs[*s].fields.iter().zip(fields) {
+                let item = match fv {
+                    Some(fv) => value_arg(py, schema, fv)?,
+                    None => py.None(),
+                };
+                d.set_item(&f.name, item)?;
             }
             Ok(d.into_any().unbind())
         }
         Value::List(items) => {
-            let elems: &[Elem] = match ty {
-                Some(Ty::List(e)) => e,
-                _ => &[],
-            };
             let out = PyList::empty(py);
             for it in items {
                 match it {
-                    Some(x) => out.append(value_arg(py, schema, x, element_type(schema, x, elems))?)?,
+                    Some(x) => out.append(value_arg(py, schema, x)?)?,
                     None => out.append(py.None())?,
                 }
             }
@@ -167,27 +167,17 @@ fn value_arg(py: Python<'_>, schema: &Schema, v: &Value, ty: Option<&Ty>) -> PyR
     }
 }
 
-/// The member of a list's element union a converted element came from, as far as its value shows it.
-fn element_type<'a>(schema: &Schema, v: &Value, elems: &'a [Elem]) -> Option<&'a Ty> {
-    elems.iter().map(|e| &e.ty).find(|t| match (v, t) {
-        (Value::Struct(f) | Value::Incomplete(f), Ty::Struct(s)) => schema.structs[*s].fields.len() == f.len(),
-        (Value::Struct(_) | Value::Incomplete(_), _) => false,
-        (Value::List(_), t) => matches!(t, Ty::List(_)),
-        (_, t) => !matches!(t, Ty::List(_) | Ty::Struct(_)),
-    })
-}
-
 /// Reads what developer code returned as a value of the declared type, without constraints (SPEC.md §9.5 step 6).
 /// `None` means it returned `None`.
 fn returned(result: &Bound<'_, PyAny>, schema: &Schema, ty: &Ty) -> Result<Option<Value>, String> {
-    let json = to_json(result).map_err(|e| e.to_string())?;
+    let json = to_json(result);
     if matches!(json, Json::Null) {
         return Ok(None);
     }
-    schema
-        .conform_unconstrained(&json, ty)
-        .map(Some)
-        .ok_or_else(|| format!("returned a value that is not a {}", schema.type_name(ty)))
+    schema.conform_unconstrained(&json, ty).map(Some).ok_or_else(|| {
+        let got = result.get_type().name().map_or_else(|_| "a value".to_owned(), |n| n.to_string());
+        format!("returned {got}, which is not a {}", schema.type_name(ty))
+    })
 }
 
 /// What the closures of one engine's registrations need once the engine is built.
@@ -198,47 +188,132 @@ struct Shared {
     operators: OnceLock<Vec<(Vec<Ty>, Ty)>>,
 }
 
-const NOT_BUILT: &str = "the engine is not built yet";
+/// The Python callables an engine's registrations call. The closures the core holds refer to them by index; the
+/// `Engine` object owns them, and reports them to Python's cyclic garbage collector, so a callable that refers back
+/// to its engine does not keep the engine alive.
+#[derive(Default)]
+struct Callables(Mutex<Vec<Option<Py<PyAny>>>>);
 
-fn py_validator(f: Py<PyAny>) -> Validator {
+impl Callables {
+    fn add(&self, f: Py<PyAny>) -> usize {
+        let mut v = self.0.lock().expect("callables lock");
+        v.push(Some(f));
+        v.len() - 1
+    }
+
+    fn get(&self, py: Python<'_>, i: usize) -> Option<Py<PyAny>> {
+        self.0.lock().ok()?.get(i)?.as_ref().map(|f| f.clone_ref(py))
+    }
+
+    fn traverse(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
+        if let Ok(v) = self.0.try_lock() {
+            for f in v.iter().flatten() {
+                visit.call(f)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn clear(&self) {
+        let taken: Vec<Option<Py<PyAny>>> = match self.0.lock() {
+            Ok(mut v) => v.iter_mut().map(Option::take).collect(),
+            Err(_) => return,
+        };
+        drop(taken);
+    }
+}
+
+const NOT_BUILT: &str = "the engine is not built yet";
+const CLEARED: &str = "the engine was cleared by the garbage collector";
+const INTERRUPTED: &str = "interrupted";
+
+thread_local! {
+    /// An exception a callable raised that is not an `Exception`, such as `KeyboardInterrupt` or `SystemExit`, kept
+    /// to raise when the binding returns to Python.
+    static INTERRUPT: RefCell<Option<PyErr>> = const { RefCell::new(None) };
+}
+
+fn interrupted() -> bool {
+    INTERRUPT.with(|c| c.borrow().is_some())
+}
+
+/// Runs work that may call developer code, and raises any interrupt that code raised. After an interrupt, every
+/// later call fails at once without running Python, so the work finishes quickly.
+fn guarded<T>(work: impl FnOnce() -> T) -> PyResult<T> {
+    INTERRUPT.with(|c| c.borrow_mut().take());
+    let out = work();
+    match INTERRUPT.with(|c| c.borrow_mut().take()) {
+        Some(e) => Err(e),
+        None => Ok(out),
+    }
+}
+
+/// Calls developer code. An ordinary exception becomes an error message; an exception that is not an `Exception`
+/// is kept for [`guarded`] to raise.
+fn call<'py>(
+    py: Python<'py>,
+    callables: &Callables,
+    index: usize,
+    args: Bound<'py, PyTuple>,
+) -> Result<Bound<'py, PyAny>, String> {
+    if interrupted() {
+        return Err(INTERRUPTED.to_owned());
+    }
+    let f = callables.get(py, index).ok_or(CLEARED)?;
+    f.bind(py).call1(args).map_err(|e| {
+        let message = e.to_string();
+        if !e.is_instance_of::<PyException>(py) {
+            INTERRUPT.with(|c| {
+                c.borrow_mut().get_or_insert(e);
+            });
+        }
+        message
+    })
+}
+
+fn py_validator(callables: Arc<Callables>, index: usize) -> Validator {
     Arc::new(move |v: &Value| {
         Python::attach(|py| {
             let Ok(arg) = value_object(py, v) else { return false };
-            f.bind(py).call1((arg,)).and_then(|r| r.is_truthy()).unwrap_or(false)
+            let Ok(args) = PyTuple::new(py, [arg]) else { return false };
+            match call(py, &callables, index, args) {
+                Ok(r) => r.is_truthy().unwrap_or(false),
+                Err(_) => false,
+            }
         })
     })
 }
 
-fn py_function(f: Py<PyAny>, shared: Arc<Shared>, name: String) -> FunctionImpl {
+fn py_function(callables: Arc<Callables>, index: usize, shared: Arc<Shared>, name: String) -> FunctionImpl {
     Arc::new(move |args: &[Option<Value>]| {
         Python::attach(|py| {
             let schema = shared.schema.get().ok_or(NOT_BUILT)?;
             let (_, decl) = schema.function(&name).ok_or(NOT_BUILT)?;
             let mut objects = Vec::with_capacity(args.len());
-            for (a, p) in args.iter().zip(&decl.params) {
+            for a in args {
                 objects.push(match a {
-                    Some(v) => value_arg(py, schema, v, Some(&p.ty.ty)).map_err(|e| e.to_string())?,
+                    Some(v) => value_arg(py, schema, v).map_err(|e| e.to_string())?,
                     None => py.None(),
                 });
             }
             let args = PyTuple::new(py, objects).map_err(|e| e.to_string())?;
-            let result = f.bind(py).call1(args).map_err(|e| e.to_string())?;
+            let result = call(py, &callables, index, args)?;
             returned(&result, schema, &decl.result.ty)
         })
     })
 }
 
-fn py_operator(f: Py<PyAny>, shared: Arc<Shared>, index: usize) -> OperatorImpl {
+fn py_operator(callables: Arc<Callables>, index: usize, shared: Arc<Shared>, operator: usize) -> OperatorImpl {
     Arc::new(move |operands: &[Value]| {
         Python::attach(|py| {
             let schema = shared.schema.get().ok_or(NOT_BUILT)?;
-            let (inputs, result) = &shared.operators.get().ok_or(NOT_BUILT)?[index];
+            let (_, result) = &shared.operators.get().ok_or(NOT_BUILT)?[operator];
             let mut objects = Vec::with_capacity(operands.len());
-            for (v, t) in operands.iter().zip(inputs) {
-                objects.push(value_arg(py, schema, v, Some(t)).map_err(|e| e.to_string())?);
+            for v in operands {
+                objects.push(value_arg(py, schema, v).map_err(|e| e.to_string())?);
             }
             let args = PyTuple::new(py, objects).map_err(|e| e.to_string())?;
-            let r = f.bind(py).call1(args).map_err(|e| e.to_string())?;
+            let r = call(py, &callables, index, args)?;
             returned(&r, schema, result)?.ok_or_else(|| "returned None".to_owned())
         })
     })
@@ -402,6 +477,7 @@ fn builtin_type_accepts(name: &str, value: &Bound<'_, PyAny>) -> bool {
 #[pyclass(frozen, module = "amino._native")]
 struct Engine {
     inner: CoreEngine,
+    callables: Arc<Callables>,
 }
 
 #[pymethods]
@@ -426,6 +502,7 @@ impl Engine {
     ) -> PyResult<Self> {
         let schema = text_of(schema, "schema_parse")?;
         let shared = Arc::new(Shared::default());
+        let callables = Arc::new(Callables::default());
         let mut b = CoreEngine::builder(schema)
             .preset(preset(operators)?)
             .max_length(max_length)
@@ -434,14 +511,17 @@ impl Engine {
         for (name, base, validator) in types {
             let base = Prim::from_name(&base)
                 .ok_or_else(|| config_error(format!("the base type of {name} must be Int, Float, Str, or Bool")))?;
-            b = b.custom_type(&name, base, py_validator(validator)).map_err(|e| native_error(&e, ""))?;
+            let validator = py_validator(callables.clone(), callables.add(validator));
+            b = b.custom_type(&name, base, validator).map_err(|e| native_error(&e, ""))?;
         }
         let mut signatures = Vec::with_capacity(custom_operators.len());
         for (index, (spec, implementation)) in custom_operators.into_iter().enumerate() {
             let def = operator_def(spec)?;
             signatures.push((def.input_types.clone(), def.result_type.clone()));
             b = match implementation {
-                Some(f) => b.operator_with(def, py_operator(f, shared.clone(), index)),
+                Some(f) => {
+                    b.operator_with(def, py_operator(callables.clone(), callables.add(f), shared.clone(), index))
+                }
                 None => b.operator(def),
             }
             .map_err(|e| native_error(&e, ""))?;
@@ -461,7 +541,8 @@ impl Engine {
             for (k, v) in functions.iter() {
                 let name: String = k.extract()?;
                 if declared.contains(&name) {
-                    b = b.function(&name, py_function(v.unbind(), shared.clone(), name.clone()));
+                    let f = py_function(callables.clone(), callables.add(v.unbind()), shared.clone(), name.clone());
+                    b = b.function(&name, f);
                 }
             }
         }
@@ -478,7 +559,15 @@ impl Engine {
             .map_err(|e| native_error(&e, ""))?;
         let _ = shared.operators.set(resolved);
         let _ = shared.schema.set(built.clone());
-        Ok(Engine { inner })
+        Ok(Engine { inner, callables })
+    }
+
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        self.callables.traverse(&visit)
+    }
+
+    fn __clear__(&self) {
+        self.callables.clear();
     }
 
     /// Parses and type-checks an expression. Returns `(True, type, None, None)` or `(False, code, message, offset)`.
@@ -505,27 +594,34 @@ impl Engine {
         self.inner.schema().export()
     }
 
-    /// Validates records once, for evaluation by many rules of this engine.
-    fn load(&self, records: &Bound<'_, PyAny>) -> PyResult<Records> {
-        Ok(Records { inner: self.inner.load(&records_of(records)?) })
+    /// Validates records once, for evaluation by many rules of this engine. Runs without holding the interpreter,
+    /// except while a custom type's validator runs.
+    fn load(&self, py: Python<'_>, records: &Bound<'_, PyAny>) -> PyResult<Records> {
+        let records = records_of(records)?;
+        let inner = guarded(|| py.detach(|| self.inner.load(&records)))?;
+        Ok(Records { inner })
     }
 
     /// Validates one record in the engine's mode (SPEC.md §8.5).
-    fn validate_record(&self, record: &Bound<'_, PyAny>) -> PyResult<Report> {
-        Ok(report(&self.inner.validate_record(&to_json(record)?).map(|(_, w)| w)))
+    fn validate_record(&self, py: Python<'_>, record: &Bound<'_, PyAny>) -> PyResult<Report> {
+        let records = [to_json(record)];
+        let loaded = guarded(|| py.detach(|| self.inner.load(&records)))?;
+        Ok(reports(&loaded).remove(0))
     }
 
     /// Compiles an expression for evaluation.
-    fn compile(&self, text: &Bound<'_, PyString>) -> PyResult<Rule> {
+    fn compile(slf: &Bound<'_, Self>, text: &Bound<'_, PyString>) -> PyResult<Rule> {
         let text = text_of(text, "syntax")?;
-        self.inner.compile(text).map(|inner| Rule { inner }).map_err(|e| native_error(&e, text))
+        let inner = slf.get().inner.compile(text).map_err(|e| native_error(&e, text))?;
+        Ok(Rule { inner, engine: slf.clone().unbind() })
     }
 }
 
-/// A compiled expression.
+/// A compiled expression. It keeps its `Engine` object, which owns the Python callables the expression may call.
 #[pyclass(frozen, module = "amino._native")]
 struct Rule {
     inner: Compiled,
+    engine: Py<Engine>,
 }
 
 #[pymethods]
@@ -538,11 +634,13 @@ impl Rule {
     /// Validates each record in the engine's mode, or takes records from `Engine.load`, and reports whether the
     /// expression matches it. Raises `type_mismatch` for an expression whose type is not `Bool`, and `config` for
     /// records another engine loaded.
-    fn filter(&self, records: &Bound<'_, PyAny>) -> PyResult<Vec<bool>> {
+    fn filter(&self, py: Python<'_>, records: &Bound<'_, PyAny>) -> PyResult<Vec<bool>> {
         let flags = if let Ok(loaded) = records.cast::<Records>() {
-            self.inner.filter_loaded(&loaded.get().inner)
+            let loaded = &loaded.get().inner;
+            guarded(|| py.detach(|| self.inner.filter_loaded(loaded)))?
         } else {
-            self.inner.filter(&records_of(records)?)
+            let records = records_of(records)?;
+            guarded(|| py.detach(|| self.inner.filter(&records)))?
         };
         flags.map_err(|e| native_error(&e, ""))
     }
@@ -550,11 +648,17 @@ impl Rule {
     /// Each record's outcome (SPEC.md §9.7), for an expression of any type, as `(kind, value, message)`.
     fn outcomes(&self, py: Python<'_>, records: &Bound<'_, PyAny>) -> PyResult<Vec<OutcomeTuple>> {
         let outcomes = if let Ok(loaded) = records.cast::<Records>() {
-            self.inner.outcomes_loaded(&loaded.get().inner).map_err(|e| native_error(&e, ""))?
+            let loaded = &loaded.get().inner;
+            guarded(|| py.detach(|| self.inner.outcomes_loaded(loaded)))?.map_err(|e| native_error(&e, ""))?
         } else {
-            self.inner.outcomes(&records_of(records)?)
+            let records = records_of(records)?;
+            guarded(|| py.detach(|| self.inner.outcomes(&records)))?
         };
         outcomes.iter().map(|o| outcome_tuple(py, o)).collect()
+    }
+
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        visit.call(&self.engine)
     }
 }
 
@@ -572,7 +676,7 @@ impl Records {
 
     /// What validation reported for each record.
     fn reports(&self) -> Vec<Report> {
-        self.inner.reports().iter().map(report).collect()
+        reports(&self.inner)
     }
 }
 

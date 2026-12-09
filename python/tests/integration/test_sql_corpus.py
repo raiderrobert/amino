@@ -123,8 +123,9 @@ def test_sql_target_matches_corpus(stem, doc, case, target, request):
     mapping = {p: c for p, c, _ in _columns(doc["schema"]) if "." in p}
     backend = PostgresBackend(columns=mapping) if target == "postgres" else ClickHouseBackend(columns=mapping)
     if case.get("sql") == "unsupported" or "reject" in case:
-        with pytest.raises(UnsupportedExpressionError):
+        with pytest.raises(UnsupportedExpressionError) as info:
             backend.compile(engine.parse(case["expression"]))
+        assert info.value.code == "unsupported"
         return
     conn = request.getfixturevalue("pg_conn" if target == "postgres" else "ch_client")
     _load(stem, doc, target, conn)

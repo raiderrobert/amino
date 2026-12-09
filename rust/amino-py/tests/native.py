@@ -40,22 +40,26 @@ def main() -> None:
     assert x.compile("x = 3").filter(loaded) == [True]
     raises("config", minimum.compile("x = 3").filter, loaded)
     raises("config", minimum.compile("x = 3").outcomes, loaded)
-    assert minimum.load([{"x": 3}]).reports() == [RecordReport(True, ["x"], None, None)]
-    assert minimum.validate_record({"x": 3}) == RecordReport(True, ["x"], None, None)
+    assert minimum.load([{"x": 3}]).reports() == [RecordReport(True, ["x"], None, None, [])]
+    assert minimum.validate_record({"x": 3}) == RecordReport(True, ["x"], None, None, [])
 
     strict = Engine("x: Int {min: 5}", mode="strict")
     rejected = strict.load([{"x": 3}, {"x": 7}])
     assert rejected.reports()[0].code == "record_validation"
+    assert rejected.reports()[0].paths == ["x"]
     assert [o.kind for o in strict.compile("x = 7").outcomes(rejected)] == ["rejected", "value"]
     assert strict.compile("x = 7").outcomes(rejected)[0].code == "record_validation"
 
     cyclic: dict = {"x": 1}
     cyclic["self"] = cyclic
-    raises("config", x.compile("x = 1").filter, [cyclic])
+    assert x.compile("x = 1").filter([cyclic]) == [True]
     deep: object = 1
     for _ in range(10_000):
         deep = [deep]
-    raises("config", x.compile("x = 1").filter, [{"x": 1, "junk": deep}])
+    assert x.compile("x = 1").filter([{"x": 1, "junk": deep, "id": object(), 3: "key"}]) == [True]
+    assert x.load([{"x": object()}]).reports() == [RecordReport(True, ["x"], None, None, [])]
+    report = strict.validate_record({"x": object()})
+    assert (report.ok, report.code, report.paths) == (False, "record_validation", ["x"])
     print("native python: ok")
 
 

@@ -61,3 +61,32 @@ def test_failed_validation_leaves_registration_open():
         engine.freeze()
     engine.register_type("zipcode", base="Str", validator=lambda v: True)
     engine.freeze()
+
+
+def test_an_error_no_registration_can_fix_is_raised_at_once():
+    with pytest.raises(SchemaValidationError, match="more than once"):
+        amino.load_schema("x: Missing\nx: Int")
+
+
+def test_an_unknown_name_that_cannot_be_registered_is_raised_at_once():
+    with pytest.raises(SchemaValidationError):
+        amino.load_schema("x: Date")
+
+
+@pytest.mark.parametrize(
+    "schema, base",
+    [("x: Missing {min: 1}", "Int"), ("x: Missing {minLength: 1}", "Str"), ("a: P\nb: Q {min: 0.5}", "Float")],
+)
+def test_constraints_that_depend_on_a_later_registration_wait_for_it(schema, base):
+    engine = amino.load_schema(schema)
+    for name in ("Missing", "P", "Q"):
+        if name in schema:
+            engine.register_type(name, base=base if name != "P" else "Str", validator=lambda v: True)
+    engine.freeze()
+
+
+def test_a_later_registration_with_the_wrong_base_fails_when_registration_closes():
+    engine = amino.load_schema("x: Missing {min: 1}")
+    engine.register_type("Missing", base="Str", validator=lambda v: True)
+    with pytest.raises(SchemaValidationError):
+        engine.freeze()

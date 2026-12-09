@@ -47,13 +47,15 @@ class RecordReport(NamedTuple):
     """What record validation reported (SPEC.md section 8.5).
 
     In loose mode, ``warnings`` lists the field paths made missing, each a warning with the code
-    ``record_validation``. In strict mode, a record that does not conform has ``ok`` false, that code, and a message.
+    ``record_validation``. In strict mode, a record that does not conform has ``ok`` false, that code, a message, and
+    in ``paths`` the field paths that did not conform.
     """
 
     ok: bool
     warnings: list[str]
     code: str | None
     message: str | None
+    paths: list[str]
 
 
 class Outcome(NamedTuple):
@@ -85,11 +87,14 @@ class OperatorSpec(NamedTuple):
 _CODES = {"error": "evaluation", "rejected": "record_validation"}
 
 
-def _report(raw: tuple[list[str] | None, tuple[str, str] | None]) -> RecordReport:
+RawReport = tuple[list[str] | None, tuple[str, str, list[str]] | None]
+
+
+def _report(raw: RawReport) -> RecordReport:
     warnings, error = raw
     if error is None:
-        return RecordReport(True, warnings or [], None, None)
-    return RecordReport(False, [], error[0], error[1])
+        return RecordReport(True, warnings or [], None, None, [])
+    return RecordReport(False, [], error[0], error[1], error[2])
 
 
 def _call(fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
@@ -137,9 +142,9 @@ class Records:
         """What validation reported for each record."""
         return [_report(r) for r in self._native.reports()]
 
-    def raw_reports(self) -> list[tuple[list[str] | None, tuple[str, str] | None]]:
+    def raw_reports(self) -> list[RawReport]:
         """What validation reported for each record, as the extension returns it: ``(warnings, None)``, or ``(None,
-        (code, message))`` for a record strict mode rejected."""
+        (code, message, paths))`` for a record strict mode rejected."""
         return self._native.reports()
 
 

@@ -1,3 +1,7 @@
+import json
+import pathlib
+
+import amino
 from amino.schema.ast import SchemaType
 from amino.schema.parser import parse_schema
 from amino.schema.registry import SchemaRegistry
@@ -40,3 +44,35 @@ def test_known_type_names_includes_custom():
 def test_struct_field_keeps_its_constraints():
     f = _reg("struct Foo { age: Int {min: 0} }\nx: Foo").get_field("x.age")
     assert f is not None and f.constraints == {"min": 0}
+
+
+def test_expression_schema_exports_the_engine_schema():
+    engine = amino.load_schema("struct P { x: Int {min: 0} }\np: P\nname: Str?\nf: (a: Int, b: Str?) -> Bool")
+    expr = engine.parse("p.x = 1")
+    assert expr.schema.export_schema() == engine.export_schema()
+    assert "struct P { x: Int {min: 0} }" in expr.schema.export_schema()
+
+
+def _corpus_schemas() -> list[str]:
+    corpus = pathlib.Path(__file__).resolve().parents[2] / "spec" / "conformance"
+    out = []
+    for path in sorted(corpus.glob("*/*.json")):
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(doc.get("schema"), str):
+            out.append(doc["schema"])
+        out.extend(c["schema"] for c in doc["cases"] if c.get("expect") == "accept" and "schema" in c)
+    return out
+
+
+def test_a_registry_built_by_hand_exports_text_the_core_reads_back():
+    checked = 0
+    for text in [*_corpus_schemas(), "c: Str {pattern: '[a-z]+', oneOf: ['ab', 'cd']}\nr: Float {min: 0.000001}"]:
+        try:
+            engine = amino.load_schema(text)
+            expected = engine.export_schema()
+        except amino.AminoError:
+            continue
+        exported = SchemaRegistry(parse_schema(text)).export_schema()
+        assert amino.load_schema(exported).export_schema() == expected, text
+        checked += 1
+    assert checked > 50

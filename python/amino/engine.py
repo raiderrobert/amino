@@ -1,10 +1,12 @@
 # amino/engine.py
+import itertools
 from collections.abc import Callable
 from typing import Any, Literal, cast
 
 from amino import _core
 from amino.errors import (
     AminoError,
+    ConfigError,
     EngineAlreadyFrozenError,
     OperatorConflictError,
     SchemaValidationError,
@@ -22,6 +24,7 @@ from amino.types.registry import TypeRegistry
 
 _BASES = ("Str", "Int", "Float", "Bool")
 _BUILTIN_LEVELS = {10: "left", 20: "left", 40: "none"}
+_MAX_PROBED_TYPES = 4
 
 
 class Engine:
@@ -29,7 +32,7 @@ class Engine:
 
     Registration stays open until the first ``parse()``, ``compile()``, ``eval()``, ``export_schema()``, or
     ``freeze()``. Schema validation completes then, against the final set of custom types (SPEC.md section 5.7).
-    A schema that is invalid whatever is registered later, such as one with a duplicate name, is rejected at once.
+    A schema that no later registration could make valid, such as one with a duplicate name, is rejected at once.
     """
 
     def __init__(
@@ -57,11 +60,34 @@ class Engine:
         self._core: _core.Engine | None = None
         try:
             self._core = self._build()
-        except SchemaValidationError:
-            if type_names(self._ast) <= self._known_type_names():
-                raise
+        except SchemaValidationError as error:
+            self._raise_unless_repairable(error)
 
     # ── Registration ──────────────────────────────────────────────────
+
+    def _raise_unless_repairable(self, error: SchemaValidationError) -> None:
+        """Raise a schema validation error unless registering the custom types the schema names but nobody has
+        registered yet could fix it. Tries every base type for each, so only the errors those registrations cannot
+        affect, such as a duplicate name, are raised now; the rest wait for registration to close."""
+        unknown = sorted(type_names(self._ast) - self._known_type_names())
+        if not unknown:
+            raise error
+        if len(unknown) > _MAX_PROBED_TYPES:
+            return
+        first: SchemaValidationError | None = None
+        for bases in itertools.product(_BASES, repeat=len(unknown)):
+            try:
+                _core.Engine(
+                    self._text,
+                    operators=self._preset,
+                    types=[(name, base, _accept) for name, base in zip(unknown, bases, strict=True)],
+                )
+                return
+            except SchemaValidationError as e:
+                first = first or e
+            except ConfigError:
+                raise error from None
+        raise first or error
 
     def _known_type_names(self) -> set[str]:
         structs = {s.name for s in self._ast.structs}
@@ -169,10 +195,13 @@ class Engine:
         Freezes the engine, since operator resolution happens here. The
         returned ``Expression`` can be handed to any backend.
         """
-        nodes, return_type = self._frozen_core().tree(text)
+        core = self._frozen_core()
+        nodes, return_type = core.tree(text)
         ast = from_tree(nodes, return_type, [op.fn for op in self._operators])
         if self._schema is None:
-            self._schema = SchemaRegistry(self._ast, known_custom_types=self._type_registry.registered_names())
+            self._schema = SchemaRegistry(
+                self._ast, known_custom_types=self._type_registry.registered_names(), export=core.export
+            )
         return Expression(ast=ast, schema=self._schema, types=self._type_registry)
 
     def compile(self, rules: list[dict[str, Any]], match: dict | None = None) -> CompiledRules:
@@ -207,6 +236,10 @@ class Engine:
     def export_schema(self) -> str:
         """The schema as schema text (SPEC.md section 5.10). Freezes the engine."""
         return self._frozen_core().export()
+
+
+def _accept(_value: object) -> bool:
+    return True
 
 
 def _spec(op: OperatorDef) -> _core.OperatorSpec:

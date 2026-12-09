@@ -4,7 +4,7 @@ from typing import Any
 LANGUAGE_VERSION: str
 
 OperatorSpec = tuple[str, str, int, list[str], str]
-Report = tuple[list[str] | None, tuple[str, str] | None]
+Report = tuple[list[str] | None, tuple[str, str, list[str]] | None]
 
 class NativeError(Exception): ...
 

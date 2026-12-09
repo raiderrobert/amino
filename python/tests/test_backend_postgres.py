@@ -141,5 +141,6 @@ def test_struct_presence_needs_a_column(engine):
 
 
 def test_non_bool_expression_is_unsupported(engine):
-    with pytest.raises(UnsupportedExpressionError, match="Int"):
+    with pytest.raises(UnsupportedExpressionError, match="Int") as info:
         compile_pg(engine, "score")
+    assert info.value.code == "unsupported"
