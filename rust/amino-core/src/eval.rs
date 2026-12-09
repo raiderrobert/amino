@@ -272,7 +272,7 @@ impl Ir {
                 let Some(Some(mut cur)) = rec.fields.get(path[0]).map(Option::as_ref) else { return O::Unknown };
                 for &i in &path[1..] {
                     match cur {
-                        Value::Struct(fields) | Value::Incomplete(fields) => {
+                        Value::Struct(_, fields) | Value::Incomplete(_, fields) => {
                             match fields.get(i).and_then(Option::as_ref) {
                                 Some(v) => cur = v,
                                 None => return O::Unknown,
@@ -282,7 +282,7 @@ impl Ir {
                     }
                 }
                 match cur {
-                    Value::Incomplete(_) => O::Unknown,
+                    Value::Incomplete(..) => O::Unknown,
                     v => O::V(Cow::Borrowed(v)),
                 }
             }

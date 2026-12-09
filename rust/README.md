@@ -11,8 +11,8 @@ The reference implementation of [`../spec/SPEC.md`](../spec/SPEC.md) ([ADR 008](
   | Build | Entry point | Evaluates | `pattern` matcher | gzip, with its JavaScript | For |
   |---|---|---|---|---|---|
   | `validator` | `validator.js` | no | none needed | 38.8 KB | the browser composer |
-  | `browser` | `browser.js` | yes | the browser's `RegExp`, which backtracks | 78.0 KB | evaluating in the browser, in a Web Worker for records the user did not write; never on a server |
-  | `full` | `index.js` | yes | the `regex` crate, linear time | 183.1 KB | Node services |
+  | `browser` | `browser.js` | yes | the browser's `RegExp`, which backtracks | 79.0 KB | evaluating in the browser, in a Web Worker for records the user did not write; never on a server |
+  | `full` | `index.js` | yes | the `regex` crate, linear time | 184.0 KB | Node services |
 
   The WebAssembly builds refuse a configured maximum depth above 250, since the JavaScript engine's call stack, not the core, bounds their recursion (ADR 008).
 

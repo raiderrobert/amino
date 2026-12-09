@@ -10,11 +10,11 @@ pub enum Value {
     Str(String),
     Bool(bool),
     List(Vec<Option<Value>>),
-    /// A struct value: its fields in declaration order.
-    Struct(Vec<Option<Value>>),
+    /// A value of the struct with this index in the schema: its fields in declaration order.
+    Struct(usize, Vec<Option<Value>>),
     /// A struct value in a validated record one of whose required fields was made missing (SPEC.md §8.5). Its
     /// fields keep their values through their own field paths, but referenced as a whole it is missing.
-    Incomplete(Vec<Option<Value>>),
+    Incomplete(usize, Vec<Option<Value>>),
 }
 
 /// A `Float` value with negative zero replaced by positive zero: SPEC.md §8.2 gives `Float` one zero.
@@ -69,8 +69,9 @@ pub fn compare(a: &Value, b: &Value) -> Option<Ordering> {
     }
 }
 
-/// Data equality (SPEC.md §5.6), for `oneOf`, `const`, and `unique`: null equals null, numbers by mathematical
-/// value, lists and structs element by element, and values of different kinds never.
+/// Data equality (SPEC.md §5.6) without a schema: null equals null, numbers by mathematical value, lists element by
+/// element, values of the same struct field by field, and values of different kinds never. [`crate::schema::Schema`]
+/// compares values of different structs by their field names.
 pub fn data_equal(a: Option<&Value>, b: Option<&Value>) -> bool {
     match (a, b) {
         (None, None) => true,
@@ -82,8 +83,11 @@ pub fn data_equal(a: Option<&Value>, b: Option<&Value>) -> bool {
 /// Equality of present values: SPEC.md §9.4 for primitives, and data equality (SPEC.md §5.6) for lists and structs.
 pub fn equal(a: &Value, b: &Value) -> bool {
     match (a, b) {
-        (Value::List(x), Value::List(y)) | (Value::Struct(x), Value::Struct(y)) => {
+        (Value::List(x), Value::List(y)) => {
             x.len() == y.len() && x.iter().zip(y).all(|(p, q)| data_equal(p.as_ref(), q.as_ref()))
+        }
+        (Value::Struct(i, x), Value::Struct(j, y)) => {
+            i == j && x.len() == y.len() && x.iter().zip(y).all(|(p, q)| data_equal(p.as_ref(), q.as_ref()))
         }
         _ => compare(a, b) == Some(Ordering::Equal),
     }
