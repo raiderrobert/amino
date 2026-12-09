@@ -68,11 +68,12 @@ fn config_error(msg: impl Into<String>) -> Error {
     Error::new(amino_core::Code::Config, msg)
 }
 
+/// A named preset, or an explicit list written as a line break followed by each token and a line break, so the list
+/// `["standard"]` and the list holding an empty token stay apart from the named preset and from the empty list.
 fn preset(operators: &str) -> Result<Preset, Error> {
-    match operators {
-        "" | "standard" => Ok(Preset::standard()),
-        "minimal" => Ok(Preset::minimal()),
-        list => Preset::list(&list.split('\n').filter(|t| !t.is_empty()).collect::<Vec<_>>()),
+    match operators.strip_prefix('\n') {
+        Some(list) => Preset::list(&list.split_terminator('\n').collect::<Vec<_>>()),
+        None => Preset::named(operators),
     }
 }
 
@@ -497,7 +498,7 @@ pub struct Engine {
 
 #[wasm_bindgen]
 impl Engine {
-    /// `operators` is `standard`, `minimal`, or operator tokens separated by newlines; `registrations` is one
+    /// `operators` is a preset as `preset` reads it; `registrations` is one
     /// registration per line (see `Registration`); `engine` is the number the TypeScript package calls this engine's
     /// JavaScript functions by. Throws an encoded error string.
     #[wasm_bindgen(constructor)]
