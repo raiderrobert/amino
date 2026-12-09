@@ -82,7 +82,7 @@ jobs:
       - run: cargo check --locked -p amino-py
 
   wrappers:
-    name: WebAssembly and Python bindings
+    name: WebAssembly builds, the npm package, and the Python binding
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -120,11 +120,38 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: ${{ env.PNPM_VERSION }}
-      - name: Build the bindings and compare them with the core
+      - name: Build the bindings and the npm package, run its tests, and compare the bindings with the core
         env:
           RUSTUP_TOOLCHAIN: ${{ env.RUST_TOOLCHAIN }}
           AMINO_WASM_TOOLCHAIN: ${{ env.WASM_TOOLCHAIN }}
         run: just wrappers
+      - name: Type-check the npm package
+        working-directory: typescript
+        run: pnpm typecheck
+      - name: The packed npm package installs and loads each entry point
+        working-directory: typescript
+        run: |
+          pnpm pack --pack-destination "$RUNNER_TEMP"
+          tarball=$(ls "$RUNNER_TEMP"/raiderrobert-amino-*.tgz)
+          tar tzf "$tarball" > "$RUNNER_TEMP/contents"
+          for f in package/LICENSE package/dist/full-node.js package/dist/validator-web.js \
+                   package/wasm/full/amino_wasm_bg.wasm package/wasm/browser/amino_wasm_bg.wasm \
+                   package/wasm/validator/amino_wasm_bg.wasm; do
+            grep -qx "$f" "$RUNNER_TEMP/contents" || { echo "missing $f"; exit 1; }
+          done
+          mkdir "$RUNNER_TEMP/consumer"
+          cd "$RUNNER_TEMP/consumer"
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund "$tarball" > /dev/null
+          node --input-type=module -e '
+            const full = await import("@raiderrobert/amino");
+            const engine = full.loadSchema("x: Int");
+            if (engine.eval([{ id: "r", expr: "x > 1" }], { x: 2 }).matched[0] !== "r") throw new Error("full");
+            const browser = await import("@raiderrobert/amino/browser");
+            if (!browser.loadSchema("x: Int").validate("x > 1").ok) throw new Error("browser");
+            const validator = await import("@raiderrobert/amino/validator");
+            if (validator.loadSchema("x: Int").check("x") !== "Int") throw new Error("validator");
+          '
 
   python:
     name: Python package
