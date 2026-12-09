@@ -17,7 +17,7 @@ tidy: python::tidy rust::tidy tidy-go tidy-ts
 tidy-go:
     cd go && gofmt -l . && go vet ./...
 
-tidy-ts:
+tidy-ts: rust::build-wasm
     cd typescript && pnpm typecheck
 
 # Run the grammar check and every host's tests. Integration tests skip when the databases are down.
@@ -34,8 +34,9 @@ test-rust: rust::test
 test-go:
     cd go && go vet ./... && go test ./...
 
-test-ts:
-    cd typescript && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test
+# Builds the WebAssembly modules first, which needs the toolchain rust/justfile pins.
+test-ts: rust::build-wasm
+    cd typescript && pnpm typecheck && pnpm test
 
 # Run the SQL parity suites against live Postgres and ClickHouse.
 test-integration: python::test-integration

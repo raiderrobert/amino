@@ -10,8 +10,8 @@
   "cases": [
     {"expression": "name < 'a'", "matches": [2]},
     {"expression": "name > 'z'", "matches": [3, 4, 5]},
-    {"expression": "name > '�'", "matches": [4], "xfail": {"typescript": "compares strings by UTF-16 code unit, not by code point"}},
-    {"expression": "name < '😀'", "matches": [1, 2, 3, 5], "xfail": {"typescript": "compares strings by UTF-16 code unit, not by code point"}},
+    {"expression": "name > '�'", "matches": [4]},
+    {"expression": "name < '😀'", "matches": [1, 2, 3, 5]},
     {"expression": "code = '😀'", "matches": [4]},
     {"expression": "name contains '😀'", "matches": [4]}
   ]

@@ -1,21 +1,36 @@
 {
   "name": "@raiderrobert/amino",
   "version": "0.1.0",
-  "description": "TypeScript host for the amino expression language: parse, type-check, and evaluate user-written conditions against a schema",
+  "description": "The amino expression language for TypeScript, on the Rust core compiled to WebAssembly: validate user-written conditions in the browser, and validate and evaluate them in Node",
   "license": "MIT",
   "type": "module",
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
+  "main": "./dist/full-node.js",
+  "types": "./dist/full-node.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "types": "./dist/full-node.d.ts",
+      "node": "./dist/full-node.js",
+      "default": "./dist/full-web.js"
+    },
+    "./browser": {
+      "types": "./dist/browser-node.d.ts",
+      "node": "./dist/browser-node.js",
+      "default": "./dist/browser-web.js"
+    },
+    "./validator": {
+      "types": "./dist/validator-node.d.ts",
+      "node": "./dist/validator-node.js",
+      "default": "./dist/validator-web.js"
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "wasm",
+    "LICENSE"
   ],
-  "sideEffects": false,
+  "sideEffects": [
+    "./dist/runtime/*.js"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
@@ -28,10 +43,11 @@
     "directory": "typescript"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "devDependencies": {
     "@types/node": "^22.20.1",
+    "esbuild": "0.25.12",
     "typescript": "^5.9.3",
     "vitest": "^2.1.9"
   }
