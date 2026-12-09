@@ -233,6 +233,162 @@ describe("the old public API", () => {
     expect(reloaded.eval([{ id: "r", expr: "x = 1 and code = 'z'" }], { x: 1, code: "z" }).matched).toEqual(["r"]);
   });
 
+  it("export keeps float literals that an edit kept, so they read back as the same numbers", () => {
+    const s = parseSchema(
+      "x: Float {oneOf: [1000000000000000128.0, 2.0]}\ny: Float {oneOf: [100000000000000000000.0, 2.0]}\nz: Float {oneOf: [1, 2.5], min: 0.0}",
+    );
+    for (const f of s.fields.slice(0, 2)) (f.constraints["oneOf"] as number[]).pop();
+    const z = s.fields[2]?.constraints as Record<string, unknown>;
+    (z["oneOf"] as number[]).reverse();
+    (z["oneOf"] as number[]).push(3);
+    z["min"] = 1;
+    s.validate(new Set());
+    expect(s.export()).toBe(
+      "x: Float {oneOf: [1000000000000000100.0]}\ny: Float {oneOf: [100000000000000000000.0]}\nz: Float {oneOf: [2.5, 1, 3.0], min: 1.0}",
+    );
+    const reloaded = loadSchema(s.export(), { decisionsMode: "strict" });
+    const record = { x: 1000000000000000128n, y: 1e20, z: 3 };
+    expect(reloaded.eval([{ id: "r", expr: "x > 0.0 and y > 0.0 and z > 0.0" }], record).matched).toEqual(["r"]);
+    expect(code(() => reloaded.eval([{ id: "r", expr: "x > 0.0" }], { ...record, z: 2 }))).toBe("record_validation");
+  });
+
+  it("export writes a new number so it reads back as the same number, and refuses what schema text cannot say", () => {
+    const s = parseSchema("n: Int {oneOf: [1]}\nf: Float");
+    (s.fields[0]?.constraints["oneOf"] as unknown[]).push(2 ** 60, 2n ** 62n);
+    s.fields[1]!.constraints["max"] = 2 ** 70;
+    s.validate(new Set());
+    expect(s.export()).toBe("n: Int {oneOf: [1, 1152921504606846976, 4611686018427387904]}\nf: Float {max: 1180591620717411300000.0}");
+    const engine = loadSchema(s.export(), { decisionsMode: "strict" });
+    expect(engine.eval([{ id: "r", expr: "n = 1152921504606846976" }], { n: 2 ** 60, f: 1 }).matched).toEqual(["r"]);
+    expect(engine.eval([{ id: "r", expr: "f = 1180591620717411303424.0" }], { n: 1, f: 2 ** 70 }).matched).toEqual(["r"]);
+    const edits: [string, (t: Schema) => void][] = [
+      ["a quote", (t) => (t.fields[1]!.constraints["oneOf"] = ["it's"])],
+      ["a newline", (t) => (t.fields[1]!.constraints["oneOf"] = ["a\nb"])],
+      ["a lone surrogate", (t) => (t.fields[1]!.constraints["oneOf"] = ["\ud800"])],
+      ["NaN", (t) => (t.fields[0]!.constraints["min"] = Number.NaN)],
+      ["an object", (t) => (t.fields[0]!.constraints["min"] = {})],
+      ["a field name", (t) => (t.fields[0]!.name = "n: Int\nm")],
+      ["a constraint key", (t) => (t.fields[0]!.constraints["min: 1, max"] = 2)],
+      ["a type", (t) => (t.fields[0]!.typeName = "Int {min: 1}")],
+      ["a function name", (t) => t.functions.push({ name: "f g", params: [], returnType: "Int" })],
+    ];
+    for (const [what, edit] of edits) {
+      const t = parseSchema("n: Int\ns: Str");
+      edit(t);
+      expect(code(() => t.export()), what).toBe("schema_validation");
+    }
+  });
+
+  it("Engine.exportSchema() writes the schema the engine checks, whatever is done to engine.schema", () => {
+    const engine = loadSchema("x: Float {oneOf: [1.0, 2.0]}");
+    (engine.schema.fields[0]?.constraints["oneOf"] as number[]).pop();
+    engine.schema.fields.push({ name: "y", kind: "Int", typeName: "Int", elementTypes: [], constraints: {}, optional: false });
+    expect(engine.exportSchema()).toBe("x: Float {oneOf: [1.0, 2.0]}");
+    expect(engine.eval([{ id: "r", expr: "x = 2.0" }], { x: 2 }).matched).toEqual(["r"]);
+  });
+
+  it("a function rule gets the values strict validation checked, read once and frozen", () => {
+    const engine = loadSchema("struct P { n: Int }\nx: Int\np: P", { decisionsMode: "strict" });
+    const reads = { id: 0, x: 0, n: 0 };
+    const inner = {
+      get n() {
+        return ++reads.n === 1 ? 5 : "five";
+      },
+    };
+    const record = {
+      get id() {
+        return ++reads.id === 1 ? "first" : "second";
+      },
+      get x() {
+        return ++reads.x === 1 ? 1 : "not an Int";
+      },
+      p: inner,
+      extra: "kept",
+    };
+    const seen: Record<string, unknown>[] = [];
+    const rules = new CompiledRules(
+      engine,
+      [
+        {
+          id: "change",
+          fn: (r) => {
+            (r as { x: unknown }).x = "changed";
+            return true;
+          },
+        },
+        {
+          id: "changeNested",
+          fn: (r) => {
+            (r["p"] as { n: unknown }).n = "changed";
+            return true;
+          },
+        },
+        {
+          id: "look",
+          fn: (r) => {
+            seen.push(r);
+            return typeof r["x"] === "number" && (r["p"] as { n: unknown }).n === 5;
+          },
+        },
+        { id: "string", fn: (r) => typeof r["x"] === "string" },
+      ],
+      {},
+    );
+    const result = rules.evalOne(record);
+    expect(result.matched).toEqual(["look"]);
+    expect(result.id).toBe("first");
+    expect(reads).toEqual({ id: 1, x: 1, n: 1 });
+    expect(seen[0]).toEqual({ id: "first", x: 1, p: { n: 5 }, extra: "kept" });
+    expect(rules.outcomes([{ x: 1, p: { n: 2 } }])[0]?.["change"]?.kind).toBe("error");
+    const getter = { get x() { return "not an Int"; }, p: { n: 1 } };
+    expect(code(() => rules.evalOne(getter))).toBe("record_validation");
+  });
+
+  it("a function rule gets a JSON.rawJSON value as the number the core read", () => {
+    const raw = (JSON as unknown as { rawJSON?: (t: string) => unknown }).rawJSON;
+    if (raw === undefined) return;
+    const engine = loadSchema("big: Int\nsmall: Int", { decisionsMode: "strict" });
+    const seen: unknown[] = [];
+    const rules = new CompiledRules(engine, [{ id: "r", fn: (r) => seen.push(r["big"], r["small"]) > 0 }], {});
+    expect(rules.evalOne({ big: raw("1234567890123456789"), small: raw("7") }).matched).toEqual(["r"]);
+    expect(seen).toEqual([1234567890123456789n, 7]);
+  });
+
+  it("a callback that throws something with no text form is an evaluation error, and the engine keeps working", () => {
+    const unprintable = {
+      toString(): string {
+        throw new Error("no text");
+      },
+    };
+    const engine = loadSchema("x: Int\nf: (n: Int) -> Int", {
+      functions: {
+        f: (n) => {
+          if (n === 1) throw unprintable;
+          return n;
+        },
+      },
+    });
+    const compiled = engine.compile([{ id: "r", expr: "f(x) = 2" }]);
+    const [first] = compiled.outcomes([{ x: 1 }]);
+    expect(first?.["r"]).toMatchObject({ kind: "error", code: "evaluation" });
+    expect((first?.["r"] as { message: string }).message).toContain("a value that cannot be shown as text");
+    expect(compiled.evalOne({ x: 2 }).matched).toEqual(["r"]);
+    const rules = new CompiledRules(engine, [{ id: "fn", fn: () => { throw unprintable; } }], {});
+    expect(rules.outcomes([{ x: 2 }])[0]?.["fn"]).toEqual({ kind: "error", code: "evaluation", message: "a value that cannot be shown as text" });
+  });
+
+  it("an operator's kind and associativity must be ones the core knows", () => {
+    const op = { symbol: "~~", bindingPower: 35, inputTypes: ["Int", "Int"], returnType: "Bool", fn: () => true };
+    const bad = [
+      { ...op, kind: "postfix" },
+      { ...op, associativity: "sideways" },
+      { ...op, associativity: "left\nT\tevil\tInt\t" },
+      { ...op, inputTypes: "Int" },
+    ];
+    for (const def of bad) expect(code(() => loadSchema("x: Int", { customOperators: [def as never] })), JSON.stringify(def)).toBe("config");
+    expect(loadSchema("x: Int", { customOperators: [op] }).eval([{ id: "r", expr: "x ~~ 1" }], { x: 1 }).matched).toEqual(["r"]);
+  });
+
   it("new Expression(root, schema, types) takes a map or an object with base()", () => {
     const root: Node = { node: "variable", name: "c", type: "email" };
     const schema = new Schema();

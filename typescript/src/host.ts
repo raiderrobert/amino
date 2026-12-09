@@ -4,6 +4,7 @@
  * object and its compiled rules, so JavaScript's garbage collector can reclaim an engine whose callbacks refer back
  * to it.
  */
+import { describeThrown } from "./errors.js";
 import { parseCore, serializeValue } from "./json.js";
 
 export interface Callable {
@@ -25,26 +26,31 @@ export function register(callables: Callable[]): number {
   return next;
 }
 
-function describe(e: unknown): string {
-  return e instanceof Error ? `${e.name}: ${e.message}` : String(e);
-}
-
 /** The dispatcher every WebAssembly build that evaluates calls JavaScript through. */
 export const host = {
+  /** Never throws: an exception must not unwind through the core, which would leave the engine unusable. */
   call(engine: number, index: number, args: string): string {
-    const callable = engines.get(engine)?.deref()?.[index];
-    if (callable === undefined) return "err\tthe engine's functions were reclaimed";
-    let result: unknown;
     try {
-      result = callable.fn(...(parseCore(args) as unknown[]));
-    } catch (e) {
-      return `err\t${describe(e)}`;
-    }
-    if (callable.validator) return result ? "ok\ttrue" : "ok\tfalse";
-    try {
-      return `ok\t${serializeValue(result)}`;
-    } catch (e) {
-      return `err\treturned a value with no JSON form: ${describe(e)}`;
+      return dispatch(engine, index, args);
+    } catch {
+      return "err\tthe function failed in a way that cannot be reported";
     }
   },
 };
+
+function dispatch(engine: number, index: number, args: string): string {
+  const callable = engines.get(engine)?.deref()?.[index];
+  if (callable === undefined) return "err\tthe engine's functions were reclaimed";
+  let result: unknown;
+  try {
+    result = callable.fn(...(parseCore(args) as unknown[]));
+  } catch (e) {
+    return `err\t${describeThrown(e)}`;
+  }
+  if (callable.validator) return result ? "ok\ttrue" : "ok\tfalse";
+  try {
+    return `ok\t${serializeValue(result)}`;
+  } catch (e) {
+    return `err\treturned a value with no JSON form: ${describeThrown(e)}`;
+  }
+}

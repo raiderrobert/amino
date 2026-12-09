@@ -79,3 +79,12 @@ export function wellFormed(s: string): boolean {
 }
 
 export const ILL_FORMED = "text contains a lone surrogate, which is not a Unicode scalar value";
+
+/** What a callback threw, as text, whatever it threw: an `Error` as its name and message, anything else as a string. */
+export function describeThrown(e: unknown): string {
+  try {
+    return e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+  } catch {
+    return "a value that cannot be shown as text";
+  }
+}

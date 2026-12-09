@@ -107,8 +107,12 @@ export function resolveOperators(defs: readonly OperatorDef[]): ResolvedOperator
     const hasKeyword = d.keyword !== undefined && d.keyword !== "";
     if (hasSymbol === hasKeyword) throw new AminoError("config", "an operator needs exactly one of symbol or keyword");
     const kind = d.kind ?? "infix";
+    if (kind !== "infix" && kind !== "prefix") throw new AminoError("config", `operator kind must be infix or prefix, got ${String(kind)}`);
+    if (d.associativity !== undefined && !["left", "right", "none"].includes(d.associativity)) {
+      throw new AminoError("config", `operator associativity must be left, right, or none, got ${String(d.associativity)}`);
+    }
     const inputTypes = d.inputTypes;
-    if (inputTypes === undefined || inputTypes.includes("*")) {
+    if (!Array.isArray(inputTypes) || inputTypes.includes("*")) {
       throw new AminoError(
         "config",
         "operator input types must name types, as in schema text; the '*' wildcard is not supported",

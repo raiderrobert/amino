@@ -1,5 +1,5 @@
 /** A schema's declarations, as the core parses them (SPEC.md §5). */
-import { AminoError } from "./errors.js";
+import { AminoError, wellFormed } from "./errors.js";
 import { floatOf, parseLiterals } from "./json.js";
 
 export type Kind = "Int" | "Float" | "Str" | "Bool" | "List" | "Custom";
@@ -71,16 +71,70 @@ function floatText(n: number): string {
   return s.includes(".") ? s : `${s}.0`;
 }
 
+/** A literal from the core's parser, as schema text writes it. */
 function literalText(v: unknown): string {
   if (isFloat(v)) return floatText(floatOf(v.$float));
   if (Array.isArray(v)) return `[${v.map(literalText).join(", ")}]`;
   if (typeof v === "string") return `'${v}'`;
-  if (typeof v === "number" && !Number.isInteger(v)) return floatText(v);
   return String(v);
 }
 
-function snapshot(v: unknown): unknown {
-  return Array.isArray(v) ? v.map(snapshot) : v;
+function unwritable(what: string, value: unknown): never {
+  const shown = typeof value === "bigint" ? `${value}n` : typeof value === "string" ? JSON.stringify(value) : String(value);
+  throw new AminoError("schema_validation", `${what} ${shown} cannot be written as schema text`);
+}
+
+const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const TYPE = /^(?:[A-Za-z_][A-Za-z0-9_]*|List\[[A-Za-z0-9_|?[\]]*\])$/;
+const STRING = /^[^'\u0000-\u0008\u000a-\u001f\u007f-\u009f]*$/;
+
+function name(value: unknown): string {
+  if (typeof value !== "string" || !NAME.test(value)) unwritable("the name", value);
+  return value;
+}
+
+function type(value: unknown): string {
+  if (typeof value !== "string" || !TYPE.test(value)) unwritable("the type", value);
+  return value;
+}
+
+const INT_MIN = -(2n ** 63n);
+const INT_MAX = 2n ** 63n - 1n;
+
+/**
+ * A constraint value as schema text writes it. `original` is the literal the parser read for this position, if any:
+ * where the value is still the one it read, the literal is written as it was, so a float stays a float. Any other
+ * number is written so that it reads back as the same number: as a float literal in a `Float` field, and elsewhere as
+ * an integer literal when it is an integer in the `Int` range, which stands for the same number in a field of any
+ * number type (SPEC.md §5.6).
+ */
+function valueText(value: unknown, original: unknown, float: boolean): string {
+  if (Array.isArray(value)) {
+    const pool = Array.isArray(original) ? [...original] : [];
+    const items = value.map((item) => {
+      const i = pool.findIndex((o) => !Array.isArray(o) && sameValue(toValue(o), item));
+      return valueText(item, i < 0 ? undefined : pool.splice(i, 1)[0], float);
+    });
+    return `[${items.join(", ")}]`;
+  }
+  if (original !== undefined && !Array.isArray(original) && sameValue(toValue(original), value)) return literalText(original);
+  switch (typeof value) {
+    case "boolean":
+      return String(value);
+    case "bigint":
+      return value.toString();
+    case "number": {
+      if (!Number.isFinite(value)) unwritable("the number", value);
+      if (float || !Number.isInteger(value)) return floatText(value);
+      const n = BigInt(value);
+      return n >= INT_MIN && n <= INT_MAX ? n.toString() : floatText(value);
+    }
+    case "string":
+      if (!STRING.test(value) || !wellFormed(value)) unwritable("the string", value);
+      return `'${value}'`;
+    default:
+      return unwritable("the value", value);
+  }
 }
 
 function sameValue(a: unknown, b: unknown): boolean {
@@ -88,7 +142,7 @@ function sameValue(a: unknown, b: unknown): boolean {
   return Object.is(a, b);
 }
 
-function field(f: RawField, literals: WeakMap<Field, Map<string, { value: unknown; text: string }>>): Field {
+function field(f: RawField, literals: WeakMap<Field, Map<string, unknown>>): Field {
   const t = f.type;
   const constraints = Object.fromEntries(f.constraints.map(([k, v]) => [k, toValue(v)]));
   const out: Field =
@@ -102,7 +156,7 @@ function field(f: RawField, literals: WeakMap<Field, Map<string, { value: unknow
           optional: t.optional,
         }
       : { name: f.field, kind: PRIMITIVES[t.name] ?? "Custom", typeName: t.name, elementTypes: [], constraints, optional: t.optional };
-  literals.set(out, new Map(f.constraints.map(([k, v]) => [k, { value: snapshot(constraints[k]), text: literalText(v) }])));
+  literals.set(out, new Map(f.constraints));
   return out;
 }
 
@@ -118,7 +172,7 @@ export class Schema {
   readonly structs: StructDef[] = [];
   readonly functions: FunctionDef[] = [];
 
-  private literals = new WeakMap<Field, Map<string, { value: unknown; text: string }>>();
+  private literals = new WeakMap<Field, Map<string, unknown>>();
   private structMap = new Map<string, StructDef>();
   private paths = new Map<string, Field>();
   private funcMap = new Map<string, FunctionDef>();
@@ -215,24 +269,26 @@ export class Schema {
     this.index();
   }
 
-  /** The schema as .amn text (SPEC.md §5.10): structs, then fields, then functions, one per line. */
+  /**
+   * The schema as .amn text (SPEC.md §5.10): structs, then fields, then functions, one per line, written from what
+   * the arrays hold. A constraint value the parser read is written as it was read, so a float stays a float. Throws
+   * AminoError `schema_validation` for anything schema text cannot say, such as a name that is not a name or a string
+   * with a quote in it, rather than write text that means something else.
+   */
   export(): string {
     const fieldText = (f: Field): string => {
       const known = this.literals.get(f);
       const c = Object.entries(f.constraints)
-        .map(([k, v]) => {
-          const literal = known?.get(k);
-          return `${k}: ${literal !== undefined && sameValue(literal.value, v) ? literal.text : literalText(v)}`;
-        })
+        .map(([k, v]) => `${name(k)}: ${valueText(v, known?.get(k), f.typeName === "Float")}`)
         .join(", ");
-      return `${f.name}: ${f.typeName}${f.optional ? "?" : ""}${c ? ` {${c}}` : ""}`;
+      return `${name(f.name)}: ${type(f.typeName)}${f.optional ? "?" : ""}${c ? ` {${c}}` : ""}`;
     };
     const lines = [
-      ...this.structs.map((st) => `struct ${st.name} { ${st.fields.map(fieldText).join(", ")} }`),
+      ...this.structs.map((st) => `struct ${name(st.name)} { ${st.fields.map(fieldText).join(", ")} }`),
       ...this.fields.map(fieldText),
       ...this.functions.map(
         (f) =>
-          `${f.name}: (${f.params.map((p) => `${p.name}: ${p.typeName}${p.optional ? "?" : ""}`).join(", ")}) -> ${f.returnType}${f.returnOptional ? "?" : ""}`,
+          `${name(f.name)}: (${f.params.map((p) => `${name(p.name)}: ${type(p.typeName)}${p.optional ? "?" : ""}`).join(", ")}) -> ${type(f.returnType)}${f.returnOptional ? "?" : ""}`,
       ),
     ];
     return lines.join("\n");

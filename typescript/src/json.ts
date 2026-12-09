@@ -31,7 +31,22 @@ function key(k: string): string {
   return quoted;
 }
 
-function write(value: unknown, path: object[], strict: boolean): string {
+/** The value of a `JSON.rawJSON` primitive: an integer outside the safe range is a `bigint`, as the core reads it. */
+function rawValue(text: string): unknown {
+  if (/^-?\d+$/.test(text)) {
+    const n = BigInt(text);
+    return n >= BigInt(Number.MIN_SAFE_INTEGER) && n <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(n) : n;
+  }
+  return JSON.parse(text) as unknown;
+}
+
+/** Where `write` puts the copy of what it read, when asked: plain objects and arrays of the values it wrote. */
+interface Copy {
+  value: unknown;
+}
+
+function write(value: unknown, path: object[], strict: boolean, copy?: Copy): string {
+  if (copy !== undefined) copy.value = value;
   switch (typeof value) {
     case "string":
       return quote(value);
@@ -47,35 +62,49 @@ function write(value: unknown, path: object[], strict: boolean): string {
       break;
     default:
       if (strict) throw new TypeError(`a ${typeof value} has no JSON form`);
+      if (copy !== undefined) copy.value = undefined;
       return OPAQUE;
   }
   if (value === null) return "null";
   const raw = JSON as unknown as { isRawJSON?: (v: unknown) => boolean };
-  if (raw.isRawJSON?.(value)) return (value as { rawJSON: string }).rawJSON;
+  if (raw.isRawJSON?.(value)) {
+    const text = (value as { rawJSON: string }).rawJSON;
+    if (copy !== undefined) copy.value = rawValue(text);
+    return text;
+  }
   if (path.length >= MAX_DEPTH || path.includes(value)) {
     if (strict) throw new TypeError(path.includes(value) ? "the value contains itself" : "the value nests too deeply");
+    if (copy !== undefined) copy.value = undefined;
     return OPAQUE;
   }
   path.push(value);
   let out: string;
   if (Array.isArray(value)) {
+    const items: unknown[] | undefined = copy === undefined ? undefined : [];
     out = "[";
     for (let i = 0; i < value.length; i++) {
       if (i > 0) out += ",";
-      out += write(value[i], path, strict);
+      const child: Copy | undefined = items === undefined ? undefined : { value: undefined };
+      out += write(value[i], path, strict, child);
+      if (items !== undefined) items.push(child?.value);
     }
     out += "]";
+    if (copy !== undefined) copy.value = items;
   } else {
+    const fields: Record<string, unknown> | undefined = copy === undefined ? undefined : {};
     out = "{";
     let first = true;
     for (const k in value) {
       if (!Object.hasOwn(value, k)) continue;
       const v = (value as Record<string, unknown>)[k];
       if (v === undefined) continue;
-      out += `${first ? "" : ","}${key(k)}:${write(v, path, strict)}`;
+      const child: Copy | undefined = fields === undefined ? undefined : { value: undefined };
+      out += `${first ? "" : ","}${key(k)}:${write(v, path, strict, child)}`;
+      if (fields !== undefined) fields[k] = child?.value;
       first = false;
     }
     out += "}";
+    if (copy !== undefined) copy.value = fields;
   }
   path.pop();
   return out;
@@ -92,6 +121,62 @@ function write(value: unknown, path: object[], strict: boolean): string {
  */
 export function serialize(records: readonly unknown[]): string {
   return write(records, [], false);
+}
+
+/** What `serializeRecords` read while it wrote. */
+export interface Read {
+  /**
+   * When given, gets for each record a copy of the values written for its fields, each read once: exactly what the
+   * core validates.
+   */
+  fields?: Record<string, unknown>[];
+  /** Gets each record's `id`, read once. */
+  ids: unknown[];
+}
+
+/**
+ * Serializes records as `serialize` does, reading each property once. With `declared`, only those top-level fields
+ * are written, since the core ignores the others. With `read`, returns what was read, so that a caller can work with
+ * the same values the core validated rather than read the records again.
+ */
+export function serializeRecords(records: readonly unknown[], declared?: ReadonlySet<string>, read?: Read): string {
+  let out = "[";
+  for (let i = 0; i < records.length; i++) {
+    if (i > 0) out += ",";
+    const record = records[i];
+    const isObject = record !== null && typeof record === "object" && !Array.isArray(record);
+    const raw = JSON as unknown as { isRawJSON?: (v: unknown) => boolean };
+    if (!isObject || raw.isRawJSON?.(record)) {
+      out += write(record, [], false);
+      read?.fields?.push({});
+      read?.ids.push(undefined);
+      continue;
+    }
+    const fields: Record<string, unknown> | undefined = read?.fields === undefined ? undefined : {};
+    let id: unknown;
+    let sawId = false;
+    let text = "{";
+    let first = true;
+    for (const k in record) {
+      if (!Object.hasOwn(record, k) || (declared !== undefined && !declared.has(k))) continue;
+      const v = (record as Record<string, unknown>)[k];
+      if (k === "id") {
+        id = v;
+        sawId = true;
+      }
+      if (v === undefined) continue;
+      const child: Copy | undefined = fields === undefined ? undefined : { value: undefined };
+      text += `${first ? "" : ","}${key(k)}:${write(v, [record], false, child)}`;
+      if (fields !== undefined) fields[k] = child?.value;
+      first = false;
+    }
+    out += `${text}}`;
+    if (read !== undefined) {
+      if (fields !== undefined) read.fields?.push(fields);
+      read.ids.push(sawId ? id : (record as Record<string, unknown>)["id"]);
+    }
+  }
+  return `${out}]`;
 }
 
 /** Serializes what a function returned. Throws a TypeError for a value with no JSON form. */

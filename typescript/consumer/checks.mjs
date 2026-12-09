@@ -55,4 +55,52 @@ export function check(name, entry, evaluates) {
   if (schema.export() !== "x: Int {oneOf: [1]}") fail(`export after editing oneOf in place: ${schema.export()}`);
   const reloaded = entry.loadSchema(schema.export());
   if (reloaded.eval([{ id: "r", expr: "x = 2" }], { x: 2 }).matched.length !== 0) fail("a removed oneOf value came back");
+
+  const floats = entry.parseSchema("x: Float {oneOf: [1000000000000000128.0, 2.0]}\ny: Float {oneOf: [100000000000000000000.0, 2.0]}");
+  for (const f of floats.fields) f.constraints.oneOf.pop();
+  floats.validate(new Set());
+  const floatsText = floats.export();
+  if (floatsText !== "x: Float {oneOf: [1000000000000000100.0]}\ny: Float {oneOf: [100000000000000000000.0]}") {
+    fail(`export after editing a Float oneOf: ${floatsText}`);
+  }
+  const kept = entry.loadSchema(floatsText, { decisionsMode: "strict" });
+  if (kept.eval([{ id: "r", expr: "x > 0.0 and y > 0.0" }], { x: 1000000000000000128n, y: 1e20 }).matched.join() !== "r") {
+    fail("a Float oneOf value an edit kept no longer conforms");
+  }
+
+  let xReads = 0;
+  const accessor = {
+    get x() {
+      xReads++;
+      return xReads === 1 ? 1 : "not an Int";
+    },
+  };
+  const checked = new entry.CompiledRules(
+    entry.loadSchema("x: Int", { decisionsMode: "strict" }),
+    [
+      { id: "string", fn: (record) => typeof record.x === "string" },
+      { id: "validated", fn: (record) => record.x === 1 },
+    ],
+    {},
+  );
+  if (checked.evalOne(accessor).matched.join() !== "validated" || xReads !== 1) {
+    fail("a function rule read a value strict validation never checked");
+  }
+
+  const unprintable = {
+    toString() {
+      throw new Error("no text");
+    },
+  };
+  const throwing = entry.loadSchema("x: Int\ng: (n: Int) -> Int", {
+    functions: {
+      g: (n) => {
+        if (n === 1) throw unprintable;
+        return n;
+      },
+    },
+  });
+  const thrown = throwing.compile([{ id: "r", expr: "g(x) = 2" }]);
+  if (thrown.outcomes([{ x: 1 }])[0].r.kind !== "error") fail("a callback that throws something with no text form");
+  if (thrown.evalOne({ x: 2 }).matched.join() !== "r") fail("the engine stopped working after a callback threw");
 }

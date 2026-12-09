@@ -1,9 +1,10 @@
 /** The public API, over a loaded WebAssembly build. Each entry point binds it to its build. */
 import { buildTree, type Node } from "./ast.js";
 import { CoreEvaluator, type CoreOutcome, type CoreRecords, CoreValidator, type CoreRule } from "./core.js";
-import { AminoError, ILL_FORMED, toError, wellFormed } from "./errors.js";
+import { AminoError, describeThrown, ILL_FORMED, toError, wellFormed } from "./errors.js";
 import { build, type Func, type Options, type ResolvedOperator } from "./registration.js";
 import type { EvaluatorRuntime, ValidatorRuntime } from "./raw.js";
+import { type Read, serializeRecords } from "./json.js";
 import { Schema } from "./schema.js";
 
 /** One expression in a rule set for the in-process target. */
@@ -95,6 +96,7 @@ export class EvaluatingEngine {
   private readonly runtime: EvaluatorRuntime;
   private readonly text: string;
   private parsed: Schema | undefined;
+  private pristine: Schema | undefined;
   private readonly operators: ResolvedOperator[];
   private readonly bases: Map<string, string>;
 
@@ -104,7 +106,7 @@ export class EvaluatingEngine {
     this.core = new CoreEvaluator(raw, built.callables);
     cores.set(this, this.core);
     engineFunctions.set(this.core, { ...(options.functions ?? {}) });
-    engineSchemas.set(this.core, () => this.schema);
+    engineSchemas.set(this.core, () => this.declarations());
     this.operators = built.operators;
     this.bases = new Map([
       ...BUILTIN_TYPES.map((n): [string, string] => [n, "Str"]),
@@ -114,15 +116,21 @@ export class EvaluatingEngine {
     this.text = schemaText;
   }
 
-  /** The schema's declarations. */
+  /** The schema's declarations. Changing them changes neither the engine nor `exportSchema()`. */
   get schema(): Schema {
     this.parsed ??= new Schema(this.runtime.parseSchema(this.text));
     return this.parsed;
   }
 
-  /** The schema as .amn text (SPEC.md §5.10). */
+  /** The engine's own copy of its declarations, which no caller can change. */
+  private declarations(): Schema {
+    this.pristine ??= new Schema(this.runtime.parseSchema(this.text));
+    return this.pristine;
+  }
+
+  /** The engine's schema as .amn text (SPEC.md §5.10). */
   exportSchema(): string {
-    return this.schema.export();
+    return this.declarations().export();
   }
 
   /** Parses and type-checks one expression. Throws AminoError. */
@@ -193,10 +201,11 @@ export interface CompiledExpression {
 }
 
 /**
- * A rule written as a function, as the old package's `CompiledRules` constructor took it. `fn` gets the validated
- * record, without the fields loose mode made missing, and the engine's functions. Its value is used like an
- * expression's: it matches when it is `true`; `null` or `undefined` is unknown, and a throw or a value of another
- * kind is an evaluation error.
+ * A rule written as a function, as the old package's `CompiledRules` constructor took it. `fn` gets the record as the
+ * core validated it, and the engine's functions. The record's declared fields are frozen copies of the values the core
+ * read, each read once; loose mode leaves out the fields it made missing, and undeclared fields are passed as they
+ * are. Its value is used like an expression's: it matches when it is `true`; `null` or `undefined` is unknown, and a
+ * throw or a value of another kind is an evaluation error.
  */
 export interface FunctionRule {
   id: string;
@@ -205,6 +214,42 @@ export interface FunctionRule {
 }
 
 export type CompiledRule = CompiledExpression | FunctionRule;
+
+interface Loaded {
+  records: CoreRecords;
+  missing: string[][];
+  ids: unknown[];
+  views: Record<string, unknown>[] | undefined;
+}
+
+/**
+ * The record a function rule gets: the declared fields as the core validated them, read once and frozen, and the
+ * undeclared fields of the decision, which the core ignores, without the paths loose mode made missing.
+ */
+function view(
+  decision: Record<string, unknown>,
+  id: unknown,
+  fields: Record<string, unknown>,
+  declared: ReadonlySet<string> | undefined,
+  missing: readonly string[],
+  schema: Schema | undefined,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (declared !== undefined) {
+    const keys = decision !== null && typeof decision === "object" ? Object.keys(decision) : [];
+    for (const k of keys) if (!declared.has(k)) out[k] = k === "id" ? id : decision[k];
+  }
+  const record = cleaned(Object.assign(out, fields), missing, schema);
+  for (const k of Object.keys(record)) if (declared === undefined || declared.has(k)) deepFreeze(record[k]);
+  return Object.freeze(record);
+}
+
+/** Freezes the plain objects and arrays a record's validated fields were copied into, so no rule can change them. */
+function deepFreeze(value: unknown): void {
+  if (value === null || typeof value !== "object" || Object.isFrozen(value)) return;
+  Object.freeze(value);
+  for (const v of Object.values(value)) deepFreeze(v);
+}
 
 /** A record without the field paths loose mode made missing, and without declared top-level fields that are null. */
 function cleaned(record: Record<string, unknown>, missing: readonly string[], schema: Schema | undefined): Record<string, unknown> {
@@ -235,7 +280,7 @@ function functionOutcome(rule: FunctionRule, record: Record<string, unknown>, fu
   try {
     value = rule.fn(record, functions);
   } catch (e) {
-    return { kind: "error", code: "evaluation", message: e instanceof Error ? `${e.name}: ${e.message}` : String(e) };
+    return { kind: "error", code: "evaluation", message: describeThrown(e) };
   }
   if (value === null || value === undefined) return { kind: "unknown" };
   if (typeof value === "boolean" || typeof value === "number" || typeof value === "bigint" || typeof value === "string") {
@@ -253,6 +298,7 @@ export class CompiledRules {
   private readonly core: CoreEvaluator;
 
   private released = false;
+  private declared: ReadonlySet<string> | undefined;
 
   /**
    * Get one from `Engine.compile`. Constructed directly, as the old package allowed, it takes rules written as
@@ -274,19 +320,27 @@ export class CompiledRules {
   }
 
   /** Each rule's outcomes for loaded records, in rule order. */
-  private outcomesOf(records: CoreRecords, decisions: readonly Record<string, unknown>[], missing: string[][]): Outcome[][] {
+  private outcomesOf(loaded: Loaded): Outcome[][] {
     const functions = engineFunctions.get(this.core) ?? {};
-    let views: Record<string, unknown>[] | undefined;
     return this.rules.map((r) => {
-      if ("rule" in r) return r.rule.outcomes(records) as Outcome[];
-      views ??= decisions.map((d, i) => cleaned(d, missing[i] ?? [], engineSchemas.get(this.core)?.()));
-      return views.map((record) => functionOutcome(r, record, { ...functions }));
+      if ("rule" in r) return r.rule.outcomes(loaded.records) as Outcome[];
+      return (loaded.views ?? []).map((record) => functionOutcome(r, record, { ...functions }));
     });
   }
 
-  private load(decisions: readonly Record<string, unknown>[]): { records: CoreRecords; missing: string[][] } {
+  /**
+   * Validates the decisions once. Each property is read once, so function rules see the values the core validated.
+   * Returns the loaded records, the field paths loose mode made missing in each, each decision's `id`, and, when
+   * there are function rules, the record each of them gets.
+   */
+  private load(decisions: readonly Record<string, unknown>[]): Loaded {
     if (this.released) throw new AminoError("config", "the rule set was freed");
-    const records = this.core.load(decisions);
+    const schema = engineSchemas.get(this.core)?.();
+    this.declared ??= schema === undefined ? undefined : new Set(schema.fields.map((f) => f.name));
+    const declared = this.declared;
+    const functionRules = this.rules.some((r) => !("rule" in r));
+    const read: Read = functionRules ? { fields: [], ids: [] } : { ids: [] };
+    const records = this.core.load(serializeRecords(decisions, declared, read));
     const missing: string[][] = [];
     for (const r of records.reports()) {
       if (!r.ok) {
@@ -295,7 +349,15 @@ export class CompiledRules {
       }
       missing.push(r.warnings);
     }
-    return { records, missing };
+    try {
+      const views = functionRules
+        ? decisions.map((d, i) => view(d, read.ids[i], read.fields?.[i] ?? {}, declared, missing[i] ?? [], schema))
+        : undefined;
+      return { records, missing, ids: read.ids, views };
+    } catch (e) {
+      records.free();
+      throw e;
+    }
   }
 
   /** Evaluates against one record. Throws only for a strict-mode validation failure. */
@@ -304,17 +366,17 @@ export class CompiledRules {
   }
 
   eval(decisions: Record<string, unknown>[]): MatchResult[] {
-    const { records, missing } = this.load(decisions);
+    const loaded = this.load(decisions);
+    const { records, missing } = loaded;
     try {
       const score = (this.cfg.mode ?? "all") === "score";
-      const legacy = this.rules.some((r) => !("rule" in r));
       const values: unknown[][] =
-        score || legacy
-          ? this.outcomesOf(records, decisions, missing).map((os) => os.map((o) => (o.kind === "value" ? o.value : null)))
+        score || loaded.views !== undefined
+          ? this.outcomesOf(loaded).map((os) => os.map((o) => (o.kind === "value" ? o.value : null)))
           : this.rules.map((r) => (r as CompiledExpression).rule.filter(records));
-      return decisions.map((d, i) =>
+      return decisions.map((_, i) =>
         this.match(
-          d["id"],
+          loaded.ids[i],
           this.rules.map((r, k) => ({ id: r.id, value: values[k]?.[i], meta: r.meta ?? {} })),
           missing[i] ?? [],
         ),
@@ -329,12 +391,12 @@ export class CompiledRules {
    * object per record, from rule id to outcome. Throws for a record strict mode rejects, as `eval` does.
    */
   outcomes(decisions: Record<string, unknown>[]): Record<string, Outcome>[] {
-    const { records, missing } = this.load(decisions);
+    const loaded = this.load(decisions);
     try {
-      const all = this.outcomesOf(records, decisions, missing);
+      const all = this.outcomesOf(loaded);
       return decisions.map((_, i) => Object.fromEntries(this.rules.map((r, k) => [r.id, all[k]?.[i] as Outcome])));
     } finally {
-      records.free();
+      loaded.records.free();
     }
   }
 
