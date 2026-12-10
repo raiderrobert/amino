@@ -23,24 +23,25 @@ class SchemaRegistry:
         self._custom = set(known_custom_types or ())
         self._export = export
         self._struct_map = {s.name: s for s in ast.structs}
-        self._fields: dict[str, FieldDefinition] = {}
-        self._index()
-
-    def _index(self) -> None:
-        for f in self._ast.fields:
-            self._fields[f.name] = f
-            if f.type_name in self._struct_map:
-                self._index_struct(f.name, f.type_name, {f.type_name})
-
-    def _index_struct(self, prefix: str, struct_name: str, seen: set[str]) -> None:
-        for f in self._struct_map[struct_name].fields:
-            key = f"{prefix}.{f.name}"
-            self._fields[key] = f
-            if f.type_name in self._struct_map and f.type_name not in seen:
-                self._index_struct(key, f.type_name, seen | {f.type_name})
+        self._top = {f.name: f for f in ast.fields}
+        self._struct_fields = {s.name: {f.name: f for f in s.fields} for s in ast.structs}
 
     def get_field(self, path: str) -> FieldDefinition | None:
-        return self._fields.get(path)
+        """The field at a dotted path, or None.
+
+        The path is followed one name at a time through struct fields, so a lookup takes time linear in the path,
+        whatever the schema's shape. A path that enters the same struct twice finds nothing.
+        """
+        first, *rest = path.split(".")
+        found = self._top.get(first)
+        entered: set[str] = set()
+        for name in rest:
+            fields = None if found is None else self._struct_fields.get(found.type_name)
+            if found is None or fields is None or found.type_name in entered:
+                return None
+            entered.add(found.type_name)
+            found = fields.get(name)
+        return found
 
     def get_function(self, name: str) -> FunctionDefinition | None:
         """Return the FunctionDefinition for name, or None."""
