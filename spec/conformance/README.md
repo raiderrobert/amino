@@ -35,14 +35,19 @@ Each file is self-contained, so a host can run one file in isolation.
 - `expect` is `accept` or `reject`.
 - `error` on a reject is `schema_parse` or `schema_validation` (SPEC.md §11).
 - The schema is loaded into an engine with only the built-in custom types (SPEC.md §5.7).
-- A host that exports schemas (SPEC.md §5.10) also exports each schema it accepts, here and in parse and eval files, loads the export into an engine with the same custom types, and checks that exporting that engine's schema gives the same text.
+
+## Schema export
+
+A host that exports schemas checks SPEC.md §5.10 on every schema the corpus accepts: each accepted schema case, and the schema of each parse and eval file with the file's custom types. For each, the export must load into an engine with the same custom types; exporting that engine's schema must give the same text; and, for a parse or eval file, every case must give its expected result against the engine loaded from the export, which shows that the export denotes the same schema.
 
 ## Custom types
 
-A parse or eval file may register custom types (SPEC.md §5.7) with a file-level `types` list, which a runner registers before it loads the file's schema. Each entry has a `name`, a `base` (`Int`, `Float`, `Str`, or `Bool`), and a `validator` naming a corpus test validator, which every runner implements:
+A parse or eval file may register custom types (SPEC.md §5.7) with the file's engine, listed in a file-level `types` field. Each entry has a `name`, a `base` (`Int`, `Float`, `Str`, or `Bool`), and a `validator` naming a corpus test validator, which every runner that evaluates implements:
 
-- `accept` accepts every value.
-- `true_only` accepts only `true`.
+- `accept`, for any base, accepts every value.
+- `true_only`, for a `Bool` base only, accepts only the value `true`.
+
+Parse cases never invoke a validator, so a runner that only parses may register any validator. A type's name is a name that is not a reserved word, a primitive type name, a reserved type name, or a built-in custom type, and is unique in its file, since a file cannot express a refused registration.
 
 ```json
 "types": [{"name": "switch", "base": "Bool", "validator": "accept"}]
@@ -68,7 +73,7 @@ A parse or eval file may register custom types (SPEC.md §5.7) with a file-level
 }
 ```
 
-- `operators`, if present at file level, is a preset name (`standard` or `minimal`), a list of built-in operator tokens, or an object with a `preset` and a list of `custom` operator definitions (SPEC.md §6.4, §6.5). Default `standard`. A custom definition has the properties of SPEC.md §6.5; `associativity` is omitted for a prefix operator. Parse cases never evaluate a custom operator, so a runner registers it with a placeholder implementation. The grammar check builds the derived grammar of every file with custom operators.
+- `operators`, if present at file level, is a preset name (`standard` or `minimal`), a list of built-in operator tokens, or an object with a `preset` and a list of `custom` operator definitions (SPEC.md §6.4, §6.5). Default `standard`. A custom definition has the properties of SPEC.md §6.5; `associativity` is omitted for a prefix operator. Parse cases never evaluate a custom operator, so a runner registers it with a placeholder implementation. The grammar check builds the derived grammar of every file with custom operators, and requires its operator set to have at most 8 distinct binding powers, the four built-in ones included, since SPEC.md §6.6 lets a host refuse more.
 - `expect` is `accept` or `reject`.
 - `type` on an accept is the result type (SPEC.md §7.6).
 - `error` on a reject is an expression error code from SPEC.md §11.

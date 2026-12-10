@@ -58,6 +58,10 @@ TYPING_CODES = {"unknown_field", "unknown_function", "unknown_operator", "type_m
 TEST_FUNCTIONS = {"fail", "is_null", "is_negative_zero", "negative_zero"}
 TEST_VALIDATORS = {"accept", "true_only"}
 BASE_TYPES = {"Int", "Float", "Str", "Bool"}
+UNREGISTRABLE_TYPES = BASE_TYPES | {"List", "Date", "Time", "DateTime", "Duration", "ipv4", "ipv6", "cidr", "email", "uuid"}
+KEYWORDS = {"and", "contains", "false", "in", "not", "or", "true"}
+BUILTIN_BINDING_POWERS = {10, 20, 30, 40}
+MOST_BINDING_POWERS = 8
 REPLACED_RULES = ("expression", "or_expr", "and_expr", "not_expr", "cmp_expr", "cmp_op")
 
 
@@ -355,25 +359,41 @@ def operator_set(report: Report, label: str, doc: dict) -> list[Operator] | None
             problems.append(f"missing types for {token!r}")
         if not problems:
             custom.append(Operator(token, fixity, d["binding_power"], assoc))
+    powers = BUILTIN_BINDING_POWERS | {op.binding_power for op in custom}
+    if len(powers) > MOST_BINDING_POWERS:
+        problems.append(f"{len(powers)} distinct binding powers, more than the {MOST_BINDING_POWERS} SPEC.md §6.6 promises")
     report.check(not problems, f"{label}::operators", "; ".join(problems))
     return None if problems else custom
+
+
+def registrable_type_name(name: object) -> bool:
+    """Whether SPEC.md section 5.7 lets a host register a custom type with this name in an engine."""
+    return (
+        isinstance(name, str)
+        and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) is not None
+        and name.lower() not in KEYWORDS
+        and name != "struct"
+        and name not in UNREGISTRABLE_TYPES
+    )
 
 
 def check_types(report: Report, label: str, doc: dict) -> None:
     """Check a file's custom type registrations, when it has them."""
     types = doc.get("types", [])
+    well_formed = isinstance(types, list) and all(
+        isinstance(t, dict)
+        and set(t) == {"name", "base", "validator"}
+        and registrable_type_name(t["name"])
+        and t["base"] in BASE_TYPES
+        and t["validator"] in TEST_VALIDATORS
+        and (t["validator"] != "true_only" or t["base"] == "Bool")
+        for t in types
+    )
     report.check(
-        isinstance(types, list)
-        and all(
-            isinstance(t, dict)
-            and set(t) == {"name", "base", "validator"}
-            and isinstance(t["name"], str)
-            and t["base"] in BASE_TYPES
-            and t["validator"] in TEST_VALIDATORS
-            for t in types
-        ),
+        well_formed and len({t["name"] for t in types}) == len(types),
         f"{label}::types",
-        f"each type needs a name, a base in {sorted(BASE_TYPES)}, and a validator in {sorted(TEST_VALIDATORS)}",
+        f"each type needs a registrable name unique in the file, a base in {sorted(BASE_TYPES)}, and a validator "
+        f"in {sorted(TEST_VALIDATORS)}, with true_only only for a Bool base",
     )
 
 
