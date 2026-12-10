@@ -1,0 +1,48 @@
+{
+  "implementations": {
+    "amino": {
+      "deep100Us": 23.278,
+      "engineConstructUs": 22.095,
+      "eval1200RecordsMs": 2.234344,
+      "evalCorpusUsPerRecordExpression": 1.5727261580381473,
+      "evalOneRecordUs": 2.179,
+      "goroutines": 12,
+      "keystrokeParseMeanUs": 0.8734816646065101,
+      "keystrokeParseP50Us": 0.708,
+      "keystrokeParseP99Us": 3.666,
+      "keystrokeValidateMeanUs": 0.7715929130613927,
+      "keystrokeValidateP50Us": 0.75,
+      "keystrokeValidateP99Us": 2.917,
+      "keystrokes": 2427,
+      "long10000Us": 13.775,
+      "parallelThroughputMsPer1200RecordBatch": 0.32979925,
+      "wholeExpressionParseMeanUs": 1.7700073529411764,
+      "firstEngineAndParseMs": 184.552292,
+      "sizeProgramBytes": 8356162,
+      "sizeProgramStrippedBytes": 5844786
+    },
+    "pure-go": {
+      "deep100Us": 46.304,
+      "engineConstructUs": 8.526,
+      "eval1200RecordsMs": 0.905249,
+      "evalCorpusUsPerRecordExpression": 0.6415549132947977,
+      "evalOneRecordUs": 0.748,
+      "goroutines": 12,
+      "keystrokeParseMeanUs": 3.9719575607746194,
+      "keystrokeParseP50Us": 1.667,
+      "keystrokeParseP99Us": 41.042,
+      "keystrokes": 2427,
+      "long10000Us": 6.384,
+      "parallelThroughputMsPer1200RecordBatch": 0.27087575,
+      "wholeExpressionParseMeanUs": 2.8904411764705884,
+      "firstEngineAndParseMs": 0.027125,
+      "sizeProgramBytes": 3589986,
+      "sizeProgramStrippedBytes": 2408706
+    }
+  },
+  "go": "go1.27.5",
+  "wasm": {
+    "raw": 642524,
+    "gzip": 251584
+  }
+}

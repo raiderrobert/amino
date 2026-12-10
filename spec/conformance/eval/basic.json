@@ -52,7 +52,7 @@
     {"expression": "name < 'b'", "matches": [1, 12]},
     {"expression": "'carol and dave' contains name", "matches": [3, 4]},
     {"expression": "'carol and dave' contains 'dave'", "matches": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], "xfail": {"python/postgres": "binds the two parameters of contains in the wrong order when both operands are literals"}},
-    {"expression": "score", "reject": "type_mismatch", "xfail": {"go": "treats a non-Bool result as true or false, as Python truthiness does", "go/postgres": "compiles an expression whose result is not Bool", "go/clickhouse": "compiles an expression whose result is not Bool"}},
-    {"expression": "name", "reject": "type_mismatch", "xfail": {"go": "treats a non-Bool result as true or false, as Python truthiness does", "go/postgres": "compiles an expression whose result is not Bool", "go/clickhouse": "compiles an expression whose result is not Bool"}}
+    {"expression": "score", "reject": "type_mismatch"},
+    {"expression": "name", "reject": "type_mismatch"}
   ]
 }

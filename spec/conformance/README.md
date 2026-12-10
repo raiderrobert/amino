@@ -87,7 +87,7 @@ Each file is self-contained, so a host can run one file in isolation.
 ```
 
 - Every record has an integer `id`.
-- `matches` is the sorted list of ids whose outcome is true (SPEC.md §9.8). `unknown` and `error`, when present, list the ids whose outcome is unknown or error; every other id's outcome is false. Every host checks `matches`. A host that reports outcomes (SPEC.md §9.7) also checks `unknown` and `error`; the Rust core and the Python and TypeScript hosts do.
+- `matches` is the sorted list of ids whose outcome is true (SPEC.md §9.8). `unknown` and `error`, when present, list the ids whose outcome is unknown or error; every other id's outcome is false. Every host checks `matches`. A host that reports outcomes (SPEC.md §9.7) also checks `unknown` and `error`; the Rust core and the Python, TypeScript, and Go hosts do.
 - `reject`, instead of the outcome lists, means that asking whether the expression matches must be rejected with that code (SPEC.md §9.8).
 - `sql: "unsupported"` means a SQL target must refuse to compile the expression (SPEC.md §10.4, §10.5). In a corpus run each leaf field path of primitive or custom type maps to a column named with its segments joined by `_`, struct and list fields have no column of their own, and no function is configured for SQL. A SQL target also refuses every `reject` case.
 - `functions` maps schema-declared functions to corpus test functions, which every runner implements:

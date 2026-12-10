@@ -3,6 +3,7 @@ package backend_test
 import (
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	amino "github.com/raiderrobert/amino/go"
@@ -160,5 +161,39 @@ func TestQuoting(t *testing.T) {
 	q, _ := backend.Postgres{Columns: map[string]string{"a": `"we""ird"`}}.Compile(x)
 	if q.SQL != `("we""ird" = $1)` {
 		t.Errorf("got %s", q.SQL)
+	}
+}
+
+func TestPresenceAndRefusals(t *testing.T) {
+	e, err := amino.LoadSchema("struct C { tier: Int }\nscore: Int?\nc: C?\ntags: List[Str]?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, err := backend.Postgres{}.Compile(parse(t, e, "score is missing or score is not missing"))
+	if err != nil || q.SQL != `(("score" IS NULL) OR ("score" IS NOT NULL))` {
+		t.Fatalf("presence: %q %v", q.SQL, err)
+	}
+	q, err = backend.Postgres{Columns: map[string]string{"c": "c_json"}}.Compile(parse(t, e, "c is missing"))
+	if err != nil || q.SQL != `(c_json IS NULL)` {
+		t.Fatalf("mapped struct: %q %v", q.SQL, err)
+	}
+	for _, text := range []string{"score", "c is missing", "tags is missing", "c.tier > 1"} {
+		_, err := backend.ClickHouse{}.Compile(parse(t, e, text))
+		var ae *amino.Error
+		if !errors.As(err, &ae) || ae.Code != amino.CodeUnsupported {
+			t.Errorf("%q: expected unsupported, got %v", text, err)
+		}
+	}
+}
+
+func TestLongChainsRenderWithoutRecursingDownThem(t *testing.T) {
+	e, err := amino.LoadSchema("a: Int", amino.WithMaxLength(1_000_000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := "a = 1" + strings.Repeat(" or a = 1", 20000)
+	q, err := backend.Postgres{}.Compile(parse(t, e, text))
+	if err != nil || !strings.HasPrefix(q.SQL, "((((") || len(q.Params.([]any)) != 20001 {
+		t.Fatalf("chain: %v", err)
 	}
 }

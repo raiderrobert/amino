@@ -3,6 +3,7 @@ package amino_test
 import (
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	amino "github.com/raiderrobert/amino/go"
@@ -53,7 +54,7 @@ score: (a: Int, b: Float?) -> Float
 	if f := s.Lookup("amount"); f.Constraints["min"] != int64(0) {
 		t.Fatalf("constraints: %+v", f.Constraints)
 	}
-	want := "struct Address {street: Str, city: Str}\nstruct Customer {id: Str, billing: Address, shipping: Address?}\namount: Int {max: 100, min: 0}\ntags: List[Str|Int]\nemail: Str?\ncustomer: Customer\nscore: (a: Int, b: Float?) -> Float"
+	want := "struct Address { street: Str, city: Str }\nstruct Customer { id: Str, billing: Address, shipping: Address? }\namount: Int {min: 0, max: 100}\ntags: List[Str|Int]\nemail: Str?\ncustomer: Customer\nscore: (a: Int, b: Float?) -> Float"
 	if got := e.ExportSchema(); got != want {
 		t.Fatalf("export:\n%s\nwant:\n%s", got, want)
 	}
@@ -114,7 +115,7 @@ func TestEvalAndMatchModes(t *testing.T) {
 	scoring := []amino.Rule{{ID: "a", Expr: "amount"}, {ID: "b", Expr: "amount > 0"}}
 	th := 50.0
 	r, _ = e.Eval(scoring, rec, &amino.MatchConfig{Mode: "score", Threshold: &th})
-	if r.Score == nil || *r.Score != 101 || !reflect.DeepEqual(r.Matched, []string{"a", "b"}) {
+	if r.Score == nil || *r.Score != 101 || !reflect.DeepEqual(r.Matched, []string{"b"}) {
 		t.Fatalf("score: %+v", r)
 	}
 }
@@ -183,17 +184,44 @@ func TestFunctionsAndCustomOperators(t *testing.T) {
 
 func TestLimits(t *testing.T) {
 	e := mustEngine(t, "a: Int", amino.WithMaxDepth(3), amino.WithMaxLength(20))
-	if _, err := e.Parse("(((a > 1)))"); code(err) != amino.CodeDepthExceeded {
+	if _, err := e.Parse("(((a > 1)))"); err != nil {
+		t.Fatalf("depth 3: %v", err)
+	}
+	if _, err := e.Parse("((((a > 1))))"); code(err) != amino.CodeDepthExceeded {
 		t.Fatalf("depth: %v", err)
 	}
-	if _, err := e.Parse("a > 1 and a > 1 and a > 1"); code(err) != amino.CodeSyntax {
+	if _, err := e.Parse("a > 1 and a > 1 and a > 1"); code(err) != amino.CodeLengthExceeded {
 		t.Fatalf("length: %v", err)
+	}
+	for _, opt := range []amino.Option{amino.WithMaxDepth(251), amino.WithMaxDepth(-1), amino.WithMaxLength(1_000_001)} {
+		if _, err := amino.LoadSchema("a: Int", opt); code(err) != amino.CodeConfig {
+			t.Fatalf("limit: %v", err)
+		}
 	}
 }
 
 func TestOperatorConflict(t *testing.T) {
-	_, err := amino.LoadSchema("a: Int", amino.WithOperator(amino.OperatorDef{Symbol: "=", BindingPower: 40}))
+	_, err := amino.LoadSchema("a: Int", amino.WithOperator(amino.OperatorDef{Symbol: "=", BindingPower: 30, InputTypes: []string{"Int", "Int"}}))
 	if code(err) != amino.CodeOperatorConflict {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestTheDeepestNestingRuns(t *testing.T) {
+	e := mustEngine(t, "a: Int\nb: Bool", amino.WithMaxDepth(250), amino.WithMaxLength(1_000_000))
+	texts := []string{
+		strings.Repeat("(", 249) + "a > 1" + strings.Repeat(")", 249),
+		strings.Repeat("not ", 248) + "b",
+		strings.Repeat("(b and ", 249) + "b" + strings.Repeat(")", 249),
+		"a > 1" + strings.Repeat(" or a > 1", 100000),
+	}
+	for _, text := range texts {
+		r, err := e.Eval([]amino.Rule{{ID: "r", Expr: text}}, map[string]any{"a": 2, "b": true}, nil)
+		if err != nil || len(r.Matched) != 1 {
+			t.Fatalf("%.20s...: %+v %v", text, r, err)
+		}
+	}
+	if _, err := e.Parse(strings.Repeat("(", 251) + "a > 1" + strings.Repeat(")", 251)); code(err) != amino.CodeDepthExceeded {
+		t.Fatalf("past the limit: %v", err)
 	}
 }

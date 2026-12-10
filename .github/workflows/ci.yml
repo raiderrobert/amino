@@ -25,6 +25,8 @@ env:
   MATURIN_VERSION: 1.16.0
   NODE_VERSION: 24.23.0
   PNPM_VERSION: 12.18.0
+  GO_VERSION_MIN: 1.25.14
+  GO_VERSION: 1.27.5
 
 jobs:
   spec:
@@ -80,6 +82,7 @@ jobs:
           key: msrv
       - run: cargo test --locked --release -p amino-core
       - run: cargo check --locked -p amino-py
+      - run: cargo check --locked -p amino-ffi
 
   wrappers:
     name: WebAssembly builds, the npm package, and the Python binding
@@ -97,6 +100,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust
@@ -125,6 +129,19 @@ jobs:
           RUSTUP_TOOLCHAIN: ${{ env.RUST_TOOLCHAIN }}
           AMINO_WASM_TOOLCHAIN: ${{ env.WASM_TOOLCHAIN }}
         run: just wrappers
+      - name: Check that the Go package's WebAssembly module is built from these sources
+        env:
+          RUSTUP_TOOLCHAIN: ${{ env.RUST_TOOLCHAIN }}
+          AMINO_FFI_TOOLCHAIN: ${{ env.RUST_TOOLCHAIN }}
+        run: |
+          just build-go
+          git diff --stat --exit-code -- ../go/internal/core/amino.wasm
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: go-wasm
+          path: go/internal/core/amino.wasm
+          if-no-files-found: ignore
       - name: Type-check the npm package
         working-directory: typescript
         run: pnpm typecheck
@@ -143,6 +160,50 @@ jobs:
           name: npm-package
           path: ${{ runner.temp }}/npm/raiderrobert-amino-*.tgz
           if-no-files-found: error
+
+  go:
+    name: Go package (Go ${{ matrix.go }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        go: [min, latest]
+    defaults:
+      run:
+        working-directory: go
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ matrix.go == 'min' && env.GO_VERSION_MIN || env.GO_VERSION }}
+          cache-dependency-path: |
+            go/go.sum
+            rust/bench/go/go.sum
+      - name: Format and vet
+        run: |
+          test -z "$(gofmt -l . ../rust/bench/go)" || { gofmt -l . ../rust/bench/go; exit 1; }
+          go vet ./...
+          (cd ../rust/bench/go && go vet ./...)
+      - name: Tests, the conformance corpus, and the SQL targets' compile checks, with the race detector
+        run: go test -race -count=1 ./...
+      - name: Check that the module builds for platforms wazero only interprets on
+        env:
+          GOOS: linux
+          GOARCH: riscv64
+        run: go build ./...
+      - name: Check that the module builds for 32-bit platforms
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+        run: |
+          GOARCH=arm GOARM=7 go vet ./...
+          GOARCH=386 go vet ./...
+          (cd ../rust/bench/go && GOARCH=386 go build -o /dev/null .)
+      - name: Tests on 32-bit x86, where wazero interprets the module
+        env:
+          CGO_ENABLED: "0"
+          GOARCH: "386"
+        run: go test -count=1 ./...
 
   npm-consumer:
     name: npm package in a fresh project (Node ${{ matrix.node }})

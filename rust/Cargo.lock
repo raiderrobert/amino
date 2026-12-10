@@ -31,6 +31,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "amino-ffi"
+version = "0.1.0"
+dependencies = [
+ "amino-core",
+ "talc",
+]
+
+[[package]]
 name = "amino-py"
 version = "0.1.0"
 dependencies = [

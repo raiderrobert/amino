@@ -7,7 +7,7 @@
   ],
   "nonconforming": [2, 3],
   "cases": [
-    {"expression": "code is missing", "matches": [2, 3], "xfail": {"go": "no presence test"}},
-    {"expression": "code = 'aa'", "matches": [1], "unknown": [2, 3], "xfail": {"go": "does not read a{02} as two a's, so 'aa' does not conform"}}
+    {"expression": "code is missing", "matches": [2, 3]},
+    {"expression": "code = 'aa'", "matches": [1], "unknown": [2, 3]}
   ]
 }

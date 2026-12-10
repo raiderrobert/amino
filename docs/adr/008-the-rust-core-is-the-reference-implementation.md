@@ -35,10 +35,10 @@ The schema and expression parsers are recursive descent, one function per rule o
 | `rust/amino-core` | Schema processor, expression validator, and evaluator. No bindings; on native targets it uses `stacker`, as rustc does, to keep deep recursion off the end of the stack. Features: `eval` (records and evaluation), `regex` (the `regex` crate for `pattern`), `json` (a JSON reader that keeps numbers exact) | stable |
 | `rust/amino-py` | PyO3 bindings, built with maturin as one abi3 wheel per platform for Python 3.10 and later | stable |
 | `rust/amino-wasm` | wasm-bindgen bindings in three builds, and a thin TypeScript wrapper in `js/` with an entry point for each | pinned nightly |
-| `rust/amino-ffi` (later) | A C ABI for wazero and cgo | stable |
+| `rust/amino-ffi` | A C ABI over the core, built as the WebAssembly module the Go package embeds and runs with wazero; nothing in it is specific to WebAssembly, so a cgo build could use it too | stable, with the prebuilt standard library, so the committed module can be rebuilt byte for byte on any machine |
 | `python/` (later) | The PyPI package `amino`, its internals moved onto `amino-py`, its API kept | |
 | `typescript/` (later) | The npm package, on `amino-wasm`, with validator and full entry points | |
-| `go/` (later) | The Go module, on `amino-ffi` through wazero | |
+| `go/` | The Go module, on `amino-ffi` through wazero, its API kept but for `Schema.Export`, which now returns an error | |
 
 The core does what SPEC.md specifies. Host APIs, such as rule sets and match modes (SPEC.md §3.7), stay in each SDK.
 
@@ -49,6 +49,8 @@ The move happens in phases, one pull request each: this one (the core, the bindi
 The core, the Python extension, and every test build on stable Rust (1.88 or newer). The WebAssembly builds use one pinned nightly toolchain, `nightly-2026-12-06` in `rust/justfile` and `.github/workflows/ci.yml`, with `rust-src`, so that they can rebuild the standard library with `-Zbuild-std` and `-Cpanic=immediate-abort`. That removes panic messages and the formatting they pull in, about 7 KB gzipped of the validator. A panic, which would be a bug, traps without a message, and calls are about 20% slower because the standard library is built for size too.
 
 The pin moves deliberately: change it in `rust/justfile` and `.github/workflows/ci.yml` together, in a pull request where the wrapper conformance passes. If a nightly breaks the build, `just wasm_toolchain=stable wasm_build_std= wasm_rustflags= build-wasm` builds the same bindings on stable, about 7 KB gzipped larger.
+
+The Go package's module, which `amino-ffi` builds, is the exception and uses the stable toolchain CI pins. The Go module commits the built module, since `go get` takes source from Git, so CI rebuilds it and requires the same bytes. A standard library rebuilt with `-Zbuild-std` gave other bytes on another machine, because Cargo hashes the absolute path of the toolchain's library sources into it; the prebuilt one does not. The module is about 56 KB larger for the panic messages it keeps.
 
 ### 5. Which WebAssembly build goes where
 
@@ -85,7 +87,7 @@ Amino had no CI, so merging relied on running `just test` by hand. A GitHub Acti
 - SPEC.md §3.6 names the Rust core as the reference implementation and points here.
 - A new rule lands in the core in the same pull request as its corpus cases, or the core records an expected failure under the host name `rust`.
 - Phases 2 and 3 replace the internals of the published Python and npm packages, so their own conformance runners start passing what the core passes. Until then the published packages behave as they do today.
-- The Go host stays separate until phase 4 has measured wazero. Its expected failures stay.
+- Phase 4 measured wazero, against the pure Go host on an Apple M2 Pro: the first engine in a process waits about 200 ms while wazero compiles the module, checking an expression as a user types is about 4 times faster, evaluating is two to three times slower because each record is copied into the module and validated there, and a program that evaluates grows by 3.4 MB stripped. Those costs were accepted for one implementation of the language; `go/CHANGELOG.md` has the numbers. The Go module embeds the built module, since `go get` takes source from Git, so the build is reproducible and CI checks that the committed bytes match the sources.
 - The JavaScript glue copies a string into WebAssembly memory one character at a time, so validating a 10,000-octet expression takes about 25 µs through WebAssembly against 6 µs in the TypeScript host. Shorter expressions are about 6 times faster.
 - The applications of a left- or right-associative level are stored and evaluated as one chain, so a million-octet `a or a or …` needs no more stack than `a or a`. Nesting still recurses. On native targets `stacker` moves that recursion to a new stack segment when the current one runs low, so at the maximum depth of 1,000, with 16 custom operator levels, parsing, checking, evaluating, and dropping fit a 128 KB thread. On WebAssembly the engine's own call stack bounds it; V8 overflowed at about 870 levels of parentheses once its code was optimized, and an overflow leaves the instance unusable, so the WebAssembly builds refuse a configured maximum depth above 250. Phase 5, which lets the bindings register custom operators, must measure again, since each operator level adds a frame per level of nesting.
 - Contributors to the WebAssembly builds need the pinned nightly with `rust-src`, `wasm-bindgen-cli` at the version in `Cargo.lock`, and `wasm-opt`. Contributors to the core need only stable Rust.
@@ -94,6 +96,5 @@ Amino had no CI, so merging relied on running `just test` by hand. A GitHub Acti
 
 - Where SQL targets live once the Python and Go packages move onto the core: in the core, in each SDK, or in a separate crate.
 
-- Whether wazero's per-call overhead and startup are acceptable for Go (phase 4).
 - When to publish the packages built on the core, and under which names and versions.
 - Whether the browser build should read records from JavaScript objects directly instead of JSON text, to save the serialization on each call.
