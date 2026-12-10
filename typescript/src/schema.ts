@@ -107,6 +107,8 @@ const INT_MIN = -(2n ** 63n);
 const INT_MAX = 2n ** 63n - 1n;
 
 const BOUNDS = new Set(["min", "max", "exclusiveMin", "exclusiveMax"]);
+const LITERALS = new Set(["oneOf", "const"]);
+const COUNTS = new Set(["minLength", "maxLength", "exactLength", "minItems", "maxItems"]);
 
 /** Where a constraint value goes: its key, and the base type of its field, `undefined` when that is not known. */
 interface Place {
@@ -115,20 +117,34 @@ interface Place {
 }
 
 /**
+ * Whether a float literal can stand where a constraint value goes (SPEC.md §5.6): in a bound, whatever the field's
+ * type; in `oneOf` or `const` of a `Float` field, or of a custom type whose base type is not known; and nowhere else,
+ * so never in a length or item count, which takes a non-negative `Int`.
+ */
+function floatAllowed(place: Place): boolean {
+  if (BOUNDS.has(place.key)) return true;
+  return LITERALS.has(place.key) && (place.base === "Float" || place.base === undefined);
+}
+
+/**
  * A number as schema text writes it, so that it reads back as the same number (SPEC.md §5.6). An integer literal must
- * be in the `Int` range, and stands for the same number in a field of any number type. A float literal is allowed in
- * a `Float` field, in the bounds of an `Int` field, and where the base type is not known; a number that needs one
- * anywhere else, or a `bigint` no float holds exactly, throws `schema_validation`.
+ * be in the `Int` range, and stands for the same number in a field of any number type; a length or item count must
+ * also not be negative. A float literal is written only where `floatAllowed` says one can stand, and there a `Float`
+ * field's numbers are written as floats. A number that cannot be written so, such as a fraction or an integer too
+ * large for `Int` in a length, or a `bigint` no float holds exactly, throws `schema_validation`.
  */
 function numberText(value: number | bigint, place: Place): string {
   const fail = (): never => unwritable("the number", value, ` in ${place.key}`);
   if (typeof value === "number" && !Number.isFinite(value)) fail();
-  if (place.base === "Float" && typeof value === "number") return floatText(value);
-  const floatAllowed = place.base === "Float" || place.base === undefined || (place.base === "Int" && BOUNDS.has(place.key));
-  if (typeof value === "number" && !Number.isInteger(value)) return floatAllowed ? floatText(value) : fail();
+  const float = floatAllowed(place);
+  if (float && place.base === "Float" && typeof value === "number") return floatText(value);
+  if (typeof value === "number" && !Number.isInteger(value)) return float ? floatText(value) : fail();
   const n = BigInt(value);
+  if (COUNTS.has(place.key) && n < 0n) fail();
   if (n >= INT_MIN && n <= INT_MAX) return n.toString();
-  return floatAllowed && BigInt(Number(n)) === n ? `${n}.0` : fail();
+  if (!float) fail();
+  const nearest = Number(n);
+  return Number.isFinite(nearest) && BigInt(nearest) === n ? `${n}.0` : fail();
 }
 
 /**

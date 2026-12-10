@@ -428,6 +428,41 @@ describe("the old public API", () => {
     expect(unknown.export()).toBe("p: price {oneOf: [1.0, 1180591620717411303424.0]}");
   });
 
+  it("export never writes a float for a length or item count, whatever it knows about the field's type", () => {
+    const text = "x: email {maxLength: 3}\ns: Str {minLength: 1}\nt: List[Int] {maxItems: 2}\ny: price {min: 1}\nf: Float {oneOf: [1.0]}";
+    const refused: [string, (t: Schema) => void][] = [
+      ["an integer too large for Int in a custom type's maxLength", (t) => (t.fields[0]!.constraints["maxLength"] = 2n ** 70n)],
+      ["a large number in a custom type's exactLength", (t) => (t.fields[0]!.constraints["exactLength"] = 2 ** 70)],
+      ["a fraction in a custom type's maxLength", (t) => (t.fields[0]!.constraints["maxLength"] = 2.5)],
+      ["a negative minLength", (t) => (t.fields[1]!.constraints["minLength"] = -1)],
+      ["an integer too large for Int in maxItems", (t) => (t.fields[2]!.constraints["maxItems"] = 2n ** 64n)],
+      ["a fraction in minItems", (t) => (t.fields[2]!.constraints["minItems"] = 0.5)],
+      ["a bigint past every float in a Float oneOf", (t) => (t.fields[4]?.constraints["oneOf"] as unknown[]).push(2n ** 1024n)],
+      ["a bigint past every float in a custom type's bound", (t) => (t.fields[3]!.constraints["min"] = -(2n ** 1024n))],
+    ];
+    for (const [what, edit] of refused) {
+      const t = parseSchema(text);
+      t.validate(new Set(["email", "price"]));
+      edit(t);
+      expect(code(() => t.export()), what).toBe("schema_validation");
+    }
+    const kept = parseSchema(text);
+    kept.validate(new Set(["email", "price"]));
+    kept.fields[0]!.constraints["maxLength"] = 2 ** 40;
+    kept.fields[2]!.constraints["maxItems"] = 2n ** 62n;
+    kept.fields[3]!.constraints["min"] = 2n ** 70n;
+    expect(kept.export()).toBe(
+      "x: email {maxLength: 1099511627776}\ns: Str {minLength: 1}\nt: List[Int] {maxItems: 4611686018427387904}\ny: price {min: 1180591620717411303424.0}\nf: Float {oneOf: [1.0]}",
+    );
+    const reloaded = loadSchema(kept.export(), {
+      types: [{ name: "price", base: "Float", validator: () => true }],
+      decisionsMode: "strict",
+    });
+    const record = { x: "a@example.com", s: "a", t: [1], y: 2n ** 70n, f: 1 };
+    expect(reloaded.eval([{ id: "r", expr: "y is not missing" }], record).matched).toEqual(["r"]);
+    expect(code(() => reloaded.eval([{ id: "r", expr: "y is not missing" }], { ...record, y: 2 ** 69 }))).toBe("record_validation");
+  });
+
   it("a function rule gets every legal field name as an own property, __proto__ included", () => {
     const engine = loadSchema("struct P { __proto__: Int, hasOwnProperty: Int }\n__proto__: Int\nconstructor: Int\ntoString: Str\np: P", {
       decisionsMode: "strict",

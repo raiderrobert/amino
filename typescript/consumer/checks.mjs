@@ -112,6 +112,17 @@ export function check(name, entry, evaluates) {
   const wideEngine = entry.loadSchema(wideText, { decisionsMode: "strict" });
   if (wideEngine.eval([{ id: "r", expr: "x > 1.0" }], { x: 2n ** 70n }).matched.join() !== "r") fail("a large bigint oneOf value");
 
+  const counted = entry.parseSchema("x: email {maxLength: 3}");
+  counted.validate(new Set(["email"]));
+  counted.fields[0].constraints.maxLength = 2n ** 70n;
+  let countedCode = "";
+  try {
+    counted.export();
+  } catch (e) {
+    countedCode = e.code;
+  }
+  if (countedCode !== "schema_validation") fail("export wrote a length that is not an Int");
+
   const protoSeen = [];
   const proto = new entry.CompiledRules(
     entry.loadSchema("struct P { __proto__: Int }\n__proto__: Int\np: P", { decisionsMode: "strict" }),
