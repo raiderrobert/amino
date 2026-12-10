@@ -30,12 +30,13 @@ pub const MAX_CONFIGURABLE_DEPTH: usize = 1_000;
 #[cfg(target_family = "wasm")]
 pub const MAX_CONFIGURABLE_DEPTH: usize = 250;
 /// On WebAssembly, how much nesting the engine's call stack holds, counted as levels of nesting times precedence
-/// levels: parsing passes through every precedence level for each level of nesting, and checking, lowering, and
-/// evaluating recurse through the operators applied, at most one per level and with frames about half as large. An
-/// engine with `n` precedence levels takes about `3n + 2` of these units per level of nesting. In V8 and in wazero,
-/// with the 1 MiB stack the builds have, the worst expression shapes overflowed at about 8,500 units; this is about
-/// 70% of that. The standard operator set, with 4 levels, fits a maximum depth of 250; at the default maximum depth
-/// of 100, an engine fits 15 custom operator levels beside the 4 built-in ones.
+/// levels: parsing passes through every precedence level once for the whole expression and again for each level of
+/// nesting, and checking, lowering, and evaluating recurse through the operators applied, at most one per level and
+/// with frames about half as large. An engine with `n` precedence levels, its distinct binding powers, takes about
+/// `3n + 2` of these units for the whole expression and for each level of nesting. In V8 and in wazero, with the
+/// 1 MiB stack the builds have, the worst expression shapes overflowed at about 8,500 units; this is about 70% of
+/// that. The standard operator set, with 4 levels, fits a maximum depth of 250, and the builds support 19 distinct
+/// binding powers, which fit the default maximum depth of 100 (SPEC.md §6.6).
 #[cfg(target_family = "wasm")]
 pub const WASM_NESTING_BUDGET: usize = 6_000;
 /// The largest maximum length a deployer can configure (SPEC.md §6.6 allows refusing more than 1,000,000).
@@ -220,17 +221,28 @@ impl EngineBuilder {
     }
 }
 
-/// Refuses, with `config`, a maximum depth whose nesting through `levels` precedence levels needs more than
-/// `budget` units of stack, counted as `WASM_NESTING_BUDGET` counts them: `3 * levels + 2` per level of nesting.
+/// Refuses, with `config`, an operator set with more distinct binding powers than fit the default maximum depth in
+/// `budget` units of stack, and a maximum depth that does not fit it, counted as `WASM_NESTING_BUDGET` counts them:
+/// `3 * levels + 2` for the whole expression and for each level of nesting. Every operator set it accepts fits the
+/// default maximum depth, which SPEC.md §6.6 requires of every operator set a host accepts.
 fn nesting_check(max_depth: usize, levels: usize, budget: usize) -> Result<()> {
     let units = 3 * levels + 2;
-    if max_depth.saturating_mul(units) > budget {
+    let most_levels = (budget / (DEFAULT_MAX_DEPTH + 1)).saturating_sub(2) / 3;
+    if levels > most_levels {
         return Err(Error::new(
             Code::Config,
             format!(
-                "with {levels} operator levels, this build supports a maximum depth of at most {}: lower the maximum \
-                 depth, or register custom operators at fewer binding powers",
-                budget / units
+                "the operators have {levels} distinct binding powers, and this build supports at most {most_levels} \
+                 (SPEC.md §6.6): register custom operators at fewer binding powers"
+            ),
+        ));
+    }
+    if (max_depth.saturating_add(1)).saturating_mul(units) > budget {
+        return Err(Error::new(
+            Code::Config,
+            format!(
+                "with {levels} distinct binding powers, this build supports a maximum depth of at most {}",
+                budget / units - 1
             ),
         ));
     }
