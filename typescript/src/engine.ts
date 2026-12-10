@@ -134,7 +134,7 @@ export class EvaluatingEngine {
 
   /** The engine's schema as .amn text (SPEC.md §5.10). */
   exportSchema(): string {
-    return this.declarations().export();
+    return this.core.export();
   }
 
   /** Parses and type-checks one expression. Throws AminoError. */

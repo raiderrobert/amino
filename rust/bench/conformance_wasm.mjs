@@ -132,6 +132,32 @@ for (const kind of evaluates ? ["schema", "parse", "eval"] : ["schema", "parse"]
   }
 }
 
+/** SPEC.md §5.10: the export of each accepted schema loads, with the file's custom types, and exports to the same text. */
+const exportProblems = [];
+if (evaluates) {
+  for (const kind of ["schema", "parse", "eval"]) {
+    for (const name of readdirSync(join(corpus, kind)).filter((f) => f.endsWith(".json")).sort()) {
+      const doc = JSON.parse(readFileSync(join(corpus, kind, name), "utf8"));
+      const schemas = kind === "schema" ? doc.cases.map((c) => c.schema) : [doc.schema];
+      const types = kind === "schema" ? {} : { types: options(doc).types };
+      for (const schema of schemas) {
+        let exported;
+        try {
+          exported = build(schema, types).export();
+        } catch {
+          continue;
+        }
+        try {
+          const again = build(exported, types).export();
+          if (again !== exported) exportProblems.push(`${kind}/${name}: ${JSON.stringify(exported)} became ${JSON.stringify(again)}`);
+        } catch (e) {
+          exportProblems.push(`${kind}/${name}: the export does not load: ${e}`);
+        }
+      }
+    }
+  }
+}
+
 const files = [...new Set(outcomes.map((o) => o.file))];
 let passed = 0;
 for (const f of files) {
@@ -145,4 +171,6 @@ for (const o of outcomes.filter((o) => !o.pass)) console.log(`FAIL ${o.file} :: 
 if (process.argv[3]) {
   writeFileSync(process.argv[3], outcomes.map(({ file, case: c, result }) => JSON.stringify({ file, case: c, result })).join("\n") + "\n");
 }
-process.exitCode = passed === outcomes.length ? 0 : 1;
+for (const p of exportProblems) console.log(`FAIL export: ${p}`);
+if (evaluates) console.log(`${"export round trips".padEnd(32)} ${exportProblems.length === 0 ? "ok" : `${exportProblems.length} failed`}`);
+process.exitCode = passed === outcomes.length && exportProblems.length === 0 ? 0 : 1;

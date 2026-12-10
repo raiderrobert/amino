@@ -118,6 +118,11 @@ export class CoreRecords {
 }
 
 export class CoreEvaluator extends CoreValidator<RawEvaluator> {
+  /** The engine's schema as schema text (SPEC.md §5.10). */
+  export(): string {
+    return this.raw.export();
+  }
+
   /** Validates one record in the engine's mode (SPEC.md §8.5). */
   validateRecord(record: unknown): RecordReport {
     try {

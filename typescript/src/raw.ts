@@ -22,6 +22,7 @@ export interface RawEngine {
 
 export interface RawEvaluator extends RawEngine {
   tree(text: string): string;
+  export(): string;
   compile(text: string): RawRule;
   load(recordsJson: string): RawRecords;
   validate_record(recordJson: string): string;
