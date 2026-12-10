@@ -13,22 +13,33 @@
 //! A record in a batch for one engine may also be tag 10, an object given by its declared top-level fields: a `u32`
 //! count of pairs, each a `u32` position in the schema's top-level fields and a value. Its other fields are left
 //! out, as validation ignores them, and a host that knows the schema saves writing and matching their names.
-//! [`Reader::record`] reads such a record into slots that a [`Layout`] describes, including, for an object given for
-//! a top-level field of a struct type, the values of that struct's fields, matched by name as they are read.
+//! [`Reader::record`] reads such a record into [`Slots`], including, for an object given for a top-level field of a
+//! struct type, the values of that struct's fields, matched by name as they are read.
 
 use crate::record::{Json, Number};
+use crate::schema::Struct;
 
 /// How deeply values may nest. Hosts write a container nested deeper than 128 levels as tag 8, so they never reach
 /// this.
 pub const MAX_NESTING: usize = 200;
 
-/// The slots [`Reader::record`] fills for one schema: one for each top-level field, in schema order, then, for each
-/// top-level field that has a struct as its type, one for each field of that struct.
+/// How [`Reader::record`] reads a record of one schema: for each top-level field in schema order, the struct it has
+/// as its type, or None.
 pub struct Layout<'s> {
-    /// The number of slots.
-    pub width: usize,
-    /// For each top-level field: None, or the position of the first slot of its struct's fields, and their names.
-    pub nested: Vec<Option<(usize, Vec<&'s str>)>>,
+    pub nested: Vec<Option<&'s Struct>>,
+}
+
+/// What [`Reader::record`] read for one record. The buffers are reused from record to record.
+#[derive(Default)]
+pub struct Slots {
+    /// The value of each top-level field in schema order, `None` where the record does not give it. An object given
+    /// for a field of a struct type is an empty `Json::Object` here, and the values of the struct's fields are in
+    /// `nested`, from `start` of that field.
+    pub top: Vec<Option<Json>>,
+    /// The values of the fields of each struct-typed object the record gives, one run per object.
+    pub nested: Vec<Option<Json>>,
+    /// For each top-level field, where its run in `nested` starts; meaningful only where `top` holds an object.
+    pub start: Vec<usize>,
 }
 
 /// Reads values in the binary form from a byte slice.
@@ -79,36 +90,48 @@ impl<'a> Reader<'a> {
     }
 
     /// Reads one record of a batch. Returns the record as a value, or None for tag 10, after putting what it gives
-    /// in `slots` as `layout` describes them, `None` for what it does not give. An object given for a top-level
-    /// field of a struct type leaves an empty `Json::Object` in that field's slot and the values of the struct's
-    /// fields in their slots; its other entries are read and dropped. A repeated name keeps its last value.
-    pub fn record(&mut self, layout: &Layout<'_>, slots: &mut Vec<Option<Json>>) -> Result<Option<Json>, String> {
+    /// in `slots` as their documentation describes. The entries of an object given for a top-level field of a
+    /// struct type that the struct does not declare are read and dropped. A repeated name keeps its last value.
+    /// The work and memory are in proportion to the top-level fields and to the fields of the structs given.
+    pub fn record(&mut self, layout: &Layout<'_>, slots: &mut Slots) -> Result<Option<Json>, String> {
         let tag = self.take(1)?[0];
         if tag != 10 {
             return self.value_at(tag, 0).map(Some);
         }
-        slots.clear();
-        slots.resize(layout.width, None);
+        let width = layout.nested.len();
+        slots.top.clear();
+        slots.top.resize(width, None);
+        slots.nested.clear();
+        slots.start.resize(width, 0);
         for _ in 0..self.u32()? {
             let index = self.u32()? as usize;
-            let nested = layout.nested.get(index).ok_or("malformed value")?;
+            let nested = *layout.nested.get(index).ok_or("malformed value")?;
             let tag = self.take(1)?[0];
             let value = match nested {
-                Some((base, names)) if tag == 7 => {
-                    slots[*base..*base + names.len()].fill(None);
+                Some(st) if tag == 7 => {
+                    let n = st.fields.len();
+                    let start = if matches!(slots.top[index], Some(Json::Object(_))) {
+                        let start = slots.start[index];
+                        slots.nested[start..start + n].fill(None);
+                        start
+                    } else {
+                        slots.nested.resize(slots.nested.len() + n, None);
+                        slots.nested.len() - n
+                    };
+                    slots.start[index] = start;
                     for _ in 0..self.u32()? {
                         let key = self.bytes()?;
                         let tag = self.take(1)?[0];
                         let value = self.value_at(tag, 1)?;
-                        if let Some(j) = names.iter().position(|n| n.as_bytes() == key) {
-                            slots[base + j] = Some(value);
+                        if let Some((j, _)) = std::str::from_utf8(key).ok().and_then(|k| st.field(k)) {
+                            slots.nested[start + j] = Some(value);
                         }
                     }
                     Json::Object(Vec::new())
                 }
                 _ => self.value_at(tag, 0)?,
             };
-            slots[index] = Some(value);
+            slots.top[index] = Some(value);
         }
         Ok(None)
     }
@@ -229,33 +252,54 @@ mod tests {
         assert_eq!(value(&[6, 2, 0, 0, 0, 0, 2]), Json::Array(vec![Json::Null, Json::Bool(true)]));
     }
 
+    fn engine() -> crate::Engine {
+        crate::Engine::builder("struct S { a: Int, b: Bool }\ns: S\nx: Bool\nt: S?").build().unwrap()
+    }
+
     #[test]
     fn reads_a_record_by_field_position() {
-        let flat = Layout { width: 3, nested: vec![None, None, None] };
-        let mut slots = Vec::new();
-        let data = [10, 2, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 0, 0];
-        assert_eq!(Reader::new(&data).record(&flat, &mut slots), Ok(None));
-        assert_eq!(slots, vec![Some(Json::Null), None, Some(Json::Bool(true))]);
-        assert_eq!(Reader::new(&[0]).record(&flat, &mut slots), Ok(Some(Json::Null)));
-        assert!(Reader::new(&[10, 1, 0, 0, 0, 3, 0, 0, 0, 0]).record(&flat, &mut slots).is_err());
+        let engine = engine();
+        let layout = engine.schema().layout();
+        let mut slots = Slots::default();
+        let data = [10, 2, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0];
+        assert_eq!(Reader::new(&data).record(&layout, &mut slots), Ok(None));
+        assert_eq!(slots.top, vec![Some(Json::Null), Some(Json::Bool(true)), None]);
+        assert!(slots.nested.is_empty());
+        assert_eq!(Reader::new(&[0]).record(&layout, &mut slots), Ok(Some(Json::Null)));
+        assert!(Reader::new(&[10, 1, 0, 0, 0, 3, 0, 0, 0, 0]).record(&layout, &mut slots).is_err());
         assert!(Reader::new(&[6, 1, 0, 0, 0, 10, 0, 0, 0, 0]).value().is_err());
     }
 
     #[test]
     fn reads_an_object_for_a_struct_field_into_slots() {
-        let layout = Layout { width: 4, nested: vec![Some((2, vec!["a", "b"])), None] };
-        let mut slots = Vec::new();
-        let mut data = vec![10, 2, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 7, 4, 0, 0, 0];
-        for (key, tag) in [(&b"b"[..], 1u8), (b"x", 2), (b"b", 2), (b"\xff", 0)] {
-            data.extend_from_slice(&(key.len() as u32).to_le_bytes());
-            data.extend_from_slice(key);
-            data.push(tag);
-        }
+        let engine = engine();
+        let layout = engine.schema().layout();
+        let mut slots = Slots::default();
+        let object = |entries: &[(&[u8], u8)]| {
+            let mut out = vec![7];
+            out.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+            for (key, tag) in entries {
+                out.extend_from_slice(&(key.len() as u32).to_le_bytes());
+                out.extend_from_slice(key);
+                out.push(*tag);
+            }
+            out
+        };
+        let mut data = vec![10, 3, 0, 0, 0, 2, 0, 0, 0];
+        data.extend(object(&[(b"a", 0)]));
+        data.extend_from_slice(&[0, 0, 0, 0]);
+        data.extend(object(&[(b"b", 1), (b"x", 2), (b"b", 2), (b"\xff", 0)]));
+        data.extend_from_slice(&[0, 0, 0, 0]);
+        data.extend(object(&[(b"a", 0)]));
         assert_eq!(Reader::new(&data).record(&layout, &mut slots), Ok(None));
-        assert_eq!(slots, vec![Some(Json::Object(Vec::new())), Some(Json::Bool(true)), None, Some(Json::Bool(true))]);
+        let marker = Some(Json::Object(Vec::new()));
+        assert_eq!(slots.top, vec![marker.clone(), None, marker]);
+        assert_eq!(slots.nested, vec![Some(Json::Null), None, Some(Json::Null), None]);
+        assert_eq!((slots.start[0], slots.start[2]), (2, 0));
         let not_an_object = [10, 1, 0, 0, 0, 0, 0, 0, 0, 2];
         assert_eq!(Reader::new(&not_an_object).record(&layout, &mut slots), Ok(None));
-        assert_eq!(slots, vec![Some(Json::Bool(true)), None, None, None]);
+        assert_eq!(slots.top, vec![Some(Json::Bool(true)), None, None]);
+        assert!(slots.nested.is_empty());
     }
 
     #[test]

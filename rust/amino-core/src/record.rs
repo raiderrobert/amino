@@ -162,43 +162,33 @@ impl Schema {
     /// The slots [`crate::wire::Reader::record`] reads a record of this schema into.
     #[cfg(feature = "eval")]
     pub(crate) fn layout(&self) -> crate::wire::Layout<'_> {
-        let mut width = self.fields.len();
         let nested = self
             .fields
             .iter()
             .map(|f| match f.ty.ty {
-                Ty::Struct(s) => {
-                    let names: Vec<&str> = self.structs[s].fields.iter().map(|f| f.name.as_str()).collect();
-                    width += names.len();
-                    Some((width - names.len(), names))
-                }
+                Ty::Struct(s) => Some(&self.structs[s]),
                 _ => None,
             })
             .collect();
-        crate::wire::Layout { width, nested }
+        crate::wire::Layout { nested }
     }
 
-    /// Like `validate_fields`, for a record read into `slots` as `layout` describes them. Takes the values out of
-    /// `slots`.
+    /// Like `validate_fields`, for a record [`crate::wire::Reader::record`] read into `slots`. Takes the values out
+    /// of `slots`.
     #[cfg(feature = "eval")]
-    pub(crate) fn validate_slots(
-        &self,
-        layout: &crate::wire::Layout<'_>,
-        slots: &mut [Option<Json>],
-    ) -> (Vec<Option<Value>>, Vec<String>) {
+    pub(crate) fn validate_slots(&self, slots: &mut crate::wire::Slots) -> (Vec<Option<Value>>, Vec<String>) {
         let mut warnings = Vec::new();
-        let (top, nested) = slots.split_at_mut(self.fields.len());
-        let base = self.fields.len();
+        let crate::wire::Slots { top, nested, start } = slots;
         let values = self
             .fields
             .iter()
             .zip(top.iter_mut())
-            .zip(&layout.nested)
-            .map(|((f, slot), layout)| {
+            .zip(start.iter())
+            .map(|((f, slot), &start)| {
                 let path = FieldPath { parent: None, name: &f.name };
-                match (slot.take(), layout, &f.ty.ty) {
-                    (Some(Json::Object(_)), Some((start, names)), &Ty::Struct(s)) => {
-                        let fields = &mut nested[start - base..start - base + names.len()];
+                match (slot.take(), &f.ty.ty) {
+                    (Some(Json::Object(_)), &Ty::Struct(s)) => {
+                        let fields = &mut nested[start..start + self.structs[s].fields.len()];
                         let (values, whole) = self.object_fields(
                             &self.structs[s].fields,
                             &mut |j, _| fields[j].take().map(Cow::Owned),
@@ -207,7 +197,7 @@ impl Schema {
                         );
                         Some(if whole { Value::Struct(s, values) } else { Value::Incomplete(s, values) })
                     }
-                    (v, _, _) => self.loose_field(f, v.map(Cow::Owned), &path, &mut warnings),
+                    (v, _) => self.loose_field(f, v.map(Cow::Owned), &path, &mut warnings),
                 }
             })
             .collect();

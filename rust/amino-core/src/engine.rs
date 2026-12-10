@@ -402,11 +402,11 @@ impl Engine {
         let n = reader.u32().map_err(malformed)? as usize;
         let layout = self.0.schema.layout();
         let mut out = Loaded::new(self.0.id, n.min(data.len()));
-        let mut slots = Vec::with_capacity(layout.width);
+        let mut slots = crate::wire::Slots::default();
         for _ in 0..n {
             let validated = match reader.record(&layout, &mut slots).map_err(malformed)? {
                 Some(record) => self.validate_with_paths(&record),
-                None => self.bind(self.0.schema.validate_slots(&layout, &mut slots)),
+                None => self.bind(self.0.schema.validate_slots(&mut slots)),
             };
             out.push(validated);
         }
