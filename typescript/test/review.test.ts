@@ -389,6 +389,106 @@ describe("the old public API", () => {
     expect(loadSchema("x: Int", { customOperators: [op] }).eval([{ id: "r", expr: "x ~~ 1" }], { x: 1 }).matched).toEqual(["r"]);
   });
 
+  it("export writes a bigint so it reads back as the same number, or refuses it when no literal can", () => {
+    const s = parseSchema("x: Float {oneOf: [1.0]}\nn: Int {oneOf: [1], max: 5}\nname: Str {maxLength: 3}");
+    (s.fields[0]?.constraints["oneOf"] as unknown[]).push(2n ** 70n);
+    s.fields[1]!.constraints["max"] = 2n ** 70n;
+    s.validate(new Set());
+    expect(s.export()).toBe(
+      "x: Float {oneOf: [1.0, 1180591620717411303424.0]}\nn: Int {oneOf: [1], max: 1180591620717411303424.0}\nname: Str {maxLength: 3}",
+    );
+    const reloaded = loadSchema(s.export(), { decisionsMode: "strict" });
+    expect(reloaded.eval([{ id: "r", expr: "x > 1.0" }], { x: 2n ** 70n, n: 1, name: "a" }).matched).toEqual(["r"]);
+    const refused: [string, (t: Schema) => void][] = [
+      ["a bigint no float holds exactly", (t) => (t.fields[0]?.constraints["oneOf"] as unknown[]).push(2n ** 70n + 1n)],
+      ["an integer past the Int range in an Int oneOf", (t) => (t.fields[1]?.constraints["oneOf"] as unknown[]).push(2n ** 63n)],
+      ["a fraction in an Int oneOf", (t) => (t.fields[1]?.constraints["oneOf"] as unknown[]).push(1.5)],
+      ["an integer past the Int range in a length", (t) => (t.fields[2]!.constraints["maxLength"] = 2n ** 64n)],
+      ["a fraction in a length", (t) => (t.fields[2]!.constraints["maxLength"] = 2.5)],
+    ];
+    for (const [what, edit] of refused) {
+      const t = parseSchema("x: Float {oneOf: [1.0]}\nn: Int {oneOf: [1]}\nname: Str {maxLength: 3}");
+      edit(t);
+      expect(code(() => t.export()), what).toBe("schema_validation");
+    }
+    const types = [
+      { name: "price", base: "Float" as const, validator: () => true },
+      { name: "qty", base: "Int" as const, validator: () => true },
+    ];
+    const engine = loadSchema("p: price {oneOf: [1.0]}\nq: qty {oneOf: [1]}", { types });
+    (engine.schema.fields[0]?.constraints["oneOf"] as unknown[]).push(2n ** 70n);
+    expect(engine.schema.export()).toBe("p: price {oneOf: [1.0, 1180591620717411303424.0]}\nq: qty {oneOf: [1]}");
+    const strict = loadSchema(engine.schema.export(), { types, decisionsMode: "strict" });
+    expect(strict.eval([{ id: "r", expr: "p is not missing" }], { p: 2n ** 70n, q: 1 }).matched).toEqual(["r"]);
+    expect(code(() => strict.eval([{ id: "r", expr: "p is not missing" }], { p: 2, q: 1 }))).toBe("record_validation");
+    (engine.schema.fields[1]?.constraints["oneOf"] as unknown[]).push(2n ** 70n);
+    expect(code(() => engine.schema.export())).toBe("schema_validation");
+    const unknown = parseSchema("p: price {oneOf: [1.0]}");
+    (unknown.fields[0]?.constraints["oneOf"] as unknown[]).push(2n ** 70n);
+    expect(unknown.export()).toBe("p: price {oneOf: [1.0, 1180591620717411303424.0]}");
+  });
+
+  it("a function rule gets every legal field name as an own property, __proto__ included", () => {
+    const engine = loadSchema("struct P { __proto__: Int, hasOwnProperty: Int }\n__proto__: Int\nconstructor: Int\ntoString: Str\np: P", {
+      decisionsMode: "strict",
+    });
+    const seen: Record<string, unknown>[] = [];
+    const rules = new CompiledRules(engine, [{ id: "r", fn: (r) => seen.push(r) > 0 }], {});
+    const record = JSON.parse('{"__proto__": 1, "constructor": 2, "toString": "s", "p": {"__proto__": 3, "hasOwnProperty": 4}, "extra": 5}');
+    expect(rules.evalOne(record).matched).toEqual(["r"]);
+    const r = seen[0] ?? {};
+    expect(Object.getPrototypeOf(r)).toBe(Object.prototype);
+    expect(Object.keys(r).sort()).toEqual(["__proto__", "constructor", "extra", "p", "toString"]);
+    expect(Object.getOwnPropertyDescriptor(r, "__proto__")?.value).toBe(1);
+    expect([r["constructor"], r["toString"], r["extra"]]).toEqual([2, "s", 5]);
+    const p = r["p"] as Record<string, unknown>;
+    expect(Object.getPrototypeOf(p)).toBe(Object.prototype);
+    expect(Object.getOwnPropertyDescriptor(p, "__proto__")?.value).toBe(3);
+    expect(p["hasOwnProperty"]).toBe(4);
+
+    const loose = loadSchema("struct Q { v: Int, w: Int }\nstruct P { __proto__: Q }\np: P", { decisionsMode: "loose" });
+    const looseSeen: Record<string, unknown>[] = [];
+    const looseRules = new CompiledRules(loose, [{ id: "r", fn: (r) => looseSeen.push(r) > 0 }], {});
+    const result = looseRules.evalOne(JSON.parse('{"p": {"__proto__": {"v": "bad", "w": 2}}}'));
+    expect(result.diagnostics?.map((d) => d.field)).toEqual(["p.__proto__.v"]);
+    const inner = Object.getOwnPropertyDescriptor(looseSeen[0]?.["p"], "__proto__")?.value as Record<string, unknown>;
+    expect(inner).toEqual({ w: 2 });
+    expect(Object.getPrototypeOf(looseSeen[0]?.["p"])).toBe(Object.prototype);
+
+    const undeclared = loadSchema("x: Int");
+    const undeclaredSeen: Record<string, unknown>[] = [];
+    new CompiledRules(undeclared, [{ id: "r", fn: (r) => undeclaredSeen.push(r) > 0 }], {}).evalOne(
+      JSON.parse('{"x": 1, "__proto__": {"polluted": true}}'),
+    );
+    expect(Object.getPrototypeOf(undeclaredSeen[0])).toBe(Object.prototype);
+    expect(Object.getOwnPropertyDescriptor(undeclaredSeen[0], "__proto__")?.value).toEqual({ polluted: true });
+    expect(({} as Record<string, unknown>)["polluted"]).toBeUndefined();
+
+    const named = parseSchema("struct toString { a: Int }\nt: toString\nc: constructor");
+    expect(named.fields.map((f) => f.kind)).toEqual(["Custom", "Custom"]);
+  });
+
+  it("evaluating, validating, and looking up fields in deeply shared structs takes time linear in the schema", () => {
+    const depth = 20;
+    const lines = ["struct S0 { v: Int }"];
+    for (let i = 1; i <= depth; i++) lines.push(`struct S${i} { a: S${i - 1}?, b: S${i - 1}? }`);
+    lines.push(`root: S${depth}?`, "x: Int");
+    const text = lines.join("\n");
+    const start = performance.now();
+    const engine = loadSchema(text);
+    expect(engine.eval([{ id: "r", expr: "x = 1" }], { x: 1 }).matched).toEqual(["r"]);
+    expect(new CompiledRules(engine, [{ id: "f", fn: (r) => r["x"] === 1 }], {}).evalOne({ x: 1 }).matched).toEqual(["f"]);
+    const parsed = parseSchema(text);
+    parsed.validate(new Set());
+    expect(parsed.lookup(`root${".b".repeat(depth)}.v`)?.typeName).toBe("Int");
+    expect(engine.schema.lookup(`root${".a".repeat(depth)}.v`)?.typeName).toBe("Int");
+    expect(engine.schema.lookup(`root${".a".repeat(depth)}.w`)).toBeUndefined();
+    expect(performance.now() - start).toBeLessThan(1000);
+    const cyclic = parseSchema("struct A { b: B? }\nstruct B { a: A? }\nr: A");
+    expect([cyclic.lookup("r.b")?.typeName, cyclic.lookup("r.b.a")?.typeName, cyclic.lookup("r.b.a.b")]).toEqual(["B", "A", undefined]);
+    expect(code(() => cyclic.validate(new Set()))).toBe("schema_validation");
+  });
+
   it("new Expression(root, schema, types) takes a map or an object with base()", () => {
     const root: Node = { node: "variable", name: "c", type: "email" };
     const schema = new Schema();

@@ -5,7 +5,7 @@ import { AminoError, describeThrown, ILL_FORMED, toError, wellFormed } from "./e
 import { build, type Func, type Options, type ResolvedOperator } from "./registration.js";
 import type { EvaluatorRuntime, ValidatorRuntime } from "./raw.js";
 import { type Read, serializeRecords } from "./json.js";
-import { Schema } from "./schema.js";
+import { Schema, setCustomBases } from "./schema.js";
 
 /** One expression in a rule set for the in-process target. */
 export interface Rule {
@@ -118,14 +118,18 @@ export class EvaluatingEngine {
 
   /** The schema's declarations. Changing them changes neither the engine nor `exportSchema()`. */
   get schema(): Schema {
-    this.parsed ??= new Schema(this.runtime.parseSchema(this.text));
+    this.parsed ??= this.parseDeclarations();
     return this.parsed;
   }
 
   /** The engine's own copy of its declarations, which no caller can change. */
   private declarations(): Schema {
-    this.pristine ??= new Schema(this.runtime.parseSchema(this.text));
+    this.pristine ??= this.parseDeclarations();
     return this.pristine;
+  }
+
+  private parseDeclarations(): Schema {
+    return setCustomBases(new Schema(this.runtime.parseSchema(this.text)), (name) => this.bases.get(name));
   }
 
   /** The engine's schema as .amn text (SPEC.md §5.10). */
@@ -234,12 +238,12 @@ function view(
   missing: readonly string[],
   schema: Schema | undefined,
 ): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
+  const entries: [string, unknown][] = [];
   if (declared !== undefined) {
     const keys = decision !== null && typeof decision === "object" ? Object.keys(decision) : [];
-    for (const k of keys) if (!declared.has(k)) out[k] = k === "id" ? id : decision[k];
+    for (const k of keys) if (!declared.has(k)) entries.push([k, k === "id" ? id : decision[k]]);
   }
-  const record = cleaned(Object.assign(out, fields), missing, schema);
+  const record = cleaned(Object.fromEntries([...entries, ...Object.entries(fields)]), missing, schema);
   for (const k of Object.keys(record)) if (declared === undefined || declared.has(k)) deepFreeze(record[k]);
   return Object.freeze(record);
 }
@@ -251,23 +255,28 @@ function deepFreeze(value: unknown): void {
   for (const v of Object.values(value)) deepFreeze(v);
 }
 
+/** An object's own property, never one it inherits, so a key such as `__proto__` reads the record's own value. */
+function own(object: Record<string, unknown>, key: string): unknown {
+  return Object.hasOwn(object, key) ? object[key] : undefined;
+}
+
 /** A record without the field paths loose mode made missing, and without declared top-level fields that are null. */
 function cleaned(record: Record<string, unknown>, missing: readonly string[], schema: Schema | undefined): Record<string, unknown> {
   const out: Record<string, unknown> = { ...record };
   for (const f of schema?.fields ?? []) {
-    if (out[f.name] === null || out[f.name] === undefined) delete out[f.name];
+    if (own(out, f.name) === null || own(out, f.name) === undefined) delete out[f.name];
   }
   for (const path of missing) {
     const parts = path.split(".");
     let holder: Record<string, unknown> | undefined = out;
     for (const part of parts.slice(0, -1)) {
-      const next: unknown = holder?.[part];
-      if (next === null || typeof next !== "object" || Array.isArray(next)) {
+      const next: unknown = holder === undefined ? undefined : own(holder, part);
+      if (holder === undefined || next === null || typeof next !== "object" || Array.isArray(next)) {
         holder = undefined;
         break;
       }
       const copy: Record<string, unknown> = { ...(next as Record<string, unknown>) };
-      holder[part] = copy;
+      Object.defineProperty(holder, part, { value: copy, writable: true, enumerable: true, configurable: true });
       holder = copy;
     }
     if (holder !== undefined) delete holder[parts[parts.length - 1] as string];

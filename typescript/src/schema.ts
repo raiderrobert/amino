@@ -39,7 +39,12 @@ type RawType = { name: string; optional: boolean } | { list: RawType[]; optional
 type RawField = { field: string; type: RawType; constraints: [string, unknown][] };
 type RawDecl = RawField | { struct: string; fields: RawField[] } | { function: string; params: [string, RawType][]; result: RawType };
 
-const PRIMITIVES: Record<string, Kind> = { Int: "Int", Float: "Float", Str: "Str", Bool: "Bool" };
+const PRIMITIVES = new Map<string, Kind>([
+  ["Int", "Int"],
+  ["Float", "Float"],
+  ["Str", "Str"],
+  ["Bool", "Bool"],
+]);
 
 function typeText(t: RawType, optional = true): string {
   const text = "name" in t ? t.name : `List[${t.list.map((e) => typeText(e)).join("|")}]`;
@@ -79,9 +84,9 @@ function literalText(v: unknown): string {
   return String(v);
 }
 
-function unwritable(what: string, value: unknown): never {
+function unwritable(what: string, value: unknown, where = ""): never {
   const shown = typeof value === "bigint" ? `${value}n` : typeof value === "string" ? JSON.stringify(value) : String(value);
-  throw new AminoError("schema_validation", `${what} ${shown} cannot be written as schema text`);
+  throw new AminoError("schema_validation", `${what} ${shown} cannot be written as schema text${where}`);
 }
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -101,19 +106,42 @@ function type(value: unknown): string {
 const INT_MIN = -(2n ** 63n);
 const INT_MAX = 2n ** 63n - 1n;
 
+const BOUNDS = new Set(["min", "max", "exclusiveMin", "exclusiveMax"]);
+
+/** Where a constraint value goes: its key, and the base type of its field, `undefined` when that is not known. */
+interface Place {
+  key: string;
+  base: string | undefined;
+}
+
+/**
+ * A number as schema text writes it, so that it reads back as the same number (SPEC.md §5.6). An integer literal must
+ * be in the `Int` range, and stands for the same number in a field of any number type. A float literal is allowed in
+ * a `Float` field, in the bounds of an `Int` field, and where the base type is not known; a number that needs one
+ * anywhere else, or a `bigint` no float holds exactly, throws `schema_validation`.
+ */
+function numberText(value: number | bigint, place: Place): string {
+  const fail = (): never => unwritable("the number", value, ` in ${place.key}`);
+  if (typeof value === "number" && !Number.isFinite(value)) fail();
+  if (place.base === "Float" && typeof value === "number") return floatText(value);
+  const floatAllowed = place.base === "Float" || place.base === undefined || (place.base === "Int" && BOUNDS.has(place.key));
+  if (typeof value === "number" && !Number.isInteger(value)) return floatAllowed ? floatText(value) : fail();
+  const n = BigInt(value);
+  if (n >= INT_MIN && n <= INT_MAX) return n.toString();
+  return floatAllowed && BigInt(Number(n)) === n ? `${n}.0` : fail();
+}
+
 /**
  * A constraint value as schema text writes it. `original` is the literal the parser read for this position, if any:
  * where the value is still the one it read, the literal is written as it was, so a float stays a float. Any other
- * number is written so that it reads back as the same number: as a float literal in a `Float` field, and elsewhere as
- * an integer literal when it is an integer in the `Int` range, which stands for the same number in a field of any
- * number type (SPEC.md §5.6).
+ * number is written by `numberText`.
  */
-function valueText(value: unknown, original: unknown, float: boolean): string {
+function valueText(value: unknown, original: unknown, place: Place): string {
   if (Array.isArray(value)) {
     const pool = Array.isArray(original) ? [...original] : [];
     const items = value.map((item) => {
       const i = pool.findIndex((o) => !Array.isArray(o) && sameValue(toValue(o), item));
-      return valueText(item, i < 0 ? undefined : pool.splice(i, 1)[0], float);
+      return valueText(item, i < 0 ? undefined : pool.splice(i, 1)[0], place);
     });
     return `[${items.join(", ")}]`;
   }
@@ -122,13 +150,8 @@ function valueText(value: unknown, original: unknown, float: boolean): string {
     case "boolean":
       return String(value);
     case "bigint":
-      return value.toString();
-    case "number": {
-      if (!Number.isFinite(value)) unwritable("the number", value);
-      if (float || !Number.isInteger(value)) return floatText(value);
-      const n = BigInt(value);
-      return n >= INT_MIN && n <= INT_MAX ? n.toString() : floatText(value);
-    }
+    case "number":
+      return numberText(value, place);
     case "string":
       if (!STRING.test(value) || !wellFormed(value)) unwritable("the string", value);
       return `'${value}'`;
@@ -155,12 +178,20 @@ function field(f: RawField, literals: WeakMap<Field, Map<string, unknown>>): Fie
           constraints,
           optional: t.optional,
         }
-      : { name: f.field, kind: PRIMITIVES[t.name] ?? "Custom", typeName: t.name, elementTypes: [], constraints, optional: t.optional };
+      : { name: f.field, kind: PRIMITIVES.get(t.name) ?? "Custom", typeName: t.name, elementTypes: [], constraints, optional: t.optional };
   literals.set(out, new Map(f.constraints));
   return out;
 }
 
 const NAMES = new Set(["Int", "Float", "Str", "Bool", "List"]);
+
+const customBases = new WeakMap<Schema, (name: string) => string | undefined>();
+
+/** Tells a schema the base types of its engine's custom types, so that `export` can write numbers for them. */
+export function setCustomBases(schema: Schema, base: (name: string) => string | undefined): Schema {
+  customBases.set(schema, base);
+  return schema;
+}
 
 /**
  * A parsed .amn document. `loadSchema` validates it fully (SPEC.md §5.8); `validate` checks only names, references,
@@ -174,7 +205,8 @@ export class Schema {
 
   private literals = new WeakMap<Field, Map<string, unknown>>();
   private structMap = new Map<string, StructDef>();
-  private paths = new Map<string, Field>();
+  private topFields = new Map<string, Field>();
+  private structFields = new Map<string, Map<string, Field>>();
   private funcMap = new Map<string, FunctionDef>();
 
   /** An empty schema, or one built from the declarations the core's parser returns as JSON. */
@@ -197,29 +229,29 @@ export class Schema {
     this.index();
   }
 
+  /** Rebuilds the lookups, in time linear in the size of the declarations. */
   private index(): void {
     this.structMap = new Map(this.structs.map((st) => [st.name, st]));
-    this.paths = new Map();
-    for (const f of this.fields) {
-      this.paths.set(f.name, f);
-      if (this.structMap.has(f.typeName)) this.indexStruct(f.name, f.typeName, new Set([f.typeName]));
-    }
+    this.topFields = new Map(this.fields.map((f) => [f.name, f]));
+    this.structFields = new Map(this.structs.map((st) => [st.name, new Map(st.fields.map((f) => [f.name, f]))]));
     this.funcMap = new Map(this.functions.map((f) => [f.name, f]));
   }
 
-  private indexStruct(prefix: string, structName: string, seen: Set<string>): void {
-    for (const f of this.structMap.get(structName)?.fields ?? []) {
-      const key = `${prefix}.${f.name}`;
-      this.paths.set(key, f);
-      if (this.structMap.has(f.typeName) && !seen.has(f.typeName)) {
-        this.indexStruct(key, f.typeName, new Set([...seen, f.typeName]));
-      }
-    }
-  }
-
-  /** Field at a dotted path, or undefined. */
+  /**
+   * Field at a dotted path, or undefined. The path is followed one name at a time through struct fields, and a path
+   * that enters the same struct twice finds nothing.
+   */
   lookup(path: string): Field | undefined {
-    return this.paths.get(path);
+    const [first = "", ...rest] = path.split(".");
+    let found = this.topFields.get(first);
+    const entered = new Set<string>();
+    for (const name of rest) {
+      const struct = found === undefined ? undefined : this.structFields.get(found.typeName);
+      if (found === undefined || struct === undefined || entered.has(found.typeName)) return undefined;
+      entered.add(found.typeName);
+      found = struct.get(name);
+    }
+    return found;
   }
 
   lookupFunction(name: string): FunctionDef | undefined {
@@ -228,6 +260,13 @@ export class Schema {
 
   isStruct(name: string): boolean {
     return this.structMap.has(name);
+  }
+
+  /** A field type's base type: the type itself for a primitive, `List` for a list, and a custom type's base if known. */
+  private baseOf(typeName: string): string | undefined {
+    if (PRIMITIVES.has(typeName)) return typeName;
+    if (typeName.startsWith("List[")) return "List";
+    return customBases.get(this)?.(typeName);
   }
 
   /**
@@ -259,13 +298,19 @@ export class Schema {
       }
     }
     const structs = new Map(this.structs.map((st) => [st.name, st]));
-    const visit = (name: string, visiting: Set<string>): void => {
+    const done = new Set<string>();
+    const visiting = new Set<string>();
+    const visit = (name: string): void => {
       if (visiting.has(name)) fail(`circular struct reference involving "${name}"`);
+      if (done.has(name)) return;
+      visiting.add(name);
       for (const f of structs.get(name)?.fields ?? []) {
-        if (structs.has(f.typeName)) visit(f.typeName, new Set([...visiting, name]));
+        if (structs.has(f.typeName)) visit(f.typeName);
       }
+      visiting.delete(name);
+      done.add(name);
     };
-    for (const name of [...structs.keys()].sort()) visit(name, new Set());
+    for (const name of [...structs.keys()].sort()) visit(name);
     this.index();
   }
 
@@ -279,7 +324,7 @@ export class Schema {
     const fieldText = (f: Field): string => {
       const known = this.literals.get(f);
       const c = Object.entries(f.constraints)
-        .map(([k, v]) => `${name(k)}: ${valueText(v, known?.get(k), f.typeName === "Float")}`)
+        .map(([k, v]) => `${name(k)}: ${valueText(v, known?.get(k), { key: k, base: this.baseOf(f.typeName) })}`)
         .join(", ");
       return `${name(f.name)}: ${type(f.typeName)}${f.optional ? "?" : ""}${c ? ` {${c}}` : ""}`;
     };

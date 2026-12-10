@@ -68,7 +68,11 @@ export interface ResolvedOperator {
   custom?: boolean;
 }
 
-const BUILTIN_LEVELS: Record<number, "left" | "none"> = { 10: "left", 20: "left", 40: "none" };
+const BUILTIN_LEVELS = new Map<unknown, "left" | "none">([
+  [10, "left"],
+  [20, "left"],
+  [40, "none"],
+]);
 
 function text(value: unknown, what: string): string {
   if (typeof value !== "string") throw new AminoError("config", `${what} must be a string`);
@@ -120,7 +124,7 @@ export function resolveOperators(defs: readonly OperatorDef[]): ResolvedOperator
     }
     const earlier = out.find((e) => e.kind === "infix" && e.bindingPower === d.bindingPower);
     const associativity =
-      kind === "prefix" ? "left" : (d.associativity ?? earlier?.associativity ?? BUILTIN_LEVELS[d.bindingPower] ?? "left");
+      kind === "prefix" ? "left" : (d.associativity ?? earlier?.associativity ?? BUILTIN_LEVELS.get(d.bindingPower) ?? "left");
     out.push({
       token: text((hasSymbol ? d.symbol : d.keyword) as string, "an operator token"),
       kind,

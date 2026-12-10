@@ -103,4 +103,39 @@ export function check(name, entry, evaluates) {
   const thrown = throwing.compile([{ id: "r", expr: "g(x) = 2" }]);
   if (thrown.outcomes([{ x: 1 }])[0].r.kind !== "error") fail("a callback that throws something with no text form");
   if (thrown.evalOne({ x: 2 }).matched.join() !== "r") fail("the engine stopped working after a callback threw");
+
+  const wide = entry.parseSchema("x: Float {oneOf: [1.0]}");
+  wide.fields[0].constraints.oneOf.push(2n ** 70n);
+  wide.validate(new Set());
+  const wideText = wide.export();
+  if (wideText !== "x: Float {oneOf: [1.0, 1180591620717411303424.0]}") fail(`export of a large bigint in a Float oneOf: ${wideText}`);
+  const wideEngine = entry.loadSchema(wideText, { decisionsMode: "strict" });
+  if (wideEngine.eval([{ id: "r", expr: "x > 1.0" }], { x: 2n ** 70n }).matched.join() !== "r") fail("a large bigint oneOf value");
+
+  const protoSeen = [];
+  const proto = new entry.CompiledRules(
+    entry.loadSchema("struct P { __proto__: Int }\n__proto__: Int\np: P", { decisionsMode: "strict" }),
+    [{ id: "r", fn: (record) => protoSeen.push(record) > 0 }],
+    {},
+  );
+  proto.evalOne(JSON.parse('{"__proto__": 1, "p": {"__proto__": 2}}'));
+  const protoRecord = protoSeen[0];
+  if (
+    Object.getPrototypeOf(protoRecord) !== Object.prototype ||
+    Object.getOwnPropertyDescriptor(protoRecord, "__proto__")?.value !== 1 ||
+    Object.getOwnPropertyDescriptor(protoRecord.p, "__proto__")?.value !== 2
+  ) {
+    fail("a function rule lost a field named __proto__");
+  }
+
+  const depth = 20;
+  const deep = ["struct S0 { v: Int }"];
+  for (let i = 1; i <= depth; i++) deep.push(`struct S${i} { a: S${i - 1}?, b: S${i - 1}? }`);
+  deep.push(`root: S${depth}?`, "x: Int");
+  const started = performance.now();
+  const deepEngine = entry.loadSchema(deep.join("\n"));
+  if (deepEngine.eval([{ id: "r", expr: "x = 1" }], { x: 1 }).matched.join() !== "r") fail("deeply shared structs");
+  entry.parseSchema(deep.join("\n")).validate(new Set());
+  const took = performance.now() - started;
+  if (took > 1000) fail(`deeply shared structs took ${Math.round(took)} ms`);
 }

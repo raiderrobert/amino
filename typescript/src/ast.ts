@@ -67,7 +67,7 @@ function builtin(token: string, kind: "infix" | "prefix"): ResolvedOperator {
     "not in": [40, "none", ["*", "List"]],
     contains: [40, "none", ["Str", "Str"]],
   };
-  const [bindingPower, associativity, inputTypes] = level[token] ?? [40, "none", ["*", "*"]];
+  const [bindingPower, associativity, inputTypes] = (Object.hasOwn(level, token) ? level[token] : undefined) ?? [40, "none", ["*", "*"]];
   return {
     token,
     kind,

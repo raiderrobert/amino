@@ -40,7 +40,10 @@ function rawValue(text: string): unknown {
   return JSON.parse(text) as unknown;
 }
 
-/** Where `write` puts the copy of what it read, when asked: plain objects and arrays of the values it wrote. */
+/**
+ * Where `write` puts the copy of what it read, when asked: plain objects and arrays of the values it wrote. Every key
+ * becomes an own data property, `__proto__` included.
+ */
 interface Copy {
   value: unknown;
 }
@@ -91,7 +94,7 @@ function write(value: unknown, path: object[], strict: boolean, copy?: Copy): st
     out += "]";
     if (copy !== undefined) copy.value = items;
   } else {
-    const fields: Record<string, unknown> | undefined = copy === undefined ? undefined : {};
+    const fields: [string, unknown][] | undefined = copy === undefined ? undefined : [];
     out = "{";
     let first = true;
     for (const k in value) {
@@ -100,11 +103,11 @@ function write(value: unknown, path: object[], strict: boolean, copy?: Copy): st
       if (v === undefined) continue;
       const child: Copy | undefined = fields === undefined ? undefined : { value: undefined };
       out += `${first ? "" : ","}${key(k)}:${write(v, path, strict, child)}`;
-      if (fields !== undefined) fields[k] = child?.value;
+      fields?.push([k, child?.value]);
       first = false;
     }
     out += "}";
-    if (copy !== undefined) copy.value = fields;
+    if (fields !== undefined && copy !== undefined) copy.value = Object.fromEntries(fields);
   }
   path.pop();
   return out;
@@ -152,7 +155,7 @@ export function serializeRecords(records: readonly unknown[], declared?: Readonl
       read?.ids.push(undefined);
       continue;
     }
-    const fields: Record<string, unknown> | undefined = read?.fields === undefined ? undefined : {};
+    const fields: [string, unknown][] | undefined = read?.fields === undefined ? undefined : [];
     let id: unknown;
     let sawId = false;
     let text = "{";
@@ -167,12 +170,12 @@ export function serializeRecords(records: readonly unknown[], declared?: Readonl
       if (v === undefined) continue;
       const child: Copy | undefined = fields === undefined ? undefined : { value: undefined };
       text += `${first ? "" : ","}${key(k)}:${write(v, [record], false, child)}`;
-      if (fields !== undefined) fields[k] = child?.value;
+      fields?.push([k, child?.value]);
       first = false;
     }
     out += `${text}}`;
     if (read !== undefined) {
-      if (fields !== undefined) read.fields?.push(fields);
+      if (fields !== undefined) read.fields?.push(Object.fromEntries(fields));
       read.ids.push(sawId ? id : (record as Record<string, unknown>)["id"]);
     }
   }
