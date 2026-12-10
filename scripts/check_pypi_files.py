@@ -1,10 +1,14 @@
-"""Compares the files PyPI has for a release with the files this run built, by name and SHA-256.
+"""Compares the files PyPI has for a release with the distributions this run built, by name and SHA-256.
 
-Before the upload (``--before``), any file PyPI already has for the version must be one of the local files, with
+The distributions are the wheels and the source distribution in ``--dist``. The publishing action writes a
+``.publish.attestation`` file beside each one; PyPI keeps attestations as metadata of their files, not as files of
+the release, so they are left out, and any other file in the directory is an error.
+
+Before the upload (``--before``), any file PyPI already has for the version must be one of the distributions, with
 the same bytes: a rerun after a partial upload may skip those, but a file built by another run fails the job. After
-the upload (``--after``), PyPI must have exactly the local files, with the same bytes. PyPI's JSON API can lag behind
-an upload, so ``--after`` waits for missing files, up to ``--wait`` seconds, but fails at once on a file whose bytes
-differ or that the run did not build.
+the upload (``--after``), PyPI must have exactly the distributions, with the same bytes. PyPI's JSON API can lag
+behind an upload, so ``--after`` waits for missing files, up to ``--wait`` seconds, but fails at once on a file whose
+bytes differ or that the run did not build.
 
 Usage: python3 -I scripts/check_pypi_files.py --project NAME --version X.Y.Z --dist DIR (--before | --after)
 """
@@ -16,7 +20,11 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
+
+ATTESTATION = ".publish.attestation"
+DISTRIBUTIONS = (".whl", ".tar.gz")
 
 
 def remote_files(project: str, version: str) -> dict[str, str]:
@@ -34,12 +42,19 @@ def remote_files(project: str, version: str) -> dict[str, str]:
 
 
 def local_files(dist: Path) -> dict[str, str]:
-    """The SHA-256 of each file in the directory, by file name."""
-    return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(dist.iterdir()) if p.is_file()}
+    """The SHA-256 of each distribution in the directory, by file name, leaving out attestations."""
+    out = {}
+    for path in sorted(dist.iterdir()):
+        if path.name.endswith(ATTESTATION):
+            continue
+        if not path.is_file() or not path.name.endswith(DISTRIBUTIONS):
+            raise ValueError(f"{path} is neither a distribution nor an attestation")
+        out[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return out
 
 
 def conflicts(local: dict[str, str], remote: dict[str, str]) -> list[str]:
-    """The files PyPI has that differ from, or are not among, the local files."""
+    """The files PyPI has that differ from, or are not among, the local distributions."""
     out = []
     for name, digest in sorted(remote.items()):
         if name not in local:
@@ -47,6 +62,33 @@ def conflicts(local: dict[str, str], remote: dict[str, str]) -> list[str]:
         elif digest != local[name]:
             out.append(f"PyPI's {name} has SHA-256 {digest}, and this run's has {local[name]}")
     return out
+
+
+def check(
+    local: dict[str, str],
+    fetch: Callable[[], dict[str, str]],
+    after: bool,
+    wait: float,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> tuple[bool, list[str]]:
+    """Whether PyPI's files agree with the local distributions for the phase, and what to report."""
+    deadline = clock() + wait
+    while True:
+        remote = fetch()
+        problems = conflicts(local, remote)
+        if problems:
+            return False, problems
+        missing = sorted(set(local) - set(remote))
+        if not after:
+            return True, [
+                f"{n}: {'already on PyPI with the same bytes' if n in remote else 'to upload'}" for n in local
+            ]
+        if not missing:
+            return True, [f"{n}: on PyPI with SHA-256 {d}" for n, d in sorted(local.items())]
+        if clock() >= deadline:
+            return False, [f"PyPI does not list {', '.join(missing)} after {wait:g} seconds"]
+        sleep(15)
 
 
 def main() -> int:
@@ -61,29 +103,12 @@ def main() -> int:
     args = parser.parse_args()
     local = local_files(args.dist)
     if not local:
-        print(f"{args.dist} has no files", file=sys.stderr)
+        print(f"{args.dist} has no distributions", file=sys.stderr)
         return 1
-    deadline = time.monotonic() + args.wait
-    while True:
-        remote = remote_files(args.project, args.version)
-        problems = conflicts(local, remote)
-        if problems:
-            for problem in problems:
-                print(problem, file=sys.stderr)
-            return 1
-        missing = sorted(set(local) - set(remote))
-        if args.before:
-            for name in sorted(local):
-                print(f"{name}: {'already on PyPI with the same bytes' if name in remote else 'to upload'}")
-            return 0
-        if not missing:
-            for name, digest in sorted(local.items()):
-                print(f"{name}: on PyPI with SHA-256 {digest}")
-            return 0
-        if time.monotonic() >= deadline:
-            print(f"PyPI does not list {', '.join(missing)} after {args.wait} seconds", file=sys.stderr)
-            return 1
-        time.sleep(15)
+    ok, lines = check(local, lambda: remote_files(args.project, args.version), args.after, args.wait)
+    for line in lines:
+        print(line, file=sys.stdout if ok else sys.stderr)
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

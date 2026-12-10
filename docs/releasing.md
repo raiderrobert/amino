@@ -34,7 +34,7 @@ A GitHub release for the tag carries the same wheels, source distribution, and n
    - It builds every wheel and the source distribution and tests them.
    - It packs and tests the npm package and runs `npm publish --dry-run`.
    - It rebuilds the Go module's embedded WebAssembly module and tests the module.
-   - `scripts/check_release_protection.py` reports, as warnings, any repository setting below that is missing.
+   - `scripts/check_release_protection.py` reports, as warnings, every way the repository settings below differ from what this page says.
 3. After the pull request merges, find its merge commit and check that `main` is at it:
 
    ```bash
@@ -53,11 +53,11 @@ A GitHub release for the tag carries the same wheels, source distribution, and n
 
 5. The `v0.3.0` tag starts the workflow:
    - It checks that the tag names the version, that its commit is on `main`, and that `go/v0.3.0` is at the same commit.
-   - It checks that the tag ruleset and both environments are as described below.
+   - It checks that the tag ruleset and both environments are exactly as described below, and refuses to publish if anything differs or cannot be read.
    - It builds and tests everything again from the tag.
 6. The PyPI and npm jobs then wait for approval in their environments. Before approving each one, open the run and check that its commit is the merge commit from step 3.
 7. After approval:
-   - Before uploading, the PyPI job checks that any file PyPI already has for the version is one of this run's, with the same SHA-256. After uploading, it checks that PyPI has exactly this run's six files.
+   - Before uploading, the PyPI job checks that any file PyPI already has for the version is one of this run's, with the same SHA-256. After uploading, it checks that PyPI has exactly this run's six files, the five wheels and the source distribution. The attestations the upload writes beside them are metadata of those files on PyPI, not files of the release, so the check leaves them out.
    - The npm job publishes the tarball with provenance unless npm already has the version with the same integrity hash, and fails if npm has different bytes.
    - The workflow then asks the Go module proxy for the version and creates the GitHub release.
 
@@ -78,13 +78,13 @@ Only the owner of the repository and of the registry accounts can do these. Do a
      - Restrict deletions
      - Block force pushes
 
-   Only administrators can then create, move, or delete a release tag. The workflow checks that an active tag ruleset restricts creating, updating, and deleting both tags of the release; GitHub shows the bypass list only to people who can edit the ruleset, so the workflow cannot check it.
+   Only administrators can then create, move, or delete a release tag. The workflow checks that an active tag ruleset includes `v*` and `go/v*`, or all tags, excludes nothing, and has all four rules. GitHub shows the bypass list only to people who can edit the ruleset, so the workflow checks only that its own identity cannot bypass the ruleset; check the bypass list yourself after any change.
 2. **Environments.** In Settings, open Environments and create `pypi` and `npm`, each with:
    - Required reviewers: `raiderrobert`. Leave "Prevent self-review" off while you are the only maintainer, since you approve your own releases.
    - Allow administrators to bypass configured protection rules: off
    - Deployment branches and tags: Selected branches and tags, with one rule, Tag, pattern `v*`, and no branch rule
 
-   The workflow checks each of these and refuses to publish when one is missing.
+   The workflow checks that `raiderrobert` is the only required reviewer, that administrators cannot bypass, and that the tag pattern `v*` is the only deployment rule, and refuses to publish otherwise.
 3. **PyPI.** At <https://pypi.org/manage/account/publishing/>, add a pending trusted publisher:
    - PyPI project name: `amino-lang`
    - Owner: `raiderrobert`

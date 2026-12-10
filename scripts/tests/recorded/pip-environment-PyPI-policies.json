@@ -1,0 +1,11 @@
+{
+  "total_count": 1,
+  "branch_policies": [
+    {
+      "id": 25107783,
+      "node_id": "MDE2OkdhdGVCcmFuY2hQb2xpY3kyNTEwNzc4Mw==",
+      "name": "*",
+      "type": "tag"
+    }
+  ]
+}

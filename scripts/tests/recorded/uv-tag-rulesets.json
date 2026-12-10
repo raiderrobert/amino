@@ -1,0 +1,40 @@
+[
+  {
+    "id": 14390475,
+    "name": "tags-are-immutable",
+    "target": "tag",
+    "source_type": "Organization",
+    "source": "astral-sh",
+    "enforcement": "active",
+    "node_id": "RRS_lACkVXNlcs4G6XPXzgDblMs",
+    "_links": {
+      "self": {
+        "href": "https://api.github.com/repos/astral-sh/uv/rulesets/14390475"
+      },
+      "html": {
+        "href": "https://github.com/astral-sh/uv/rules/14390475"
+      }
+    },
+    "created_at": "2026-03-26T21:57:45.368Z",
+    "updated_at": "2026-08-27T18:03:29.027Z"
+  },
+  {
+    "id": 14390571,
+    "name": "tag-requires-release",
+    "target": "tag",
+    "source_type": "Repository",
+    "source": "astral-sh/uv",
+    "enforcement": "active",
+    "node_id": "RRS_lACqUmVwb3NpdG9yec4psgVlzgDblSs",
+    "_links": {
+      "self": {
+        "href": "https://api.github.com/repos/astral-sh/uv/rulesets/14390571"
+      },
+      "html": {
+        "href": "https://github.com/astral-sh/uv/rules/14390571"
+      }
+    },
+    "created_at": "2026-03-26T22:00:38.038Z",
+    "updated_at": "2026-03-26T22:28:40.523Z"
+  }
+]
