@@ -1,0 +1,22 @@
+{
+  "schema": "flag: switch\ncount: tally\nname: label\nf: (b: switch) -> Bool",
+  "types": [
+    {"name": "switch", "base": "Bool", "validator": "accept"},
+    {"name": "tally", "base": "Int", "validator": "accept"},
+    {"name": "label", "base": "Str", "validator": "accept"}
+  ],
+  "cases": [
+    {"name": "a Bool-based custom type field has its own type", "expression": "flag", "expect": "accept", "type": "switch"},
+    {"name": "and over a Bool-based custom type", "expression": "flag and true", "expect": "accept", "type": "Bool"},
+    {"name": "not over a Bool-based custom type", "expression": "not flag", "expect": "accept", "type": "Bool"},
+    {"name": "a Bool-based custom type compares with a Bool", "expression": "flag = true", "expect": "accept", "type": "Bool"},
+    {"name": "ordering is not defined on a Bool base", "expression": "flag > true", "expect": "reject", "error": "type_mismatch", "grammar": "accept"},
+    {"name": "an Int-based custom type field has its own type", "expression": "count", "expect": "accept", "type": "tally"},
+    {"name": "an Int-based custom type compares with a Float", "expression": "count = 1.5", "expect": "accept", "type": "Bool"},
+    {"name": "a Str-based custom type takes contains", "expression": "name contains 'a'", "expect": "accept", "type": "Bool"},
+    {"name": "custom types of different bases are not comparable", "expression": "name = count", "expect": "reject", "error": "type_mismatch", "grammar": "accept"},
+    {"name": "a field of the parameter's custom type", "expression": "f(flag)", "expect": "accept", "type": "Bool"},
+    {"name": "a value of the base type for a custom type parameter", "expression": "f(true)", "expect": "accept", "type": "Bool"},
+    {"name": "a custom type of another base for a parameter", "expression": "f(count)", "expect": "reject", "error": "type_mismatch", "grammar": "accept"}
+  ]
+}

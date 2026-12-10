@@ -1,0 +1,29 @@
+{
+  "schema": "id: Int\nflag: switch?\nyes: affirm?\ncheck: (b: affirm?) -> Bool",
+  "types": [
+    {"name": "switch", "base": "Bool", "validator": "accept"},
+    {"name": "affirm", "base": "Bool", "validator": "true_only"}
+  ],
+  "functions": {"check": "is_null"},
+  "records": [
+    {"id": 1, "flag": true, "yes": true},
+    {"id": 2, "flag": false, "yes": false},
+    {"id": 3},
+    {"id": 4, "flag": "yes", "yes": true}
+  ],
+  "nonconforming": [2, 4],
+  "cases": [
+    {"expression": "flag", "reject": "type_mismatch"},
+    {"expression": "yes", "reject": "type_mismatch"},
+    {"expression": "flag and true", "matches": [1], "unknown": [3, 4]},
+    {"expression": "not flag", "matches": [2], "unknown": [3, 4]},
+    {"expression": "flag = true", "matches": [1], "unknown": [3, 4]},
+    {"expression": "flag != yes", "matches": [], "unknown": [2, 3, 4]},
+    {"expression": "yes or false", "matches": [1, 4], "unknown": [2, 3]},
+    {"expression": "yes is missing", "matches": [2, 3]},
+    {"expression": "check(yes)", "matches": [2, 3], "sql": "unsupported",
+     "xfail": {"python/postgres": "emits any declared function by name instead of refusing one not configured for SQL", "python/clickhouse": "emits any declared function by name instead of refusing one not configured for SQL", "go/postgres": "emits any declared function by name instead of refusing one not configured for SQL", "go/clickhouse": "emits any declared function by name instead of refusing one not configured for SQL"}},
+    {"expression": "check(false)", "matches": [], "error": [1, 2, 3, 4], "sql": "unsupported",
+     "xfail": {"python/postgres": "emits any declared function by name instead of refusing one not configured for SQL", "python/clickhouse": "emits any declared function by name instead of refusing one not configured for SQL", "go/postgres": "emits any declared function by name instead of refusing one not configured for SQL", "go/clickhouse": "emits any declared function by name instead of refusing one not configured for SQL"}}
+  ]
+}

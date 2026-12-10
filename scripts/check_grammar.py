@@ -56,6 +56,8 @@ EXPRESSION_CODES = {
 }
 TYPING_CODES = {"unknown_field", "unknown_function", "unknown_operator", "type_mismatch", "schema_validation"}
 TEST_FUNCTIONS = {"fail", "is_null", "is_negative_zero", "negative_zero"}
+TEST_VALIDATORS = {"accept", "true_only"}
+BASE_TYPES = {"Int", "Float", "Str", "Bool"}
 REPLACED_RULES = ("expression", "or_expr", "and_expr", "not_expr", "cmp_expr", "cmp_op")
 
 
@@ -357,6 +359,24 @@ def operator_set(report: Report, label: str, doc: dict) -> list[Operator] | None
     return None if problems else custom
 
 
+def check_types(report: Report, label: str, doc: dict) -> None:
+    """Check a file's custom type registrations, when it has them."""
+    types = doc.get("types", [])
+    report.check(
+        isinstance(types, list)
+        and all(
+            isinstance(t, dict)
+            and set(t) == {"name", "base", "validator"}
+            and isinstance(t["name"], str)
+            and t["base"] in BASE_TYPES
+            and t["validator"] in TEST_VALIDATORS
+            for t in types
+        ),
+        f"{label}::types",
+        f"each type needs a name, a base in {sorted(BASE_TYPES)}, and a validator in {sorted(TEST_VALIDATORS)}",
+    )
+
+
 def check_parse_files(report: Report, base: str, standard: pe.Parser, schema: pe.Parser) -> None:
     paths = sorted((CORPUS / "parse").glob("*.json"))
     report.check(bool(paths), "parse", "no parse files")
@@ -368,6 +388,7 @@ def check_parse_files(report: Report, base: str, standard: pe.Parser, schema: pe
             f"{label}::schema",
             "schema does not parse",
         )
+        check_types(report, label, doc)
         custom = operator_set(report, label, doc)
         if custom is None:
             continue
@@ -404,6 +425,7 @@ def check_eval_files(report: Report, rules: pe.Parser, schema: pe.Parser) -> Non
             f"{label}::records",
             "records need unique integer ids",
         )
+        check_types(report, label, doc)
         functions = doc.get("functions", {})
         report.check(
             set(functions.values()) <= TEST_FUNCTIONS,

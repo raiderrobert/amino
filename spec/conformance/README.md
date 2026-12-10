@@ -35,6 +35,18 @@ Each file is self-contained, so a host can run one file in isolation.
 - `expect` is `accept` or `reject`.
 - `error` on a reject is `schema_parse` or `schema_validation` (SPEC.md §11).
 - The schema is loaded into an engine with only the built-in custom types (SPEC.md §5.7).
+- A host that exports schemas (SPEC.md §5.10) also exports each schema it accepts, here and in parse and eval files, loads the export into an engine with the same custom types, and checks that exporting that engine's schema gives the same text.
+
+## Custom types
+
+A parse or eval file may register custom types (SPEC.md §5.7) with a file-level `types` list, which a runner registers before it loads the file's schema. Each entry has a `name`, a `base` (`Int`, `Float`, `Str`, or `Bool`), and a `validator` naming a corpus test validator, which every runner implements:
+
+- `accept` accepts every value.
+- `true_only` accepts only `true`.
+
+```json
+"types": [{"name": "switch", "base": "Bool", "validator": "accept"}]
+```
 
 ## Parse case format
 
