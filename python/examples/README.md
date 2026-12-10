@@ -70,7 +70,7 @@ Each example is self-contained and can be run independently:
 pip install -e .
 
 # Or if using the examples directly
-pip install amino
+pip install amino-lang
 ```
 
 ### Running Examples
