@@ -15,7 +15,7 @@ install-dependencies: python::install-dependencies
 tidy: python::tidy rust::tidy tidy-go tidy-ts
 
 tidy-go:
-    cd go && gofmt -l . && go vet ./...
+    cd go && test -z "$(gofmt -l . ../rust/bench/go)" && go vet ./...
 
 tidy-ts: rust::build-wasm
     cd typescript && pnpm typecheck
@@ -31,6 +31,7 @@ test-python: python::test
 
 test-rust: rust::test
 
+# The Go package embeds the core as go/internal/core/amino.wasm; `just rust::build-go` rebuilds it.
 test-go:
     cd go && go vet ./... && go test ./...
 
