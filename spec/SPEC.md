@@ -547,6 +547,8 @@ The **nesting depth** at a position in an expression text is the number of const
 
 An expression validator MUST reject with `length_exceeded` an expression text longer than its maximum length, and with `depth_exceeded` one whose nesting depth exceeds its maximum depth, in the order §7.7 gives. The default maximum length is 10,000 octets and the default maximum depth is 100. A host MAY let the deployer configure either limit to another positive value, and MUST NOT offer a way to remove them. A host MAY refuse a configured maximum depth or maximum length above the largest it supports, with a host-defined code (§11). The largest it supports MUST be at least the default, and SHOULD be at least 1,000 for depth and 1,000,000 octets for length.
 
+Each precedence level of an engine's grammar (§6.5) takes stack at every level of nesting, so the largest maximum depth a host supports MAY depend on the number of distinct binding powers in the engine's operator set, the built-in operators' and the custom operators' together. A host MAY bound that number, and refuse a registration or an engine beyond its bound with a host-defined code (§11). The bound MUST be at least 8, and for every operator set within it the largest maximum depth the host supports MUST be at least the default.
+
 ```
 ((((score > 1))))            # nesting depth 4
 not not active               # nesting depth 2
@@ -945,7 +947,7 @@ A SQL target compiling this expression, with `score` as a nullable column, selec
 
 This section is non-normative. It summarizes where the hosts disagree with this specification as of 2026-12-10. The authoritative list is the `xfail` map on each corpus case, which names each host or SQL target that fails the case and why. An expected failure records a known gap; a case without one is evidence of conformance for that case only, not for every requirement the corpus does not test.
 
-The Rust core, the reference implementation (§3.6), passes every case, including each eval case's `unknown` and `error` lists. It has no SQL targets yet. Its WebAssembly builds take a configured maximum depth up to 250, and less for an engine with many custom operator levels, which need more stack for each level of nesting; its native builds take 1,000 (§6.6, ADR 008).
+The Rust core, the reference implementation (§3.6), passes every case, including each eval case's `unknown` and `error` lists. It has no SQL targets yet. Its WebAssembly builds take a configured maximum depth up to 250, and less for an engine with more distinct binding powers, which need more stack for each level of nesting; they support up to 19 distinct binding powers, and the Go host's interpreted builds 8. Its native builds take a maximum depth of 1,000 and any number of binding powers (§6.6, ADR 008).
 
 The Python host runs the core through its Python binding, the TypeScript host through its WebAssembly builds, and the Go host through `amino-ffi`, a WebAssembly build it runs with wazero (ADR 008), so they too pass every case that applies to them, with the same `unknown` and `error` lists. The TypeScript host has no SQL targets. The Python and Go hosts' SQL targets are their own, and all four emit a call to any declared function instead of refusing one not configured for SQL. Python's Postgres target also binds the two parameters of `contains` in the wrong order when both operands are literals, and compares a `bigint` parameter with a `double precision` column in floating point.
 
