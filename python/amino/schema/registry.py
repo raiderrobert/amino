@@ -184,6 +184,14 @@ def _float_allowed(key: str, base: str) -> bool:
     return key in _BOUNDS or (key in _LITERALS and base in ("Float", ""))
 
 
+def _float_holds(value: int) -> bool:
+    """Whether a binary64 float holds the integer exactly."""
+    try:
+        return int(float(value)) == value
+    except OverflowError:
+        return False
+
+
 def _float_text(value: float) -> str:
     text = format(decimal.Decimal(repr(value)), "f")
     return text if "." in text else text + ".0"
@@ -199,7 +207,7 @@ def _value(value: Any, key: str, base: str, depth: int) -> str:
             raise _unwritable("the number", value, where)
         if _INT_MIN <= value <= _INT_MAX:
             return str(value)
-        if _float_allowed(key, base) and math.isfinite(float(value)) and int(float(value)) == value:
+        if _float_allowed(key, base) and _float_holds(value):
             return f"{value}.0"
         raise _unwritable("the number", value, where)
     if isinstance(value, float):

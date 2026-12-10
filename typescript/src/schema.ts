@@ -239,6 +239,9 @@ function field(f: RawField, literals: WeakMap<Field, Map<string, unknown>>): Fie
 
 const NAMES = new Set(["Int", "Float", "Str", "Bool", "List"]);
 
+/** The custom types every engine has (SPEC.md §5.7), all based on `Str`. */
+const BUILTIN_TYPES = new Set(["ipv4", "ipv6", "cidr", "email", "uuid"]);
+
 const customBases = new WeakMap<Schema, (name: string) => string | undefined>();
 
 /** Tells a schema the base types of its engine's custom types, so that `export` can write numbers for them. */
@@ -316,11 +319,12 @@ export class Schema {
     return this.structMap.has(name);
   }
 
-  /** A field type's base type: the type itself for a primitive, `List` for a list, and a custom type's base if known. */
+  /** A field type's base type: the type itself for a primitive, `List` for a list, and a custom type's base if known:
+   * the engine's, or for a built-in custom type, `Str`. */
   private baseOf(typeName: string): string | undefined {
     if (PRIMITIVES.has(typeName)) return typeName;
     if (typeName.startsWith("List[")) return "List";
-    return customBases.get(this)?.(typeName);
+    return customBases.get(this)?.(typeName) ?? (BUILTIN_TYPES.has(typeName) ? "Str" : undefined);
   }
 
   /**

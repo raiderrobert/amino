@@ -81,6 +81,14 @@ function text(value: unknown, what: string): string {
   return value;
 }
 
+/**
+ * Type text as the core takes it. A tab is whitespace in type text, as a space is (spec/grammar/schema.peg), but separates the
+ * fields of a registration, so it is written as a space.
+ */
+function typeText(value: unknown): string {
+  return text(typeof value === "string" ? value.replaceAll("\t", " ") : value, "a type");
+}
+
 /** A limit as the core takes it: a positive integer that fits in 32 bits. The core applies its own maximum. */
 function limit(value: number | undefined, fallback: number, what: string): number {
   if (value === undefined) return fallback;
@@ -111,7 +119,9 @@ export function resolveOperators(defs: readonly OperatorDef[]): ResolvedOperator
     const hasKeyword = d.keyword !== undefined && d.keyword !== "";
     if (hasSymbol === hasKeyword) throw new AminoError("config", "an operator needs exactly one of symbol or keyword");
     const kind = d.kind ?? "infix";
-    if (kind !== "infix" && kind !== "prefix") throw new AminoError("config", `operator kind must be infix or prefix, got ${String(kind)}`);
+    if (kind !== "infix" && kind !== "prefix") {
+      throw new AminoError("operator_conflict", `an operator's fixity must be infix or prefix, got ${String(kind)}`);
+    }
     if (d.associativity !== undefined && !["left", "right", "none"].includes(d.associativity)) {
       throw new AminoError("config", `operator associativity must be left, right, or none, got ${String(d.associativity)}`);
     }
@@ -131,8 +141,8 @@ export function resolveOperators(defs: readonly OperatorDef[]): ResolvedOperator
       fn: d.fn,
       bindingPower: d.bindingPower,
       associativity,
-      inputTypes: inputTypes.map((t) => text(t, "a type")),
-      returnType: text(d.returnType ?? "Bool", "a type"),
+      inputTypes: inputTypes.map((t) => typeText(t)),
+      returnType: typeText(d.returnType ?? "Bool"),
       isSymbol: hasSymbol,
       custom: true,
     });

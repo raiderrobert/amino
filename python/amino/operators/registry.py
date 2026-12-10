@@ -1,7 +1,7 @@
 import dataclasses
 from collections.abc import Callable
 
-from amino.errors import ConfigError
+from amino.errors import ConfigError, OperatorConflictError
 
 
 @dataclasses.dataclass
@@ -18,11 +18,14 @@ class OperatorDef:
     return_type: str = "Bool"
 
     def __post_init__(self):
-        """Raises ConfigError, which is a ValueError too, for a definition the core cannot take."""
+        """Raises OperatorConflictError for a fixity other than infix or prefix (SPEC.md section 6.5), and ConfigError,
+        which is a ValueError too, for another definition the core cannot take."""
         if bool(self.symbol) == bool(self.keyword):
             raise ConfigError("OperatorDef requires exactly one of symbol or keyword")
         if self.kind not in ("infix", "prefix"):
-            raise ConfigError(f"kind must be 'infix' or 'prefix', got {self.kind!r}")
+            raise OperatorConflictError(
+                f"an operator's fixity must be 'infix' or 'prefix', got {self.kind!r}", code="operator_conflict"
+            )
         if self.associativity not in ("left", "right", "none"):
             raise ConfigError(f"associativity must be 'left', 'right', or 'none', got {self.associativity!r}")
         if isinstance(self.binding_power, bool) or not isinstance(self.binding_power, int):

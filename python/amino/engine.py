@@ -133,9 +133,9 @@ class Engine:
         return_type: str = "Bool",
     ) -> None:
         """Register a custom operator (SPEC.md section 6.5). Raises OperatorConflictError for a registration the
-        spec forbids, such as a second definition with the same input types, and ConfigError, a ValueError, for a
-        definition the core cannot take: no input types or the ``*`` wildcard, a kind other than ``infix`` or
-        ``prefix``, an unknown associativity, or a binding power that is not a positive integer.
+        spec forbids, such as a second definition with the same input types or a kind other than ``infix`` or
+        ``prefix``, and ConfigError, a ValueError, for a definition the core cannot take: no input types or the ``*``
+        wildcard, an unknown associativity, or a binding power that is not a positive integer.
 
         Without ``associativity``, an infix operator takes the associativity of the operators already at its
         binding power, such as ``none`` at 40 with the comparisons, and is otherwise left-associative.
