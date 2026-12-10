@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 use amino_core::eval::FunctionImpl;
 use amino_core::record::Json;
+use amino_core::types::{Prim, Validator};
 use amino_core::value::Value;
 use amino_core::{Engine, EngineBuilder, Error, Fixity, OperatorDef, Outcome, Preset};
 use serde_json::{Value as J, json};
@@ -70,8 +71,22 @@ fn fixity(def: &J) -> Fixity {
     }
 }
 
+/// Registers a file's custom types and their corpus test validators (spec/conformance/README.md).
+fn with_types(mut b: EngineBuilder, doc: &J) -> Result<EngineBuilder, Error> {
+    for t in doc.get("types").and_then(J::as_array).into_iter().flatten() {
+        let validator: Validator = match t["validator"].as_str().unwrap() {
+            "accept" => Arc::new(|_: &Value| true),
+            "true_only" => Arc::new(|v: &Value| matches!(v, Value::Bool(true))),
+            other => panic!("unknown test validator {other}"),
+        };
+        let base = Prim::from_name(t["base"].as_str().unwrap()).expect("a base type");
+        b = b.custom_type(t["name"].as_str().unwrap(), base, validator)?;
+    }
+    Ok(b)
+}
+
 fn builder(doc: &J) -> Result<EngineBuilder, Error> {
-    let mut b = Engine::builder(doc["schema"].as_str().unwrap());
+    let mut b = with_types(Engine::builder(doc["schema"].as_str().unwrap()), doc)?;
     match doc.get("operators") {
         None => {}
         Some(J::String(name)) => b = b.preset(Preset::named(name)?),
@@ -256,6 +271,34 @@ fn run_eval(path: &Path, out: &mut Vec<Outcome2>) {
         };
         out.push(Outcome2 { file: rel(path), case: text.to_owned(), result, pass, expected, xfail: xfail(case) });
     }
+}
+
+/// SPEC.md §5.10: every schema the corpus accepts exports to text that loads, with the same custom types, into an
+/// engine whose export is the same text.
+#[test]
+fn exports_round_trip() {
+    let mut checked = 0;
+    let mut check = |text: &str, doc: &J| {
+        let Ok(first) = with_types(Engine::builder(text), doc).and_then(EngineBuilder::build) else { return };
+        let exported = first.schema().export();
+        let again = with_types(Engine::builder(&exported), doc)
+            .and_then(EngineBuilder::build)
+            .unwrap_or_else(|e| panic!("the export of {text:?} does not load: {e}\n{exported}"));
+        assert_eq!(again.schema().export(), exported, "the export of {text:?} does not round-trip");
+        checked += 1;
+    };
+    for p in files("schema") {
+        for case in load(&p)["cases"].as_array().unwrap() {
+            check(case["schema"].as_str().unwrap(), &J::Null);
+        }
+    }
+    for kind in ["parse", "eval"] {
+        for p in files(kind) {
+            let doc = load(&p);
+            check(doc["schema"].as_str().unwrap(), &doc);
+        }
+    }
+    assert!(checked > 50, "only {checked} schemas checked");
 }
 
 #[test]
