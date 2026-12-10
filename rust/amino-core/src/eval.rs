@@ -336,7 +336,7 @@ impl Ir {
             },
             Ir::Contains(l, r) => match both(l.eval(rec, ctx), r.eval(rec, ctx)) {
                 Ok((a, b)) => match (a.as_ref(), b.as_ref()) {
-                    (Value::Str(a), Value::Str(b)) => boolean(a.contains(b.as_str())),
+                    (Value::Str(a), Value::Str(b)) => boolean(contains(a, b)),
                     _ => O::Unknown,
                 },
                 Err(o) => o,
@@ -403,4 +403,37 @@ fn both<'a>(a: O<'a>, b: O<'a>) -> Result<(Cow<'a, Value>, Cow<'a, Value>), O<'a
 /// on `Bool` (SPEC.md §7.6, §9.8).
 pub(crate) fn is_bool(ty: &Ty) -> bool {
     *ty == Ty::Prim(Prim::Bool)
+}
+/// Whether `needle` occurs in `haystack`. A short haystack is searched directly, which saves building the searcher
+/// `str::contains` builds. Both are UTF-8, so a match of the bytes starts and ends on character boundaries.
+fn contains(haystack: &str, needle: &str) -> bool {
+    let (h, n) = (haystack.as_bytes(), needle.as_bytes());
+    if n.is_empty() {
+        return true;
+    }
+    if h.len() <= 64 { h.windows(n.len()).any(|w| w == n) } else { haystack.contains(needle) }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn contains_matches_str_contains() {
+        let long = "x".repeat(70) + "needle";
+        for (h, n) in [
+            ("bob", "ob"),
+            ("bob", ""),
+            ("", ""),
+            ("", "a"),
+            ("ab", "abc"),
+            ("héllo", "él"),
+            ("héllo", "l"),
+            ("aaa", "aa"),
+            ("abc", "c"),
+            ("abc", "d"),
+            (long.as_str(), "needle"),
+            (long.as_str(), "needles"),
+        ] {
+            assert_eq!(super::contains(h, n), h.contains(n), "{h:?} {n:?}");
+        }
+    }
 }

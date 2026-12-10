@@ -14,7 +14,8 @@
 //! byte and its data: 0 null, 1 false, 2 true, 3 an `i64`, 4 an `f64` as its `u64` bits, 5 a string, 6 a list of
 //! values, and 7 an object, a count of name and value pairs. Values the host writes may also be 8, a value with no
 //! form in the JSON data model, which conforms to no type, and 9, a number as decimal text, read exactly; a string
-//! that is not UTF-8 conforms to no type either (SPEC.md §8.1, §8.2).
+//! that is not UTF-8 conforms to no type either (SPEC.md §8.1, §8.2). The core's `amino_core::wire` reads them, as it
+//! does for the WebAssembly bindings.
 //!
 //! # Callbacks
 //!
@@ -32,7 +33,7 @@ use std::sync::{Arc, OnceLock};
 
 use amino_core::eval::{FunctionImpl, OperatorImpl};
 use amino_core::literal::Lit;
-use amino_core::record::{Json, Number};
+use amino_core::record::Json;
 use amino_core::schema::Schema;
 use amino_core::schema::parse::{Decl, FieldDecl, TypeExpr, TypeKind, parse_schema};
 use amino_core::types::{Prim, Ty, Validator};
@@ -337,88 +338,13 @@ impl<'a> Reader<'a> {
         std::str::from_utf8(self.bytes()?).map_err(|_| config("a name or token is not valid UTF-8"))
     }
 
-    fn i64(&mut self) -> Result<i64, Error> {
-        let b = self.take(8)?;
-        Ok(i64::from_le_bytes(b.try_into().map_err(|_| config("malformed input"))?))
+    /// A value the host wrote, in the form `amino_core::wire` reads.
+    fn json(&mut self) -> Result<Json, Error> {
+        let mut values = amino_core::wire::Reader::new(self.data);
+        let value = values.value().map_err(config)?;
+        self.data = values.rest();
+        Ok(value)
     }
-
-    /// A value the host wrote, as a value in the JSON data model.
-    fn json(&mut self, depth: usize) -> Result<Json, Error> {
-        if depth > MAX_NESTING {
-            return Err(config("a value is nested too deeply"));
-        }
-        Ok(match self.u8()? {
-            0 => Json::Null,
-            1 => Json::Bool(false),
-            2 => Json::Bool(true),
-            3 => Json::int(self.i64()?),
-            4 => Json::float(f64::from_bits(self.i64()? as u64)),
-            5 => match std::str::from_utf8(self.bytes()?) {
-                Ok(s) => Json::Str(s.to_owned()),
-                Err(_) => Json::NotScalar,
-            },
-            6 => {
-                let n = self.u32()? as usize;
-                let mut items = Vec::with_capacity(n.min(self.data.len()));
-                for _ in 0..n {
-                    items.push(self.json(depth + 1)?);
-                }
-                Json::Array(items)
-            }
-            7 => {
-                let n = self.u32()? as usize;
-                let mut entries = Vec::with_capacity(n.min(self.data.len()));
-                for _ in 0..n {
-                    let key = std::str::from_utf8(self.bytes()?).map(str::to_owned);
-                    let value = self.json(depth + 1)?;
-                    if let Ok(key) = key {
-                        entries.push((key, value));
-                    }
-                }
-                Json::Object(entries)
-            }
-            8 => Json::Opaque,
-            9 => std::str::from_utf8(self.bytes()?).ok().and_then(decimal).map_or(Json::Opaque, Json::Number),
-            _ => return Err(config("malformed value")),
-        })
-    }
-}
-
-/// How deeply the host may nest values. The Go package writes a container nested deeper than 128 levels as a value
-/// with no JSON form, so it never reaches this.
-const MAX_NESTING: usize = 200;
-
-/// The exact value of decimal number text in JSON's number syntax (RFC 8259 §6).
-fn decimal(text: &str) -> Option<Number> {
-    let b = text.as_bytes();
-    let mut i = usize::from(b.first() == Some(&b'-'));
-    let digits = |i: &mut usize| {
-        let start = *i;
-        while b.get(*i).is_some_and(u8::is_ascii_digit) {
-            *i += 1;
-        }
-        *i - start
-    };
-    let lead = i;
-    if digits(&mut i) == 0 || (b[lead] == b'0' && i - lead > 1) {
-        return None;
-    }
-    if b.get(i) == Some(&b'.') {
-        i += 1;
-        if digits(&mut i) == 0 {
-            return None;
-        }
-    }
-    if matches!(b.get(i), Some(b'e' | b'E')) {
-        i += 1;
-        if matches!(b.get(i), Some(b'+' | b'-')) {
-            i += 1;
-        }
-        if digits(&mut i) == 0 {
-            return None;
-        }
-    }
-    if i == b.len() { Number::parse(text) } else { None }
 }
 
 /// Runs a call: hands `f` the input the host wrote and a writer for the result, and returns the result's address
@@ -725,7 +651,7 @@ pub extern "C" fn amino_eval(handle: u32, len: u32, rules: u32) -> u64 {
         let n = r.u32()? as usize;
         let mut records = Vec::with_capacity(n.min(r.data.len()));
         for _ in 0..n {
-            records.push(r.json(0)?);
+            records.push(r.json()?);
         }
         let count_at = out.0.len();
         out.u32(0);
@@ -807,7 +733,7 @@ mod host {
 
     /// Reads what the host returned as a value of the declared type, without constraints (SPEC.md §9.5 step 6).
     fn returned(reply: &[u8], schema: &Schema, ty: &Ty) -> Result<Option<Value>, String> {
-        let json = Reader { data: reply }.json(0).map_err(|e| e.message)?;
+        let json = Reader { data: reply }.json().map_err(|e| e.message)?;
         if matches!(json, Json::Null) {
             return Ok(None);
         }

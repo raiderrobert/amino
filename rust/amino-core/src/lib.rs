@@ -32,6 +32,8 @@ pub mod schema;
 mod stack;
 pub mod types;
 pub mod value;
+#[cfg(feature = "eval")]
+pub mod wire;
 
 pub use engine::{Checked, Engine, EngineBuilder, LANGUAGE_VERSION, Mode};
 #[cfg(feature = "eval")]
