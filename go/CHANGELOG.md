@@ -118,7 +118,7 @@ Evaluation is slower because each record is copied into the module and validated
 ### Known limits
 
 - Every process pays the first engine's compile, about 200 ms, again. Long-running services pay it once, but command-line tools and other short-lived processes pay it on every run. wazero can keep the compiled module on disk for later processes; [#35](https://github.com/raiderrobert/amino/issues/35) tracks using that.
-- Where wazero has no compiler, anything but amd64 and arm64, the package interprets the module. That is much slower, and it supports at most 8 distinct operator binding powers and a maximum depth of 191 for the standard operators.
+- Wherever wazero interprets the module, the package is much slower, and it supports at most 8 distinct operator binding powers and a maximum depth of 191 for the standard operators. wazero interprets it on platforms where it has no compiler, anything but amd64 and arm64, and on amd64 and arm64 too when the compiler cannot run, such as where the process may not map executable memory.
 
 ### Struct literals
 
