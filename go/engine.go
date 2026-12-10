@@ -320,9 +320,9 @@ func (e *Engine) run(f func(inst *core.Instance, handle uint32) error) error {
 		h, ok := inst.Engine(e.id)
 		if !ok {
 			var ce *core.Error
-			var budget uint32
-			if core.Interpreted {
-				budget = core.InterpreterNestingBudget
+			budget, err := core.NestingBudget()
+			if err != nil {
+				return err
 			}
 			h, ce, err = inst.NewEngine(e.spec, e.maxLength, e.maxDepth, e.strict, uint32(e.id), budget)
 			if err := result(ce, err); err != nil {
