@@ -187,4 +187,4 @@ just test-integration
 just db-down
 ```
 
-`just test` runs the same tests and skips them when a database is unreachable. Override connection strings with `AMINO_PG_DSN` and `AMINO_CH_URL`. Drivers are optional extras: `amino[postgres]` and `amino[clickhouse]`. The backends import neither; only your code and the tests do.
+`just test` runs the same tests and skips them when a database is unreachable. Override connection strings with `AMINO_PG_DSN` and `AMINO_CH_URL`. Drivers are optional extras: `amino-lang[postgres]` and `amino-lang[clickhouse]`. The backends import neither; only your code and the tests do.

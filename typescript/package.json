@@ -1,7 +1,6 @@
 {
   "name": "@raiderrobert/amino",
-  "version": "0.1.0",
-  "private": true,
+  "version": "0.2.0",
   "description": "The amino expression language for TypeScript, on the Rust core compiled to WebAssembly: validate user-written conditions in the browser, and validate and evaluate them in Node",
   "license": "MIT",
   "type": "module",
@@ -41,6 +40,17 @@
     "test": "vitest run",
     "test:watch": "vitest"
   },
+  "publishConfig": {
+    "access": "public"
+  },
+  "homepage": "https://github.com/raiderrobert/amino/tree/main/typescript#readme",
+  "bugs": "https://github.com/raiderrobert/amino/issues",
+  "keywords": [
+    "expression language",
+    "rules engine",
+    "query language",
+    "webassembly"
+  ],
   "repository": {
     "type": "git",
     "url": "https://github.com/raiderrobert/amino.git",

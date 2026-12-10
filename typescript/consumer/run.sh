@@ -2,7 +2,7 @@
 # Installs a packed tarball of the package into a fresh project, then loads each entry point in Node, type-checks old
 # code against its declarations, and bundles it for browsers with esbuild and Vite.
 #
-# Usage: consumer/run.sh path/to/raiderrobert-amino-0.1.0.tgz
+# Usage: consumer/run.sh path/to/raiderrobert-amino-<version>.tgz
 set -euo pipefail
 tarball=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 here=$(cd "$(dirname "$0")" && pwd)

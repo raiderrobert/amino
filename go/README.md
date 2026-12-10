@@ -5,8 +5,10 @@ Parse, type-check, and evaluate amino expressions in process, and compile them t
 Go 1.25 or newer. Module path `github.com/raiderrobert/amino/go`. Its only direct dependency is wazero.
 
 ```bash
-go get github.com/raiderrobert/amino/go
+go get github.com/raiderrobert/amino/go@latest
 ```
+
+Releases are tagged `go/vX.Y.Z`, as Go requires for a module in a subdirectory, at the same commit as the `vX.Y.Z` tag of the Python and npm packages.
 
 The WebAssembly module, `internal/core/amino.wasm`, is committed, so `go get` needs nothing else. CI rebuilds it from the Rust sources and fails if the result differs by a byte.
 

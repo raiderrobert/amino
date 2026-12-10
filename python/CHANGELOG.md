@@ -1,12 +1,12 @@
 # Changelog
 
-## Unreleased: the package runs on the Rust core
+## 0.2.0: the package runs on the Rust core
 
 The package now parses, type-checks, validates records, and evaluates with the Rust core in [`../rust/amino-core`](../rust/README.md), through a compiled extension. The public API keeps its names and signatures, and the package follows [SPEC.md](../spec/SPEC.md) exactly, passing every corpus case that applies to it. The old pure-Python version broke a number of the spec's rules, and fixing them changes what some code sees. This section lists every change an existing user can notice, with what to do about it.
 
 ### Installing
 
-Installing from Git now builds the extension, which needs a Rust toolchain, 1.88 or newer. CI builds abi3 wheels for Python 3.10 and later on Linux (x86_64 and aarch64), macOS, and Windows, but nothing is on PyPI yet.
+The package is on PyPI as `amino-lang`, since `amino` there is another project; `import amino` is unchanged. Wheels cover Python 3.10 and later on Linux on x86_64 and aarch64 (glibc 2.28 or newer), macOS on x86_64 and arm64, and Windows on x86_64 and arm64. Anywhere else, and when installing from Git, pip builds the extension, which needs a Rust toolchain, 1.88 or newer. The database extras are now `amino-lang[postgres]` and `amino-lang[clickhouse]`.
 
 ### Expressions are checked when they are parsed
 

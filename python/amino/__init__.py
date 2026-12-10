@@ -5,9 +5,9 @@ from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _version
 
 try:
-    __version__ = _version("amino")
+    __version__ = _version("amino-lang")
 except PackageNotFoundError:
-    __version__ = "0.1.0"
+    __version__ = "0.2.0"
 
 from ._core import LANGUAGE_VERSION, Outcome
 from .engine import Engine

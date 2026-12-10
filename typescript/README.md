@@ -2,12 +2,16 @@
 
 Parse, type-check, and evaluate amino expressions in the browser or in Node. The package runs the Rust core in [`../rust/`](../rust/README.md), the reference implementation, compiled to WebAssembly, so it follows [`../spec/SPEC.md`](../spec/SPEC.md) exactly and passes every case in [`../spec/conformance/`](../spec/conformance/README.md) that applies to it. Upgrading from the pure-TypeScript version? [CHANGELOG.md](CHANGELOG.md) lists every change you can notice and what to do about each.
 
-Not published yet. The WebAssembly modules are built, not committed, so installing straight from Git does not work. Build the package from a full checkout, pack it, and install the tarball:
+```bash
+npm install @raiderrobert/amino
+```
+
+Node 20 or newer, or a browser with WebAssembly. The WebAssembly modules are built, not committed, so installing straight from Git does not work. To try unreleased changes, build the package from a full checkout, pack it, and install the tarball:
 
 ```bash
 cd rust && just build-wasm              # needs the toolchain ../rust/README.md lists
-cd ../typescript && pnpm pack           # writes raiderrobert-amino-0.1.0.tgz; refuses to pack an unbuilt package
-cd /your/app && npm install /path/to/raiderrobert-amino-0.1.0.tgz
+cd ../typescript && pnpm pack           # writes raiderrobert-amino-<version>.tgz; refuses to pack an unbuilt package
+cd /your/app && npm install /path/to/raiderrobert-amino-<version>.tgz
 ```
 
 CI installs that tarball into a fresh project and loads each entry point on Node 20, 22, 24, and 26, and through esbuild and Vite bundles.

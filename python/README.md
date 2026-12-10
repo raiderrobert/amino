@@ -4,15 +4,15 @@ The Python host. It runs the Rust core in [`../rust/`](../rust/README.md), the r
 
 ## Install
 
-Not on PyPI yet.
+The package is `amino-lang` on PyPI, since `amino` there is another project. You still `import amino`.
 
 ```bash
-pip install "git+https://github.com/raiderrobert/amino.git#subdirectory=python"
-pip install "amino[postgres] @ git+https://github.com/raiderrobert/amino.git#subdirectory=python"
-pip install "amino[clickhouse] @ git+https://github.com/raiderrobert/amino.git#subdirectory=python"
+pip install amino-lang
+pip install "amino-lang[postgres]"
+pip install "amino-lang[clickhouse]"
 ```
 
-Python 3.10 or newer. Installing from Git builds the extension, which needs a Rust toolchain, 1.88 or newer. The database extras are only needed to execute what a SQL target produces; the package imports no driver.
+Python 3.10 or newer. Wheels cover Linux on x86_64 and aarch64 (glibc 2.28 or newer), macOS on x86_64 and arm64, and Windows on x86_64 and arm64. Anywhere else, and when installing from Git with `pip install "git+https://github.com/raiderrobert/amino.git#subdirectory=python"`, pip builds the extension, which needs a Rust toolchain, 1.88 or newer. The database extras are only needed to execute what a SQL target produces; the package imports no driver.
 
 ## Use
 

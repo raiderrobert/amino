@@ -3,14 +3,28 @@ requires = ["maturin>=1.9,<2"]
 build-backend = "maturin"
 
 [project]
-name = "amino"
-version = "0.1.0"
+name = "amino-lang"
+version = "0.2.0"
 description = "A small expression language for building rules engines, query languages, and other features where users write conditions over your data"
 authors = [{name = "Robert Roskam", email = "raiderrobert@gmail.com"}]
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
+keywords = ["expression language", "rules engine", "query language", "sql"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Rust",
+    "Topic :: Software Development :: Interpreters",
+]
+
+[project.urls]
+Homepage = "https://github.com/raiderrobert/amino"
+Documentation = "https://github.com/raiderrobert/amino/blob/main/python/README.md"
+Changelog = "https://github.com/raiderrobert/amino/blob/main/python/CHANGELOG.md"
+Source = "https://github.com/raiderrobert/amino/tree/main/python"
 
 [project.optional-dependencies]
 dev = [

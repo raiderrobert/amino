@@ -101,13 +101,13 @@ No, if you need projections, sorting, aggregation, sequencing, or anything with 
 
 Early, and used by one person. The API is small and may change.
 
-Not on PyPI yet:
+The Python package is `amino-lang` on PyPI, since `amino` there is another project; you still `import amino`. The npm package is `@raiderrobert/amino`, and the Go module is `github.com/raiderrobert/amino/go`.
 
 ```bash
-pip install "git+https://github.com/raiderrobert/amino.git#subdirectory=python"
+pip install amino-lang
 ```
 
-Python 3.10 or newer. Database drivers are optional extras, `amino[postgres]` and `amino[clickhouse]`, and are only needed to execute what a backend produces.
+Python 3.10 or newer. Database drivers are optional extras, `amino-lang[postgres]` and `amino-lang[clickhouse]`, and are only needed to execute what a backend produces.
 
 ## Specification
 

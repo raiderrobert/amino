@@ -36,7 +36,7 @@ The schema and expression parsers are recursive descent, one function per rule o
 | `rust/amino-py` | PyO3 bindings, built with maturin as one abi3 wheel per platform for Python 3.10 and later | stable |
 | `rust/amino-wasm` | wasm-bindgen bindings in three builds, and a thin TypeScript wrapper in `js/` with an entry point for each | pinned nightly |
 | `rust/amino-ffi` | A C ABI over the core, built as the WebAssembly module the Go package embeds and runs with wazero; nothing in it is specific to WebAssembly, so a cgo build could use it too | stable, with the prebuilt standard library, so the committed module can be rebuilt byte for byte on any machine |
-| `python/` (later) | The PyPI package `amino`, its internals moved onto `amino-py`, its API kept | |
+| `python/` (later) | The Python package, `amino-lang` on PyPI and `amino` on import, its internals moved onto `amino-py`, its API kept | |
 | `typescript/` (later) | The npm package, on `amino-wasm`, with validator and full entry points | |
 | `go/` | The Go module, on `amino-ffi` through wazero, its API kept but for `Schema.Export`, which now returns an error | |
 

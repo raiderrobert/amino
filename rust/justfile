@@ -58,7 +58,7 @@ build-go:
 build-py:
     cd ../python && uvx --from 'maturin==1.16.0' maturin build --locked --release
     test -d bench/.venv || uv venv bench/.venv --python 3.12
-    uv pip install --python bench/.venv/bin/python --reinstall target/wheels/amino-0.1.0-cp310-abi3-*.whl
+    uv pip install --python bench/.venv/bin/python --reinstall "$(ls -t target/wheels/amino_lang-*-cp310-abi3-*.whl | head -n 1)"
 
 # Each wrapper must leave out exactly the cases it cannot run yet.
 # Build both bindings and check that their corpus and generated-input answers match the core.
