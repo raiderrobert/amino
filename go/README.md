@@ -87,10 +87,10 @@ Any other error wraps `amino.ErrCoreFailed`: the WebAssembly core itself failed,
 
 The numbers come from `../rust/bench/go/bench.sh` on an Apple M2 Pro with Go 1.27, and are in `../rust/bench/results/go.json`, beside the pure Go version's.
 
-- **Startup.** The first engine in a process compiles the WebAssembly module, which took 187 ms. Later engines take about 13 µs. On platforms where wazero has no compiler, anything other than amd64 and arm64, it interprets the module, which is much slower.
-- **Size.** The module is 586 KB, 230 KB gzipped. A program that evaluates one rule is 5.8 MB stripped, against 2.4 MB with the pure Go version; most of the difference is wazero's compiler.
+- **Startup.** The first engine in a process compiles the WebAssembly module, which took 206 ms. Later engines take about 14 µs. On platforms where wazero has no compiler, anything other than amd64 and arm64, it interprets the module, which is much slower.
+- **Size.** The module is 642 KB, 251 KB gzipped. A program that evaluates one rule is 5.8 MB stripped, against 2.4 MB with the pure Go version; most of the difference is wazero's compiler.
 - **Memory.** Each evaluation runs in an instance of the module, which starts at 1.2 MB of memory. Goroutines evaluating at the same time use different instances, and the package keeps up to `GOMAXPROCS` idle ones.
-- **Speed.** Checking an expression as a user types took 0.9 µs a keystroke, against 4.1 µs. Evaluating one rule against 1,200 records took 2.2 ms, against 0.9 ms: records are copied into the module and validated there.
+- **Speed.** Checking an expression as a user types took 0.9 µs a keystroke, against 4.2 µs. Evaluating one rule against 1,200 records took 2.2 ms, against 0.9 ms: records are copied into the module and validated there.
 
 ## Layout
 

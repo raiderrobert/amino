@@ -7,8 +7,8 @@ The package now parses, type-checks, validates records, and evaluates with the R
 ### Installing
 
 - Go 1.25 or newer, up from 1.22, which wazero needs. The module now depends on `github.com/tetratelabs/wazero`.
-- The core is embedded as a 586 KB WebAssembly module, and wazero's compiler comes with it, so a program that evaluates one rule grew from 2.4 MB to 5.8 MB stripped.
-- The first engine in a process compiles the module, which took 187 ms on an Apple M2 Pro; later engines take microseconds. On platforms where wazero has no compiler, anything other than amd64 and arm64, it interprets the module, which is much slower.
+- The core is embedded as a 642 KB WebAssembly module, and wazero's compiler comes with it, so a program that evaluates one rule grew from 2.4 MB to 5.8 MB stripped.
+- The first engine in a process compiles the module, which took 206 ms on an Apple M2 Pro; later engines take microseconds. On platforms where wazero has no compiler, anything other than amd64 and arm64, it interprets the module, which is much slower.
 - Each evaluation runs in an instance of the module, with its own memory, starting at 1.2 MB. Goroutines evaluating at the same time use different instances, and the package keeps up to `GOMAXPROCS` idle ones. An engine or rule set that is garbage collected is freed in every instance.
 
 ### Expressions are checked as the spec says
@@ -103,15 +103,15 @@ Measured with `../rust/bench/go/bench.sh` on an Apple M2 Pro with Go 1.27, again
 
 | Workload | Pure Go | Now |
 |---|---|---|
-| Checking each keystroke of the corpus expressions, mean | 4.1 µs | 0.9 µs |
-| The same, 99th percentile | 42.6 µs | 3.9 µs |
-| Parsing a whole corpus expression | 2.9 µs | 1.8 µs |
-| 100 levels of parentheses | 48 µs | 24 µs |
-| A 10,000-byte expression | 6.6 µs | 14.2 µs |
-| Building an engine | 8.8 µs | 13.5 µs, after the first engine's 187 ms |
-| One rule against one record | 0.8 µs | 2.3 µs |
+| Checking each keystroke of the corpus expressions, mean | 4.2 µs | 0.9 µs |
+| The same, 99th percentile | 41.8 µs | 3.7 µs |
+| Parsing a whole corpus expression | 3.0 µs | 1.8 µs |
+| 100 levels of parentheses | 47 µs | 25 µs |
+| A 10,000-byte expression | 6.5 µs | 14.0 µs |
+| Building an engine | 8.9 µs | 13.8 µs, after the first engine's 206 ms |
+| One rule against one record | 0.8 µs | 2.4 µs |
 | One rule against 1,200 records | 0.9 ms | 2.2 ms |
-| The same from 12 goroutines at once, per goroutine | 0.27 ms | 0.32 ms |
+| The same from 12 goroutines at once, per goroutine | 0.28 ms | 0.39 ms |
 
 Evaluation is slower because each record is copied into the module and validated there, against the whole schema, before any rule runs.
 
