@@ -9,8 +9,8 @@ The reference implementation of [`../spec/SPEC.md`](../spec/SPEC.md) ([ADR 008](
   | Build | Package entry point | Evaluates | `pattern` matcher | gzip, with the package's JavaScript | For |
   |---|---|---|---|---|---|
   | `validator` | `@raiderrobert/amino/validator` | no | none needed | 44.2 KB | the browser composer |
-  | `browser` | `@raiderrobert/amino/browser` | yes | the browser's `RegExp`, which backtracks | 102.7 KB | evaluating in the browser, in a Web Worker for records the user did not write; never on a server |
-  | `full` | `@raiderrobert/amino` | yes | the `regex` crate, linear time | 228.2 KB | Node services |
+  | `browser` | `@raiderrobert/amino/browser` | yes | the browser's `RegExp`, which backtracks | 102.6 KB | evaluating in the browser, in a Web Worker for records the user did not write; never on a server |
+  | `full` | `@raiderrobert/amino` | yes | the `regex` crate, linear time | 228.5 KB | Node services |
 
   The `validator` and `browser` builds are compiled for size. The `full` build compiles the core and the bindings for speed, with the Cargo profile `wasm-full`, which costs about 20 KB gzipped and halves the time it takes to load records. The WebAssembly builds refuse a configured maximum depth above 250, since the JavaScript engine's call stack, not the core, bounds their recursion (ADR 008).
 

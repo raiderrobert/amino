@@ -16,9 +16,9 @@ CI installs that tarball into a fresh project and loads each entry point on Node
 
 | Import | Does | gzip, WebAssembly and JavaScript | For |
 |---|---|---|---|
-| `@raiderrobert/amino` | validates and evaluates; matches `pattern` constraints in linear time with the `regex` crate | 228.2 KB | Node services, and the default |
+| `@raiderrobert/amino` | validates and evaluates; matches `pattern` constraints in linear time with the `regex` crate | 228.5 KB | Node services, and the default |
 | `@raiderrobert/amino/validator` | validates only | 44.2 KB | a browser that checks expressions as the user types |
-| `@raiderrobert/amino/browser` | validates and evaluates; matches `pattern` constraints with the browser's `RegExp` | 102.7 KB | evaluating in a browser |
+| `@raiderrobert/amino/browser` | validates and evaluates; matches `pattern` constraints with the browser's `RegExp` | 102.6 KB | evaluating in a browser |
 
 **The `browser` entry point must not evaluate untrusted records on a server.** `RegExp` backtracks, so a crafted value can take exponential time against a pattern such as `(a|a)*b`, and the match runs on the caller's thread. In a browser, evaluate records the user did not write in a Web Worker you can terminate ([ADR 008](../docs/adr/008-the-rust-core-is-the-reference-implementation.md)).
 

@@ -1,8 +1,8 @@
 {
-  "wasm_full": {"raw": 524835, "gzip": 216338, "brotli": 178359},
-  "wasm_full_js": {"raw": 34223, "gzip": 11897, "brotli": 10800},
-  "wasm_browser": {"raw": 192446, "gzip": 90670, "brotli": 78794},
-  "wasm_browser_js": {"raw": 34613, "gzip": 12040, "brotli": 10929},
+  "wasm_full": {"raw": 525610, "gzip": 216644, "brotli": 178186},
+  "wasm_full_js": {"raw": 34186, "gzip": 11883, "brotli": 10774},
+  "wasm_browser": {"raw": 192296, "gzip": 90613, "brotli": 78780},
+  "wasm_browser_js": {"raw": 34576, "gzip": 12030, "brotli": 10914},
   "wasm_validator": {"raw": 90261, "gzip": 40440, "brotli": 34923},
   "wasm_validator_js": {"raw": 8939, "gzip": 3779, "brotli": 3372}
 }
