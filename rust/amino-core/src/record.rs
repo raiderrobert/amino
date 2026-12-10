@@ -1,5 +1,6 @@
 //! Records (SPEC.md §8): the JSON data model, value conformance, constraint checking, and loose validation.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 
 use crate::literal::Lit;
@@ -112,6 +113,22 @@ impl Json {
     }
 }
 
+/// A field's dotted path during validation, kept as links to its parents so that it is written out only when a
+/// warning needs it.
+struct FieldPath<'a> {
+    parent: Option<&'a FieldPath<'a>>,
+    name: &'a str,
+}
+
+impl std::fmt::Display for FieldPath<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(parent) = self.parent {
+            write!(f, "{parent}.")?;
+        }
+        f.write_str(self.name)
+    }
+}
+
 /// A record after validation by one engine: top-level field values in schema order, `None` where the path is
 /// missing. It is bound to that engine, and every other engine refuses it, since its values were checked against
 /// that engine's schema, constraints, and mode.
@@ -137,24 +154,73 @@ impl Schema {
     /// and is named in the returned warnings. A record conforms when there are no warnings.
     pub(crate) fn validate_fields(&self, record: &Json) -> (Vec<Option<Value>>, Vec<String>) {
         let mut warnings = Vec::new();
-        let (fields, _) = self.object_fields(&self.fields, record, "", &mut warnings);
+        let (fields, _) =
+            self.object_fields(&self.fields, &mut |_, f| record.get(&f.name).map(Cow::Borrowed), None, &mut warnings);
         (fields, warnings)
     }
 
-    /// The values of an object's declared fields, and whether every required field kept a value whole.
-    fn object_fields(
+    /// The slots [`crate::wire::Reader::record`] reads a record of this schema into.
+    #[cfg(feature = "eval")]
+    pub(crate) fn layout(&self) -> crate::wire::Layout<'_> {
+        let nested = self
+            .fields
+            .iter()
+            .map(|f| match f.ty.ty {
+                Ty::Struct(s) => Some(&self.structs[s]),
+                _ => None,
+            })
+            .collect();
+        crate::wire::Layout { nested }
+    }
+
+    /// Like `validate_fields`, for a record [`crate::wire::Reader::record`] read into `slots`. Takes the values out
+    /// of `slots`.
+    #[cfg(feature = "eval")]
+    pub(crate) fn validate_slots(&self, slots: &mut crate::wire::Slots) -> (Vec<Option<Value>>, Vec<String>) {
+        let mut warnings = Vec::new();
+        let crate::wire::Slots { top, nested, start } = slots;
+        let values = self
+            .fields
+            .iter()
+            .zip(top.iter_mut())
+            .zip(start.iter())
+            .map(|((f, slot), &start)| {
+                let path = FieldPath { parent: None, name: &f.name };
+                match (slot.take(), &f.ty.ty) {
+                    (Some(Json::Object(_)), &Ty::Struct(s)) => {
+                        let fields = &mut nested[start..start + self.structs[s].fields.len()];
+                        let (values, whole) = self.object_fields(
+                            &self.structs[s].fields,
+                            &mut |j, _| fields[j].take().map(Cow::Owned),
+                            Some(&path),
+                            &mut warnings,
+                        );
+                        Some(if whole { Value::Struct(s, values) } else { Value::Incomplete(s, values) })
+                    }
+                    (v, _) => self.loose_field(f, v.map(Cow::Owned), &path, &mut warnings),
+                }
+            })
+            .collect();
+        (values, warnings)
+    }
+
+    /// The values of an object's declared fields, which `get` finds by position and field, and whether every
+    /// required field kept a value whole. `parent` is the path of the object, None for the record itself; a field's
+    /// path is written out only for a warning.
+    fn object_fields<'j>(
         &self,
         fields: &[Field],
-        obj: &Json,
-        prefix: &str,
+        get: &mut dyn FnMut(usize, &Field) -> Option<Cow<'j, Json>>,
+        parent: Option<&FieldPath<'_>>,
         warnings: &mut Vec<String>,
     ) -> (Vec<Option<Value>>, bool) {
         let mut whole = true;
         let values = fields
             .iter()
-            .map(|f| {
-                let path = if prefix.is_empty() { f.name.clone() } else { format!("{prefix}.{}", f.name) };
-                let v = self.loose_field(f, obj.get(&f.name), path, warnings);
+            .enumerate()
+            .map(|(i, f)| {
+                let path = FieldPath { parent, name: &f.name };
+                let v = self.loose_field(f, get(i, f), &path, warnings);
                 if !f.ty.optional && matches!(v, None | Some(Value::Incomplete(..))) {
                     whole = false;
                 }
@@ -164,32 +230,51 @@ impl Schema {
         (values, whole)
     }
 
-    fn loose_field(&self, f: &Field, v: Option<&Json>, path: String, warnings: &mut Vec<String>) -> Option<Value> {
+    fn loose_field(
+        &self,
+        f: &Field,
+        v: Option<Cow<'_, Json>>,
+        path: &FieldPath<'_>,
+        warnings: &mut Vec<String>,
+    ) -> Option<Value> {
         let v = match v {
-            None | Some(Json::Null) => {
+            None | Some(Cow::Borrowed(Json::Null) | Cow::Owned(Json::Null)) => {
                 if !f.ty.optional {
-                    warnings.push(path);
+                    warnings.push(path.to_string());
                 }
                 return None;
             }
             Some(v) => v,
         };
         if let Ty::Struct(s) = f.ty.ty {
-            return match v {
-                Json::Object(_) => {
-                    let (fields, whole) = self.object_fields(&self.structs[s].fields, v, &path, warnings);
+            return match &*v {
+                obj @ Json::Object(_) => {
+                    let (fields, whole) = self.object_fields(
+                        &self.structs[s].fields,
+                        &mut |_, f| obj.get(&f.name).map(Cow::Borrowed),
+                        Some(path),
+                        warnings,
+                    );
                     Some(if whole { Value::Struct(s, fields) } else { Value::Incomplete(s, fields) })
                 }
                 _ => {
-                    warnings.push(path);
+                    warnings.push(path.to_string());
                     None
                 }
             };
         }
-        match self.conform(v, &f.ty.ty) {
+        let conformed = match (v, &f.ty.ty) {
+            (Cow::Owned(Json::Str(s)), Ty::Prim(Prim::Str)) => Some(Value::Str(s)),
+            (Cow::Owned(Json::Str(s)), Ty::Custom(i)) if self.custom_types[*i].base == Prim::Str => {
+                let val = Value::Str(s);
+                (self.custom_types[*i].validator)(&val).then_some(val)
+            }
+            (v, ty) => self.conform(&v, ty),
+        };
+        match conformed {
             Some(val) if self.constraints_hold(&val, &f.constraints) => Some(val),
             _ => {
-                warnings.push(path);
+                warnings.push(path.to_string());
                 None
             }
         }

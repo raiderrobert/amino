@@ -2,15 +2,13 @@
 
 export interface RawRecords {
   readonly length: number;
-  reports(): string;
+  issues(): string;
   free(): void;
 }
 
 export interface RawRule {
   readonly result_type: string;
-  filter(recordsJson: string): Uint8Array;
   filter_loaded(records: RawRecords): Uint8Array;
-  outcomes(recordsJson: string): string;
   outcomes_loaded(records: RawRecords): string;
   free(): void;
 }
@@ -25,7 +23,8 @@ export interface RawEvaluator extends RawEngine {
   export(): string;
   compile(text: string): RawRule;
   load(recordsJson: string): RawRecords;
-  validate_record(recordJson: string): string;
+  load_wire(records: Uint8Array): RawRecords;
+  fields(): string;
 }
 
 export type RawEngineArgs = [

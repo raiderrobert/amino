@@ -193,12 +193,26 @@ pub fn is_cidr(s: &str) -> bool {
 
 /// One or more characters that are neither `@` nor White_Space, `@`, the same, `.`, the same (SPEC.md §5.7).
 pub fn is_email(s: &str) -> bool {
-    let ok = |part: &str| !part.is_empty() && !part.chars().any(|c| c == '@' || c.is_whitespace());
-    let Some((local, domain)) = s.split_once('@') else { return false };
-    if !ok(local) || domain.contains('@') {
-        return false;
-    }
-    domain.char_indices().any(|(i, c)| c == '.' && ok(&domain[..i]) && ok(&domain[i + 1..]))
+    let b = s.as_bytes();
+    let at = if s.is_ascii() {
+        let mut at = None;
+        for (i, &c) in b.iter().enumerate() {
+            match c {
+                b'@' if at.is_none() => at = Some(i),
+                b'@' | b'\t'..=b'\r' | b' ' => return false,
+                _ => {}
+            }
+        }
+        at
+    } else {
+        if s.chars().any(char::is_whitespace) || s.bytes().filter(|&c| c == b'@').count() != 1 {
+            return false;
+        }
+        s.bytes().position(|c| c == b'@')
+    };
+    let Some(at) = at else { return false };
+    let domain = &b[at + 1..];
+    at > 0 && domain.len() >= 3 && domain[1..domain.len() - 1].contains(&b'.')
 }
 
 /// 8-4-4-4-12 hexadecimal digits in either case (RFC 9562 §4).
@@ -237,6 +251,48 @@ mod tests {
         assert!(!is_email("a b@c.d"));
         assert!(!is_email("a@.d"));
         assert!(!is_email("not-an-email"));
+        let reference = |s: &str| {
+            let ok = |part: &str| !part.is_empty() && !part.chars().any(|c| c == '@' || c.is_whitespace());
+            let Some((local, domain)) = s.split_once('@') else { return false };
+            ok(local)
+                && !domain.contains('@')
+                && domain.char_indices().any(|(i, c)| c == '.' && ok(&domain[..i]) && ok(&domain[i + 1..]))
+        };
+        for s in [
+            "a@b.c",
+            "a@b.",
+            "a@.b",
+            "a@.b.",
+            "a@b..c",
+            "a@..",
+            "a@...",
+            "a@b. c",
+            "a@b.c d",
+            "a@b\u{2003}.c",
+            "a@é.é",
+            "é@é.é",
+            "a@b@c.d",
+            "@b.c",
+            "a@",
+            "a@b",
+            "a.b@c",
+            " a@b.c",
+            "a@b.c ",
+            "a@.",
+            "a@b.c.",
+            "a@\u{85}.c",
+            "",
+            "a\u{b}@b.c",
+            "a@b\u{c}.c",
+            "a@b.c\r",
+            "a\u{8}@b.c",
+            "a@b\u{1f}.c",
+            "a@b\u{a0}.c",
+            "a\u{2028}@b.c",
+            "a@b\u{e}.c",
+        ] {
+            assert_eq!(is_email(s), reference(s), "{s:?}");
+        }
         assert!(is_uuid("123e4567-E89B-12d3-a456-426614174000"));
         assert!(!is_uuid("123e4567e89b12d3a456426614174000"));
     }

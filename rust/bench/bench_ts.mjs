@@ -1,7 +1,8 @@
 /**
  * Measures the npm package on the corpus inputs: validate-as-you-type (every prefix of every corpus expression, as a
  * user typing it), whole-expression validation, the length and depth limit cases, engine construction, and
- * evaluation of the eval corpus cases the implementation can compile. Measures the public API of each entry point
+ * evaluation of the eval corpus cases that every implementation measured in the run can compile, each evaluation
+ * timed after a warm-up of its own. Measures the public API of each entry point
  * (the default `full` build, `browser`, and `validator`, which only validates), and the thin layer over the `full`
  * build for records loaded once.
  *
@@ -106,6 +107,14 @@ function compiles(impl, doc, c) {
   }
 }
 
+const evaluating = Object.values(impls).filter((impl) => impl.compile);
+const shared = evalDocs.map((doc) => doc.cases.filter((c) => evaluating.every((impl) => compiles(impl, doc, c))));
+
+function warmed(fn, minMs) {
+  for (let w = 0; w < 50; w++) fn();
+  return timeLoop(fn, minMs);
+}
+
 const path = join(here, "results", "ts.json");
 const results = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : { implementations: {} };
 results.node = process.version;
@@ -149,14 +158,14 @@ for (const [name, impl] of Object.entries(impls)) {
   }
   let evalPairs = 0;
   const rules = [];
-  for (const doc of evalDocs) {
+  evalDocs.forEach((doc, i) => {
     const e = impl.engine(doc.schema);
-    for (const c of doc.cases.filter((c) => compiles(impl, doc, c))) {
+    for (const c of shared[i]) {
       rules.push([impl.compile(e, c.expression), doc.records]);
       evalPairs += doc.records.length;
     }
-  }
-  const evalMs = timeLoop(() => {
+  });
+  const evalMs = warmed(() => {
     for (const [rule, records] of rules) impl.filter(rule, records);
   });
   const big = Array.from({ length: 100 }, () => evalDocs[0].records).flat();
@@ -166,13 +175,15 @@ for (const [name, impl] of Object.entries(impls)) {
     const bigEngine = impl.engine(evalDocs[0].schema);
     const loadedRule = impl.compile(bigEngine, "score > 40 and active = true or name contains 'ob'");
     const loaded = bigEngine.load(big);
-    extra.eval1200LoadedMs = timeLoop(() => loadedRule.filter(loaded));
-    extra.load1200Ms = timeLoop(() => bigEngine.load(big).free());
+    extra.eval1200LoadedMs = warmed(() => loadedRule.filter(loaded));
+    extra.load1200Ms = warmed(() => bigEngine.load(big).free());
   }
   results.implementations[name] = {
     ...summary,
+    evalCorpusExpressions: rules.length,
+    evalCorpusPairs: evalPairs,
     evalCorpusUsPerRecordExpression: (evalMs * 1000) / evalPairs,
-    eval1200RecordsMs: timeLoop(() => impl.filter(bigRule, big)),
+    eval1200RecordsMs: warmed(() => impl.filter(bigRule, big)),
     ...extra,
   };
 }

@@ -4,7 +4,7 @@ import { CoreEvaluator, type CoreOutcome, type CoreRecords, CoreValidator, type 
 import { AminoError, describeThrown, ILL_FORMED, toError, wellFormed } from "./errors.js";
 import { build, type Func, type Options, type ResolvedOperator } from "./registration.js";
 import type { EvaluatorRuntime, ValidatorRuntime } from "./raw.js";
-import { type Read, serializeRecords } from "./json.js";
+import type { Read } from "./wire.js";
 import { Schema, setCustomBases } from "./schema.js";
 
 /** One expression in a rule set for the in-process target. */
@@ -298,6 +298,17 @@ function functionOutcome(rule: FunctionRule, record: Record<string, unknown>, fu
   return { kind: "error", code: "evaluation", message: `rule "${rule.id}" returned a ${typeof value}` };
 }
 
+/** A rule's value for one record, as `CompiledRules.match` combines them. */
+interface RuleValue {
+  id: string;
+  value: unknown;
+  meta: Record<string, unknown>;
+}
+
+const NO_META: Record<string, unknown> = Object.freeze({});
+
+const isTrue = (r: { value: unknown }): boolean => r.value === true;
+
 function warning(path: string): string {
   return `Field '${path}' is missing or does not conform to the schema, so it is treated as missing`;
 }
@@ -344,24 +355,23 @@ export class CompiledRules {
    */
   private load(decisions: readonly Record<string, unknown>[]): Loaded {
     if (this.released) throw new AminoError("config", "the rule set was freed");
-    const schema = engineSchemas.get(this.core)?.();
-    this.declared ??= schema === undefined ? undefined : new Set(schema.fields.map((f) => f.name));
-    const declared = this.declared;
     const functionRules = this.rules.some((r) => !("rule" in r));
     const read: Read = functionRules ? { fields: [], ids: [] } : { ids: [] };
-    const records = this.core.load(serializeRecords(decisions, declared, read));
+    const records = this.core.load(decisions, read);
     const missing: string[][] = [];
-    for (const r of records.reports()) {
-      if (!r.ok) {
-        records.free();
-        throw new AminoError("record_validation", r.message, r.paths[0]);
-      }
-      missing.push(r.warnings);
-    }
+    for (let i = 0; i < decisions.length; i++) missing.push([]);
     try {
-      const views = functionRules
-        ? decisions.map((d, i) => view(d, read.ids[i], read.fields?.[i] ?? {}, declared, missing[i] ?? [], schema))
-        : undefined;
+      for (const [i, r] of records.issues()) {
+        if (!r.ok) throw new AminoError("record_validation", r.message, r.paths[0]);
+        missing[i] = r.warnings;
+      }
+      let views: Record<string, unknown>[] | undefined;
+      if (functionRules) {
+        const schema = engineSchemas.get(this.core)?.();
+        this.declared ??= schema === undefined ? undefined : new Set(schema.fields.map((f) => f.name));
+        const declared = this.declared;
+        views = decisions.map((d, i) => view(d, read.ids[i], read.fields?.[i] ?? {}, declared, missing[i] ?? [], schema));
+      }
       return { records, missing, ids: read.ids, views };
     } catch (e) {
       records.free();
@@ -378,18 +388,33 @@ export class CompiledRules {
     const loaded = this.load(decisions);
     const { records, missing } = loaded;
     try {
+      if ((this.cfg.mode ?? "all") === "all" && loaded.views === undefined) {
+        const flags = this.rules.map((r) => (r as CompiledExpression).rule.filter(records));
+        const out: MatchResult[] = [];
+        for (let i = 0; i < decisions.length; i++) {
+          const result = this.result(loaded.ids[i], missing[i] ?? []);
+          for (let k = 0; k < flags.length; k++) {
+            if (flags[k]?.[i] === true) result.matched.push((this.rules[k] as CompiledRule).id);
+          }
+          out.push(result);
+        }
+        return out;
+      }
       const score = (this.cfg.mode ?? "all") === "score";
       const values: unknown[][] =
         score || loaded.views !== undefined
           ? this.outcomesOf(loaded).map((os) => os.map((o) => (o.kind === "value" ? o.value : null)))
           : this.rules.map((r) => (r as CompiledExpression).rule.filter(records));
-      return decisions.map((_, i) =>
-        this.match(
-          loaded.ids[i],
-          this.rules.map((r, k) => ({ id: r.id, value: values[k]?.[i], meta: r.meta ?? {} })),
-          missing[i] ?? [],
-        ),
-      );
+      const out: MatchResult[] = [];
+      for (let i = 0; i < decisions.length; i++) {
+        const results: RuleValue[] = [];
+        for (let k = 0; k < this.rules.length; k++) {
+          const r = this.rules[k] as CompiledRule;
+          results.push({ id: r.id, value: values[k]?.[i], meta: r.meta ?? NO_META });
+        }
+        out.push(this.match(loaded.ids[i], results, missing[i] ?? []));
+      }
+      return out;
     } finally {
       records.free();
     }
@@ -416,25 +441,28 @@ export class CompiledRules {
     for (const r of this.rules) if ("rule" in r) r.rule.free();
   }
 
-  private match(
-    id: unknown,
-    results: { id: string; value: unknown; meta: Record<string, unknown> }[],
-    paths: string[],
-  ): MatchResult {
-    const warnings = paths.map(warning);
-    const out: MatchResult = {
+  /** A result that matches no rule, with a warning for each path loose mode made missing. */
+  private result(id: unknown, paths: string[]): MatchResult {
+    const warnings = paths.length === 0 ? [] : paths.map(warning);
+    return {
       id,
       matched: [],
       excluded: [],
       score: null,
       warnings,
-      diagnostics: paths.map((field, i) => ({ code: "record_validation", field, message: warnings[i] as string })),
+      diagnostics:
+        paths.length === 0
+          ? []
+          : paths.map((field, i) => ({ code: "record_validation", field, message: warnings[i] as string })),
     };
+  }
+
+  private match(id: unknown, results: RuleValue[], paths: string[]): MatchResult {
+    const out = this.result(id, paths);
     const mode = this.cfg.mode ?? "all";
-    const isTrue = (r: { value: unknown }): boolean => r.value === true;
     switch (mode) {
       case "all":
-        out.matched = results.filter(isTrue).map((r) => r.id);
+        for (const r of results) if (r.value === true) out.matched.push(r.id);
         break;
       case "first": {
         const matched = results.filter(isTrue);

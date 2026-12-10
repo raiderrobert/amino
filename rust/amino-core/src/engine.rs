@@ -13,6 +13,8 @@ use crate::types::{CustomType, PatternMatcher, Prim, Ty, Validator, builtin_cust
 use crate::eval::{Ctx, FunctionImpl, Ir, OperatorImpl, Outcome, is_bool, lower};
 #[cfg(feature = "eval")]
 use crate::record::{Json, Record};
+#[cfg(feature = "eval")]
+use crate::value::Value;
 
 /// The version of SPEC.md this implementation follows (SPEC.md §3.5).
 pub const LANGUAGE_VERSION: &str = "0.2";
@@ -367,7 +369,12 @@ impl Engine {
         if !matches!(record, Json::Object(_)) {
             return (Err(Error::new(Code::RecordValidation, "a record must be an object")), Vec::new());
         }
-        let (fields, paths) = self.0.schema.validate_fields(record);
+        self.bind(self.0.schema.validate_fields(record))
+    }
+
+    /// A record from its validated fields and the paths that did not conform, in the engine's mode.
+    #[cfg(feature = "eval")]
+    fn bind(&self, (fields, paths): (Vec<Option<Value>>, Vec<String>)) -> (Result<Record>, Vec<String>) {
         if self.0.mode == Mode::Strict && !paths.is_empty() {
             let message = format!("record does not conform: {}", paths.join(", "));
             return (Err(Error::new(Code::RecordValidation, message)), paths);
@@ -378,27 +385,35 @@ impl Engine {
     /// Validates records once, for evaluation by many expressions of this engine.
     #[cfg(feature = "eval")]
     pub fn load(&self, records: &[Json]) -> Loaded {
-        let mut out = Loaded {
-            engine: self.0.id,
-            records: Vec::with_capacity(records.len()),
-            reports: Vec::with_capacity(records.len()),
-            rejected_paths: Vec::with_capacity(records.len()),
-        };
+        let mut out = Loaded::new(self.0.id, records.len());
         for r in records {
-            match self.validate_with_paths(r) {
-                (Ok(rec), warnings) => {
-                    out.records.push(Some(rec));
-                    out.reports.push(Ok(warnings));
-                    out.rejected_paths.push(Vec::new());
-                }
-                (Err(e), paths) => {
-                    out.records.push(None);
-                    out.reports.push(Err(e));
-                    out.rejected_paths.push(paths);
-                }
-            }
+            out.push(self.validate_with_paths(r));
         }
         out
+    }
+
+    /// Like [`Engine::load`], for records in the binary form [`crate::wire`] describes: a `u32` count of records,
+    /// each a value or the declared fields of an object by position in this engine's schema. Reports `config` for
+    /// input that is not in that form.
+    #[cfg(feature = "eval")]
+    pub fn load_wire(&self, data: &[u8]) -> Result<Loaded> {
+        let malformed = |m: String| Error::new(Code::Config, m);
+        let mut reader = crate::wire::Reader::new(data);
+        let n = reader.u32().map_err(malformed)? as usize;
+        let layout = self.0.schema.layout();
+        let mut out = Loaded::new(self.0.id, n.min(data.len()));
+        let mut slots = crate::wire::Slots::default();
+        for _ in 0..n {
+            let validated = match reader.record(&layout, &mut slots).map_err(malformed)? {
+                Some(record) => self.validate_with_paths(&record),
+                None => self.bind(self.0.schema.validate_slots(&mut slots)),
+            };
+            out.push(validated);
+        }
+        if !reader.rest().is_empty() {
+            return Err(malformed("malformed value".to_owned()));
+        }
+        Ok(out)
     }
 
     #[cfg(feature = "eval")]
@@ -423,6 +438,30 @@ pub struct Loaded {
 
 #[cfg(feature = "eval")]
 impl Loaded {
+    fn new(engine: u64, capacity: usize) -> Loaded {
+        Loaded {
+            engine,
+            records: Vec::with_capacity(capacity),
+            reports: Vec::with_capacity(capacity),
+            rejected_paths: Vec::with_capacity(capacity),
+        }
+    }
+
+    fn push(&mut self, validated: (Result<Record>, Vec<String>)) {
+        match validated {
+            (Ok(rec), warnings) => {
+                self.records.push(Some(rec));
+                self.reports.push(Ok(warnings));
+                self.rejected_paths.push(Vec::new());
+            }
+            (Err(e), paths) => {
+                self.records.push(None);
+                self.reports.push(Err(e));
+                self.rejected_paths.push(paths);
+            }
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.records.len()
     }

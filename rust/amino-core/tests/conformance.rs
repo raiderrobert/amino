@@ -373,3 +373,135 @@ fn conformance_corpus() {
 
     assert_eq!(unexpected, 0, "conformance failures:\n{report}");
 }
+
+/// Writes a value in the binary form `amino_core::wire` reads.
+fn wire_value(j: &Json, out: &mut Vec<u8>) {
+    let bytes = |b: &[u8], out: &mut Vec<u8>| {
+        out.extend_from_slice(&(b.len() as u32).to_le_bytes());
+        out.extend_from_slice(b);
+    };
+    match j {
+        Json::Null => out.push(0),
+        Json::Bool(b) => out.push(1 + u8::from(*b)),
+        Json::Number(n) => match n.exact {
+            Some(i) => {
+                out.push(3);
+                out.extend_from_slice(&i.to_le_bytes());
+            }
+            None => {
+                out.push(4);
+                out.extend_from_slice(&n.float.to_bits().to_le_bytes());
+            }
+        },
+        Json::Str(s) => {
+            out.push(5);
+            bytes(s.as_bytes(), out);
+        }
+        Json::NotScalar => {
+            out.push(5);
+            bytes(&[0xff], out);
+        }
+        Json::Opaque => out.push(8),
+        Json::Array(items) => {
+            out.push(6);
+            out.extend_from_slice(&(items.len() as u32).to_le_bytes());
+            for it in items {
+                wire_value(it, out);
+            }
+        }
+        Json::Object(entries) => {
+            out.push(7);
+            out.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+            for (k, v) in entries {
+                bytes(k.as_bytes(), out);
+                wire_value(v, out);
+            }
+        }
+    }
+}
+
+/// Writes records as the npm package does: an object as its top-level fields by position, anything else as a value.
+fn wire_records(engine: &Engine, records: &[Json]) -> Vec<u8> {
+    let names: Vec<&str> = engine.schema().fields.iter().map(|f| f.name.as_str()).collect();
+    let mut out = (records.len() as u32).to_le_bytes().to_vec();
+    for r in records {
+        match r {
+            Json::Object(entries) => {
+                let declared: Vec<(usize, &Json)> =
+                    entries.iter().filter_map(|(k, v)| names.iter().position(|n| n == k).map(|i| (i, v))).collect();
+                out.push(10);
+                out.extend_from_slice(&(declared.len() as u32).to_le_bytes());
+                for (i, v) in declared {
+                    out.extend_from_slice(&(i as u32).to_le_bytes());
+                    wire_value(v, &mut out);
+                }
+            }
+            other => wire_value(other, &mut out),
+        }
+    }
+    out
+}
+
+/// Asserts that records loaded from the binary form validate and evaluate as the same records loaded as JSON values.
+fn assert_wire_alike(engine: &Engine, records: &[Json], expressions: &[&str], what: &str) {
+    let loaded = engine.load(records);
+    let wired = engine.load_wire(&wire_records(engine, records)).expect("well-formed binary records");
+    assert_eq!(wired.reports(), loaded.reports(), "{what}: reports");
+    assert_eq!(wired.rejected_paths(), loaded.rejected_paths(), "{what}: rejected paths");
+    for text in expressions {
+        if let Ok(rule) = engine.compile(text) {
+            assert_eq!(
+                format!("{:?}", rule.outcomes_loaded(&wired).unwrap()),
+                format!("{:?}", rule.outcomes_loaded(&loaded).unwrap()),
+                "{what}: {text}"
+            );
+        }
+    }
+}
+
+/// Records written in the binary form the npm package sends validate and evaluate exactly as the same records read
+/// as JSON, in both modes, for every eval file and for objects the corpus records do not have.
+#[test]
+fn binary_records_validate_alike() {
+    let mut checked = 0;
+    for p in files("eval") {
+        let doc = load(&p);
+        let (recs, _) = records(&doc);
+        let expressions: Vec<&str> =
+            doc["cases"].as_array().unwrap().iter().map(|c| c["expression"].as_str().unwrap()).collect();
+        for mode in [amino_core::Mode::Loose, amino_core::Mode::Strict] {
+            let engine = builder(&doc).and_then(|b| b.mode(mode).build()).expect("eval file schema loads");
+            assert_wire_alike(&engine, &recs, &expressions, &format!("{} {mode:?}", rel(&p)));
+            checked += recs.len();
+        }
+    }
+    assert!(checked > 100, "only {checked} records checked");
+    let schema =
+        "struct Meta { tier: Int, tags: List[Str]? }\nstruct Box { meta: Meta }\nmeta: Meta?\nbox: Box\nname: Str";
+    let odd = Json::parse(
+        r#"[
+            {"meta": {"tier": 1, "tier": 2, "x": [1, {"y": null}]}, "box": {"meta": {"tier": 3}}, "name": "a"},
+            {"meta": "oops", "box": {"meta": "oops"}, "name": 5},
+            {"meta": null, "box": null},
+            {"meta": {}, "box": {}},
+            {"meta": {"tier": 1.5, "tags": ["a", 2]}, "box": {"meta": {"tier": 1, "tags": null}}},
+            {"meta": [], "box": [], "name": "b", "name": "c"},
+            {"meta": {"tier": 9007199254740993, "tags": []}, "box": {"meta": {"tier": -0.0}}},
+            [1, 2],
+            "record",
+            null
+        ]"#,
+    )
+    .unwrap();
+    let Json::Array(mut odd) = odd else { panic!("records") };
+    odd.push(Json::Object(vec![
+        ("meta".into(), Json::Object(vec![("tier".into(), Json::Opaque), ("tags".into(), Json::NotScalar)])),
+        ("box".into(), Json::Object(vec![("meta".into(), Json::Object(vec![("tier".into(), Json::int(4))]))])),
+        ("name".into(), Json::NotScalar),
+    ]));
+    let expressions = ["meta.tier = 2", "meta is missing", "box.meta.tier > 2", "name = 'c'", "meta.tags is missing"];
+    for mode in [amino_core::Mode::Loose, amino_core::Mode::Strict] {
+        let engine = Engine::builder(schema).mode(mode).build().unwrap();
+        assert_wire_alike(&engine, &odd, &expressions, &format!("odd records {mode:?}"));
+    }
+}
