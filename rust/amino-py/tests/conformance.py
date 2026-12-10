@@ -2,8 +2,8 @@
 
 Prints the pass count per file and writes each case's result as JSON lines to the path in argv[1], in the
 format amino-core's conformance test writes. Custom operators are registered without an implementation, and
-functions and custom types with the corpus test functions and validators, as amino-core's test does. A case with only a UTF-8 form of its text
-does not apply.
+functions and custom types with the corpus test functions and validators, as amino-core's test does. A case with
+only a UTF-8 form of its text does not apply.
 
 Usage: python tests/conformance.py [results.jsonl]
 """
