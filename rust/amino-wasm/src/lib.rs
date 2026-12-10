@@ -578,20 +578,30 @@ impl Engine {
         Ok(format!("{ty}\t[{}]", nodes.iter().map(json_tree_node).collect::<Vec<_>>().join(",")))
     }
 
-    /// Validates one record given as JSON text (SPEC.md §8.5). Returns `{"warnings":[paths]}`, or
-    /// `{"code":"record_validation","message":…,"paths":[…]}` for a record strict mode rejects.
-    #[cfg(feature = "eval")]
-    pub fn validate_record(&self, record_json: &str) -> Result<String, JsValue> {
-        let record = amino_core::record::Json::parse(record_json).map_err(|e| config(&e))?;
-        let loaded = self.inner.load(&[record]);
-        Ok(report_json(&loaded.reports()[0], &loaded.rejected_paths()[0]))
-    }
-
     /// Validates a JSON array of records once, for evaluation by many rules of this engine. Throws an encoded
     /// error string.
     #[cfg(feature = "eval")]
     pub fn load(&self, records_json: &str) -> Result<Records, JsValue> {
         Ok(Records { inner: self.inner.load(&parse_records(records_json)?) })
+    }
+
+    /// Like `load`, for records in the binary form `amino_core::wire` describes. Throws an encoded error string.
+    #[cfg(feature = "eval")]
+    pub fn load_wire(&self, records: &[u8]) -> Result<Records, JsValue> {
+        self.inner.load_wire(records).map(|inner| Records { inner }).map_err(|e| throw(&e, ""))
+    }
+
+    /// The names of the schema's top-level fields in the order `load_wire` numbers them, one per line.
+    #[cfg(feature = "eval")]
+    pub fn fields(&self) -> String {
+        let mut out = String::new();
+        for f in &self.inner.schema().fields {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&f.name);
+        }
+        out
     }
 
     /// Compiles an expression for evaluation. Throws an encoded error string.
@@ -616,25 +626,15 @@ impl Rule {
         self.inner.type_name().to_owned()
     }
 
-    /// Validates each record of a JSON array and returns 1 where the expression matches, 0 elsewhere. Throws
-    /// `type_mismatch` for an expression whose type is not `Bool`.
-    pub fn filter(&self, records_json: &str) -> Result<Vec<u8>, JsValue> {
-        let flags = self.inner.filter(&parse_records(records_json)?).map_err(|e| throw(&e, ""))?;
-        Ok(flags.into_iter().map(u8::from).collect())
-    }
-
-    /// Like `filter`, for records this rule's engine validated with `Engine.load`.
+    /// Returns 1 for each record this rule's engine validated with `Engine.load` that the expression matches, 0
+    /// for the others. Throws `type_mismatch` for an expression whose type is not `Bool`.
     pub fn filter_loaded(&self, records: &Records) -> Result<Vec<u8>, JsValue> {
         let flags = self.inner.filter_loaded(&records.inner).map_err(|e| throw(&e, ""))?;
         Ok(flags.into_iter().map(u8::from).collect())
     }
 
-    /// Each record's outcome (SPEC.md §9.7), for an expression of any type, as a JSON array.
-    pub fn outcomes(&self, records_json: &str) -> Result<String, JsValue> {
-        Ok(outcomes_json(&self.inner.outcomes(&parse_records(records_json)?)))
-    }
-
-    /// Like `outcomes`, for records this rule's engine validated with `Engine.load`.
+    /// The outcome (SPEC.md §9.7) of an expression of any type for each record this rule's engine validated with
+    /// `Engine.load`, as a JSON array.
     pub fn outcomes_loaded(&self, records: &Records) -> Result<String, JsValue> {
         Ok(outcomes_json(&self.inner.outcomes_loaded(&records.inner).map_err(|e| throw(&e, ""))?))
     }
@@ -655,11 +655,20 @@ impl Records {
         self.inner.len()
     }
 
-    /// What validation reported for each record, as a JSON array of the objects `Engine.validate_record` returns.
-    pub fn reports(&self) -> String {
-        let items: Vec<String> =
-            self.inner.reports().iter().zip(self.inner.rejected_paths()).map(|(r, p)| report_json(r, p)).collect();
-        format!("[{}]", items.join(","))
+    /// What validation reported for the records it did not accept whole (SPEC.md §8.5), as a JSON array of
+    /// `[index, report]` pairs, each report `{"warnings":[paths]}` or, for a record strict mode rejected,
+    /// `{"code":"record_validation","message":…,"paths":[…]}`; the empty string when every record conformed.
+    pub fn issues(&self) -> String {
+        let items: Vec<String> = self
+            .inner
+            .reports()
+            .iter()
+            .zip(self.inner.rejected_paths())
+            .enumerate()
+            .filter(|(_, (r, _))| r.as_ref().map_or(true, |w| !w.is_empty()))
+            .map(|(i, (r, p))| format!("[{i},{}]", report_json(r, p)))
+            .collect();
+        if items.is_empty() { String::new() } else { format!("[{}]", items.join(",")) }
     }
 }
 

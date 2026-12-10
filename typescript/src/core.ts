@@ -4,8 +4,9 @@
  */
 import { AminoError, decode, ILL_FORMED, toError, type Validation, wellFormed } from "./errors.js";
 import type { Callable } from "./host.js";
-import { parseCore, serialize } from "./json.js";
+import { parseCore } from "./json.js";
 import type { RawEngine, RawEvaluator, RawRecords, RawRule } from "./raw.js";
+import { encodeRecords, type Read } from "./wire.js";
 
 /** A value an expression evaluates to. An `Int` outside JavaScript's safe integer range is a `bigint`. */
 export type Value = boolean | number | bigint | string;
@@ -30,10 +31,6 @@ export type RecordReport =
 
 /** Records: JavaScript values, JSON text of an array (its numbers read exactly as written), or `load`'s result. */
 export type RecordsInput = readonly unknown[] | string | CoreRecords;
-
-function asJson(records: readonly unknown[] | string): string {
-  return typeof records === "string" ? records : serialize(records);
-}
 
 function report(raw: { warnings?: string[]; message?: string; paths?: string[] }): RecordReport {
   return raw.warnings !== undefined
@@ -107,7 +104,17 @@ export class CoreRecords {
 
   /** What validation reported for each record. */
   reports(): RecordReport[] {
-    return (JSON.parse(this.raw.reports()) as Parameters<typeof report>[0][]).map(report);
+    const out: RecordReport[] = [];
+    for (let i = 0; i < this.length; i++) out.push({ ok: true, warnings: [] });
+    for (const [i, r] of this.issues()) out[i] = r;
+    return out;
+  }
+
+  /** What validation reported for the records it did not accept whole: a report for each, by index. */
+  issues(): [number, RecordReport][] {
+    const text = this.raw.issues();
+    if (text === "") return [];
+    return (JSON.parse(text) as [number, Parameters<typeof report>[0]][]).map(([i, r]) => [i, report(r)]);
   }
 
   free(): void {
@@ -118,6 +125,8 @@ export class CoreRecords {
 }
 
 export class CoreEvaluator extends CoreValidator<RawEvaluator> {
+  private positions: ReadonlyMap<string, number> | undefined;
+
   /** The engine's schema as schema text (SPEC.md §5.10). */
   export(): string {
     return this.raw.export();
@@ -125,20 +134,34 @@ export class CoreEvaluator extends CoreValidator<RawEvaluator> {
 
   /** Validates one record in the engine's mode (SPEC.md §8.5). */
   validateRecord(record: unknown): RecordReport {
+    const loaded = this.load([record]);
     try {
-      return report(JSON.parse(this.raw.validate_record(serialize([record]).slice(1, -1))));
+      return loaded.reports()[0] as RecordReport;
+    } finally {
+      loaded.free();
+    }
+  }
+
+  /**
+   * Validates records once, for evaluation by many rules with `CoreRule.filter` and `CoreRule.outcomes`. With `read`,
+   * also returns each record's `id` and, when asked, the values validated, as `encodeRecords` reads them.
+   */
+  load(records: readonly unknown[] | string, read?: Read): CoreRecords {
+    try {
+      if (typeof records === "string") return new CoreRecords(this.raw.load(records));
+      return new CoreRecords(this.raw.load_wire(encodeRecords(records, this.fieldPositions(), read)));
     } catch (e) {
       throw toError(e);
     }
   }
 
-  /** Validates records once, for evaluation by many rules with `CoreRule.filter` and `CoreRule.outcomes`. */
-  load(records: readonly unknown[] | string): CoreRecords {
-    try {
-      return new CoreRecords(this.raw.load(asJson(records)));
-    } catch (e) {
-      throw toError(e);
+  /** The position of each of the schema's top-level fields, as `encodeRecords` numbers them. */
+  private fieldPositions(): ReadonlyMap<string, number> {
+    if (this.positions === undefined) {
+      const names = this.raw.fields();
+      this.positions = new Map(names === "" ? [] : names.split("\n").map((n, i) => [n, i]));
     }
+    return this.positions;
   }
 
   /** Compiles an expression for evaluation. Throws AminoError. */
@@ -191,24 +214,38 @@ export class CoreRule {
    * `type_mismatch` for an expression whose type is not `Bool`, and `config` for records another engine loaded.
    */
   filter(records: RecordsInput): boolean[] {
+    if (!(records instanceof CoreRecords)) return this.once(records, (loaded) => this.filter(loaded));
     let flags: Uint8Array;
     try {
-      flags = records instanceof CoreRecords ? this.raw.filter_loaded(records.raw) : this.raw.filter(asJson(records));
+      flags = this.raw.filter_loaded(records.raw);
     } catch (e) {
       throw toError(e);
     }
-    return Array.from(flags, (f) => f === 1);
+    const out: boolean[] = [];
+    for (let i = 0; i < flags.length; i++) out.push(flags[i] === 1);
+    return out;
   }
 
   /** Each record's outcome, for an expression of any type (SPEC.md §9.7). */
   outcomes(records: RecordsInput): CoreOutcome[] {
+    if (!(records instanceof CoreRecords)) return this.once(records, (loaded) => this.outcomes(loaded));
     let text: string;
     try {
-      text = records instanceof CoreRecords ? this.raw.outcomes_loaded(records.raw) : this.raw.outcomes(asJson(records));
+      text = this.raw.outcomes_loaded(records.raw);
     } catch (e) {
       throw toError(e);
     }
     return (parseCore(text) as Parameters<typeof outcome>[0][]).map(outcome);
+  }
+
+  private once<T>(records: readonly unknown[] | string, f: (loaded: CoreRecords) => T): T {
+    void this.raw;
+    const loaded = this.engine.load(records);
+    try {
+      return f(loaded);
+    } finally {
+      loaded.free();
+    }
   }
 
   free(): void {
