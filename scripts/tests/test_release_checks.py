@@ -68,6 +68,7 @@ def documented_ruleset(ruleset_id: int = 1) -> dict:
         source=REPO,
         conditions={"ref_name": {"include": ["refs/tags/v*", "refs/tags/go/v*"], "exclude": []}},
         rules=[{"type": t} for t in ("creation", "update", "deletion", "non_fast_forward")],
+        current_user_can_bypass="never",
     )
     return ruleset
 
@@ -199,10 +200,23 @@ class ProtectionTests(unittest.TestCase):
         responses = documented_responses()
         ruleset = responses[f"/repos/{REPO}/rulesets/1"]
         assert isinstance(ruleset, dict)
-        ruleset["current_user_can_bypass"] = "never"
-        self.assertEqual(problems(responses), [])
-        ruleset["current_user_can_bypass"] = "always"
-        self.assertIn("lets the workflow's own identity bypass it", problems(responses)[0])
+        for status in ("always", "pull_requests_only", "exempt"):
+            ruleset["current_user_can_bypass"] = status
+            self.assertIn("lets the workflow's own identity bypass it", problems(responses)[0])
+
+    def test_a_ruleset_that_hides_both_its_bypass_list_and_the_workflows_status_falls_short(self) -> None:
+        responses = documented_responses()
+        ruleset = responses[f"/repos/{REPO}/rulesets/1"]
+        assert isinstance(ruleset, dict)
+        expected = "hides its bypass list and does not report whether the workflow's own identity can bypass it"
+        for hidden in ({"current_user_can_bypass": None}, {}):
+            ruleset.pop("current_user_can_bypass", None)
+            ruleset.pop("bypass_actors", None)
+            ruleset.update(hidden)
+            found = problems(responses)
+            self.assertEqual(len(found), 2)
+            self.assertTrue(all(expected in p for p in found), found)
+        self.assertNotIn("current_user_can_bypass", recorded("uv-ruleset-14390475.json"))
 
     def test_every_page_of_rulesets_is_read(self) -> None:
         responses = documented_responses()

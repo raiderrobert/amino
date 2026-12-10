@@ -7,8 +7,9 @@ commit. This checks the settings docs/releasing.md gives, exactly:
 - For each release namespace, `refs/tags/v*` and `refs/tags/go/v*`, an active tag ruleset includes it by that
   pattern, or includes all tags, excludes nothing, and has the rules Restrict creations, Restrict updates, Restrict
   deletions, and Block force pushes. When the API shows the ruleset's bypass list, which it does only to people who
-  can edit the ruleset, it must be the Repository admin role alone, always allowed; when it does not, the caller
-  must be unable to bypass the ruleset, and the owner checks the list by hand.
+  can edit the ruleset, it must be the Repository admin role alone, always allowed. When it does not, the API must
+  report that the caller can never bypass the ruleset, and the owner checks the list by hand; a ruleset that shows
+  neither is a problem.
 - The `pypi` and `npm` environments each require exactly one reviewer, the release authority, do not let
   administrators bypass that, and deploy from exactly one source: tags matching `v*`.
 
@@ -99,7 +100,9 @@ def ruleset_shortfalls(ruleset: dict, namespace: str) -> list[str] | None:
         listed = [{k: a.get(k) for k in REPOSITORY_ADMIN} for a in actors]
         if listed != [REPOSITORY_ADMIN]:
             out.append("lets someone other than the Repository admin role, always allowed, bypass it")
-    elif ruleset.get("current_user_can_bypass") not in (None, "never"):
+    elif ruleset.get("current_user_can_bypass") is None:
+        out.append("hides its bypass list and does not report whether the workflow's own identity can bypass it")
+    elif ruleset.get("current_user_can_bypass") != "never":
         out.append("lets the workflow's own identity bypass it")
     return out
 

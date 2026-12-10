@@ -78,7 +78,7 @@ Only the owner of the repository and of the registry accounts can do these. Do a
      - Restrict deletions
      - Block force pushes
 
-   Only administrators can then create, move, or delete a release tag. The workflow checks that an active tag ruleset includes `v*` and `go/v*`, or all tags, excludes nothing, and has all four rules. GitHub shows the bypass list only to people who can edit the ruleset, so the workflow checks only that its own identity cannot bypass the ruleset; check the bypass list yourself after any change.
+   Only administrators can then create, move, or delete a release tag. The workflow checks that an active tag ruleset includes `v*` and `go/v*`, or all tags, excludes nothing, and has all four rules. GitHub shows the bypass list only to people who can edit the ruleset, so the workflow requires GitHub to report that its own identity can never bypass the ruleset, and refuses to publish when GitHub reports neither the list nor that. Check the bypass list yourself after any change.
 2. **Environments.** In Settings, open Environments and create `pypi` and `npm`, each with:
    - Required reviewers: `raiderrobert`. Leave "Prevent self-review" off while you are the only maintainer, since you approve your own releases.
    - Allow administrators to bypass configured protection rules: off
