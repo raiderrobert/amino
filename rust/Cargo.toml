@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["amino-core", "amino-wasm", "amino-py"]
+members = ["amino-core", "amino-wasm", "amino-py", "amino-ffi"]
 default-members = ["amino-core"]
 
 [workspace.package]
@@ -19,4 +19,9 @@ opt-level = 3
 debug = false
 inherits = "release"
 opt-level = "z"
+panic = "abort"
+
+[profile.ffi]
+debug = false
+inherits = "release"
 panic = "abort"

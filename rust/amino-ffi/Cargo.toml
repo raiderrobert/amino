@@ -1,0 +1,18 @@
+[package]
+name = "amino-ffi"
+description = "A C ABI over amino-core, for hosts that run it as a WebAssembly module, such as the Go package"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+amino-core = { path = "../amino-core", default-features = false, features = ["regex"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+talc = "5.2.0"
