@@ -78,6 +78,7 @@ An unknown preset name, and an unknown token in a preset list, raise `ConfigErro
 - A list literal's `type_name` is its static type, such as `List[Str|Str]` for `['a', 'b']`, not `List`.
 - `fn` on `BinaryOp` and `UnaryOp` is the implementation of the custom operator the type check selected, and `None` for a built-in operator, which had a Python lambda before.
 - `PresenceTest` is a new node type. A target that walks the tree should handle it or raise `UnsupportedExpressionError`.
+- `Expression.schema.get_field()` follows a dotted path one field at a time instead of looking it up in an index of every path. The first `Engine.parse()` built that index, which took time exponential in the depth of a schema whose structs share nested structs: about three minutes for 24 levels. Lookups and `parse()` now take time linear in the schema, and find the same fields.
 
 ### SQL targets
 

@@ -1,5 +1,6 @@
 import json
 import pathlib
+import time
 
 import amino
 from amino.schema.ast import SchemaType
@@ -28,6 +29,48 @@ def test_deep_dot_notation():
     src = "struct I { x: Int }\nstruct O { inner: I }\nouter: O"
     f = _reg(src).get_field("outer.inner.x")
     assert f is not None and f.schema_type == SchemaType.INT
+
+
+def test_lookup_follows_a_path_and_stops_at_a_struct_entered_twice():
+    reg = _reg("struct A { b: B? }\nstruct B { a: A?, n: Int }\nr: A")
+    assert reg.get_field("r.b").type_name == "B"
+    assert reg.get_field("r.b.a").type_name == "A"
+    assert reg.get_field("r.b.n").type_name == "Int"
+    assert reg.get_field("r.b.a.b") is None
+    assert reg.get_field("r.n") is None
+    assert reg.get_field("r.b.n.x") is None
+    assert reg.get_field("") is None
+
+
+def test_changing_a_returned_field_does_not_change_which_paths_exist():
+    reg = _reg("struct A { n: Int }\nstruct B { s: Str }\nroot: A\nother: B")
+    root = reg.get_field("root")
+    root.type_name = "B"
+    root.name = "renamed"
+    reg.get_field("other.s").type_name = "A"
+    reg._ast.structs[0].fields.append(reg.get_field("other.s"))
+    assert reg.get_field("root.n").schema_type == SchemaType.INT
+    assert reg.get_field("root.s") is None
+    assert reg.get_field("renamed") is None
+    assert reg.get_field("root") is root
+    assert reg.get_field("other.s").name == "s"
+    assert reg.get_field("other.s.n") is None
+
+
+def test_shared_nested_structs_take_time_linear_in_the_schema():
+    depth = 24
+    lines = ["struct S0 { v: Int }"]
+    lines += [f"struct S{i} {{ a: S{i - 1}?, b: S{i - 1}? }}" for i in range(1, depth + 1)]
+    lines += [f"root: S{depth}?", "x: Int"]
+    text = "\n".join(lines)
+    start = time.perf_counter()
+    reg = _reg(text)
+    assert reg.get_field("root" + ".b" * depth + ".v").schema_type == SchemaType.INT
+    assert reg.get_field("root" + ".a" * depth + ".w") is None
+    engine = amino.load_schema(text)
+    assert engine.parse("x = 1").schema.get_field("root" + ".a" * depth + ".v").schema_type == SchemaType.INT
+    assert engine.eval([{"id": "r", "rule": "x = 1"}], {"x": 1}).matched == ["r"]
+    assert time.perf_counter() - start < 1.0
 
 
 def test_function_lookup():
