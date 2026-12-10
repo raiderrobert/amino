@@ -30,7 +30,7 @@ The documents below are ordered so that reading them top to bottom is a sensible
 | [targets.md](targets.md) | The Python evaluator (compile, eval, match modes, decision validation), Postgres, ClickHouse, shared SQL behaviour, known divergences, and writing a target. |
 | [../python/API.md](../python/API.md) | Every public function, class, and error in the Python host. |
 | [../go/README.md](../go/README.md) | The Go host: API, how it differs from Python, and how to run its tests. |
-| [../typescript/README.md](../typescript/README.md) | The TypeScript host: validating in the browser, the evaluator for Node, and how it differs from Python. |
+| [../typescript/README.md](../typescript/README.md) | The npm package, on the Rust core compiled to WebAssembly: validating in the browser, and the evaluator for Node. |
 | [../rust/README.md](../rust/README.md) | The Rust core, the reference implementation, with its Python and WebAssembly bindings. |
 
 ## Decision records

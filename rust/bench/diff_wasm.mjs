@@ -1,5 +1,5 @@
 /**
- * Runs the generated differential inputs through one entry point of the WebAssembly wrapper and writes JSON lines:
+ * Runs the generated differential inputs through one WebAssembly build of the npm package and writes JSON lines:
  * every expression's validation, and for the evaluating builds every eval expression's matches, its outcomes for
  * each record, and the validation report for each loaded record. Integers outside the safe range are read as
  * `bigint`, so the records match what the other runs read.
@@ -7,25 +7,21 @@
  * Usage: node diff_wasm.mjs index|browser|validator cases.json out.jsonl
  */
 import { readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+
+import { load } from "./wasm.mjs";
 
 const [entry, casesPath, outPath] = process.argv.slice(2);
-const pkg = { index: "full", browser: "browser", validator: "validator" }[entry];
-const { AminoError, Engine, init } = await import(`../amino-wasm/js/dist/${entry}.js`);
-
-const here = dirname(fileURLToPath(import.meta.url));
-await init(readFileSync(join(here, "..", "amino-wasm", "js", "pkg", pkg, "amino_wasm_bg.wasm")));
+const { engine: build, AminoError } = await load(entry);
 const exact = (key, value, context) =>
   typeof value === "number" && !Number.isSafeInteger(value) && /^-?[0-9]+$/.test(context.source)
     ? BigInt(context.source)
     : value;
 const doc = JSON.parse(readFileSync(casesPath, "utf8"), exact);
-const engine = new Engine(doc.schema);
+const engine = build(doc.schema);
 const lines = [];
 const error = (e) => {
   if (!(e instanceof AminoError)) throw e;
-  return { ok: false, code: e.code, message: e.message, offset: e.offset };
+  return { ok: false, code: e.code, message: e.detail, offset: e.offset };
 };
 doc.expressions.forEach((text, i) => {
   const v = engine.validate(text);
@@ -47,7 +43,8 @@ function canonical(value, type) {
 
 if (entry !== "validator") {
   const loaded = engine.load(doc.records);
-  lines.push(JSON.stringify({ file: "reports", case: 0, result: loaded.reports() }));
+  const reports = loaded.reports().map((r) => (r.ok ? r : { ok: false, code: r.code, message: r.message }));
+  lines.push(JSON.stringify({ file: "reports", case: 0, result: reports }));
   const ids = (f) => doc.records.filter((_, k) => f[k]).map((r) => Number(r.id));
   doc.eval_expressions.forEach((text, i) => {
     let rule;

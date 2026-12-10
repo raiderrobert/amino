@@ -6,7 +6,9 @@
 
 use crate::record::{Json, Number};
 
-/// The deepest nesting of arrays and objects a record may have; deeper input is rejected rather than risk the stack.
+/// The deepest nesting of arrays and objects read into values. A value nested deeper is read as [`Json::Opaque`],
+/// which conforms to no type and is ignored in an undeclared field (SPEC.md §8.1), rather than risk the stack; its
+/// grammar is still checked.
 pub const MAX_JSON_DEPTH: usize = 128;
 
 /// Parses JSON text into a [`Json`] value.
@@ -62,13 +64,88 @@ impl P<'_> {
     }
 
     fn nested(&mut self, f: fn(&mut Self) -> Result<Json, String>) -> Result<Json, String> {
-        self.depth += 1;
-        if self.depth > MAX_JSON_DEPTH {
-            return Err(self.error("nested too deeply"));
+        if self.depth >= MAX_JSON_DEPTH {
+            return self.skip();
         }
+        self.depth += 1;
         let v = f(self);
         self.depth -= 1;
         v
+    }
+
+    /// Reads an array or object without recursing, checking its grammar with an explicit stack, and returns
+    /// [`Json::Opaque`] for it.
+    fn skip(&mut self) -> Result<Json, String> {
+        let mut open: Vec<u8> = Vec::new();
+        let mut want_value = true;
+        loop {
+            self.ws();
+            let Some(&c) = self.b.get(self.pos) else { return Err(self.error("unterminated array or object")) };
+            if want_value {
+                match c {
+                    b'[' | b'{' => {
+                        open.push(c);
+                        self.pos += 1;
+                        self.ws();
+                        let close = if c == b'[' { b']' } else { b'}' };
+                        if self.b.get(self.pos) == Some(&close) {
+                            self.pos += 1;
+                            open.pop();
+                            want_value = false;
+                        } else if c == b'{' {
+                            self.key()?;
+                        }
+                        if open.is_empty() {
+                            return Ok(Json::Opaque);
+                        }
+                        continue;
+                    }
+                    _ => {
+                        if let b'"' | b't' | b'f' | b'n' | b'-' | b'0'..=b'9' = c {
+                            self.value()?;
+                        } else {
+                            return Err(self.error("expected a value"));
+                        }
+                        want_value = false;
+                    }
+                }
+            } else {
+                let top = *open.last().expect("inside a container");
+                match (top, c) {
+                    (_, b',') => {
+                        self.pos += 1;
+                        if top == b'{' {
+                            self.key()?;
+                        }
+                        want_value = true;
+                    }
+                    (b'[', b']') | (b'{', b'}') => {
+                        self.pos += 1;
+                        open.pop();
+                        if open.is_empty() {
+                            return Ok(Json::Opaque);
+                        }
+                    }
+                    (b'[', _) => return Err(self.error("expected , or ]")),
+                    _ => return Err(self.error("expected , or }")),
+                }
+            }
+        }
+    }
+
+    /// An object key and the colon after it.
+    fn key(&mut self) -> Result<(), String> {
+        self.ws();
+        if self.b.get(self.pos) != Some(&b'"') {
+            return Err(self.error("expected a key"));
+        }
+        self.string()?;
+        self.ws();
+        if self.b.get(self.pos) != Some(&b':') {
+            return Err(self.error("expected :"));
+        }
+        self.pos += 1;
+        Ok(())
     }
 
     fn array(&mut self) -> Result<Json, String> {
@@ -264,6 +341,22 @@ mod tests {
             assert!(parse(bad).is_err(), "{bad:?} should be rejected");
         }
         assert!(parse(&"[".repeat(200)).is_err());
+        let deep = format!(r#"{{"a": 1, "junk": {}"x]"{}}}"#, "[".repeat(200), "]".repeat(200));
+        let Json::Object(entries) = parse(&deep).unwrap() else { panic!() };
+        assert_eq!(entries[1].0, "junk");
+        let mut v = &entries[1].1;
+        for _ in 0..127 {
+            let Json::Array(items) = v else { panic!() };
+            v = &items[0];
+        }
+        assert_eq!(v, &Json::Opaque);
+        let deep = |inner: &str| format!("{}{inner}{}", "[".repeat(200), "]".repeat(200));
+        for bad in [deep("1,,2"), deep("1 2"), deep("{\"a\" 1}"), deep("{1: 2}"), deep("]"), deep("[1}"), deep("tru")] {
+            assert!(parse(&bad).is_err(), "{bad:?} should be rejected");
+        }
+        for good in [deep(r#"1, "x]", {"a": [true, null], "b": {}}, [], -2.5e3"#), deep("")] {
+            assert!(parse(&good).is_ok(), "{good:?} should be accepted");
+        }
         let Json::Number(zero) = parse("0e99999999999999999999").unwrap() else { panic!() };
         assert_eq!(zero.exact, Some(0));
     }

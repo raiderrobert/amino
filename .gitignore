@@ -142,3 +142,4 @@ docs/superpowers/
 # Node
 node_modules/
 *.pyd
+typescript/wasm/

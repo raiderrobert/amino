@@ -16,7 +16,7 @@
   "cases": [
     {"name": "custom keyword operator", "expression": "name precedes other", "expect": "accept", "type": "Bool"},
     {"name": "function with the same name as a keyword operator", "expression": "precedes(name)", "expect": "accept", "type": "Bool"},
-    {"name": "custom operators at the comparison level do not chain", "expression": "name precedes other precedes name", "expect": "reject", "error": "syntax", "grammar": "reject", "xfail": {"go": "makes every custom operator left- or right-associative, so the chain parses and fails typing", "typescript": "makes every custom operator left- or right-associative, so the chain parses and fails typing"}},
+    {"name": "custom operators at the comparison level do not chain", "expression": "name precedes other precedes name", "expect": "reject", "error": "syntax", "grammar": "reject", "xfail": {"go": "makes every custom operator left- or right-associative, so the chain parses and fails typing"}},
     {"name": "prefix operator binds tighter than a comparison", "expression": "~score > 1", "expect": "accept", "type": "Bool"},
     {"name": "repeated prefix operator", "expression": "~ ~score = 1", "expect": "accept", "type": "Bool"},
     {"name": "prefix operator as a comparison operand", "expression": "score = ~score", "expect": "accept", "type": "Bool"},
@@ -32,7 +32,7 @@
     {"name": "built-in selected before an assignable custom overload", "expression": "ip < name", "expect": "accept", "type": "Bool"},
     {"name": "custom overload where the built-in rule fails", "expression": "active < active", "expect": "accept", "type": "Bool"},
     {"name": "no definition accepts the operand types", "expression": "score < 'x'", "expect": "reject", "error": "type_mismatch", "grammar": "accept"},
-    {"name": "a name token is a keyword: a function call", "expression": "_(x)", "expect": "accept", "type": "Str", "xfail": {"go": "reads _(x) as the prefix operator _ applied to (x), not as a call of the function _", "typescript": "reads _(x) as the prefix operator _ applied to (x), not as a call of the function _"}},
+    {"name": "a name token is a keyword: a function call", "expression": "_(x)", "expect": "accept", "type": "Str", "xfail": {"go": "reads _(x) as the prefix operator _ applied to (x), not as a call of the function _"}},
     {"name": "a name token is a keyword: a field", "expression": "_x", "expect": "accept", "type": "Str"},
     {"name": "a name token is a keyword: the operator", "expression": "_ x", "expect": "accept", "type": "Bool"},
     {"name": "a name token is a keyword: the operator before a group", "expression": "_ (x)", "expect": "accept", "type": "Bool"}

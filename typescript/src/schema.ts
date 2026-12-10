@@ -1,12 +1,16 @@
-import { AminoError } from "./errors.js";
+/** A schema's declarations, as the core parses them (SPEC.md §5). */
+import { AminoError, wellFormed } from "./errors.js";
+import { floatOf, parseLiterals } from "./json.js";
 
 export type Kind = "Int" | "Float" | "Str" | "Bool" | "List" | "Custom";
 
 export interface Field {
   name: string;
+  /** `Custom` for a field of a struct or custom type. */
   kind: Kind;
   /** "Int", "List[Str]", "Address", "email" */
   typeName: string;
+  /** For a list field, each element type as schema text writes it, such as "Int?" */
   elementTypes: string[];
   constraints: Record<string, unknown>;
   optional: boolean;
@@ -27,29 +31,243 @@ export interface FunctionDef {
   name: string;
   params: Param[];
   returnType: string;
+  /** Whether the result type is optional; every schema the package parses sets it. */
+  returnOptional?: boolean;
 }
 
-const PRIMITIVES: Record<string, Kind> = { Int: "Int", Float: "Float", Str: "Str", Bool: "Bool" };
-const RESERVED = new Set(["struct", "List"]);
-const IDENT = /^[a-zA-Z_][a-zA-Z0-9_]*/;
-const FLOAT = /^-?\d+\.\d+/;
-const INT = /^-?\d+/;
-const BOOL = /^(true|false)/;
-const STRUCT_KW = /^struct(?![a-zA-Z0-9_])/;
+type RawType = { name: string; optional: boolean } | { list: RawType[]; optional: boolean };
+type RawField = { field: string; type: RawType; constraints: [string, unknown][] };
+type RawDecl = RawField | { struct: string; fields: RawField[] } | { function: string; params: [string, RawType][]; result: RawType };
 
-/** A parsed and validated .amn document. */
+const PRIMITIVES = new Map<string, Kind>([
+  ["Int", "Int"],
+  ["Float", "Float"],
+  ["Str", "Str"],
+  ["Bool", "Bool"],
+]);
+
+function typeText(t: RawType, optional = true): string {
+  const text = "name" in t ? t.name : `List[${t.list.map((e) => typeText(e)).join("|")}]`;
+  return optional && t.optional ? `${text}?` : text;
+}
+
+function isFloat(v: unknown): v is { $float: string } {
+  return v !== null && typeof v === "object" && !Array.isArray(v) && "$float" in v;
+}
+
+function toValue(v: unknown): unknown {
+  if (isFloat(v)) return floatOf(v.$float);
+  if (Array.isArray(v)) return v.map(toValue);
+  return v;
+}
+
+/** A float literal as schema text writes it: digits, a point, and digits, with no exponent. */
+function floatText(n: number): string {
+  let s = String(n);
+  const m = /^(-?)(\d)(?:\.(\d+))?e([+-]\d+)$/.exec(s);
+  if (m !== null) {
+    const [, sign = "", lead = "", frac = "", exp = "0"] = m;
+    const digits = lead + frac;
+    const point = 1 + Number(exp);
+    if (point <= 0) s = `${sign}0.${"0".repeat(-point)}${digits}`;
+    else if (point >= digits.length) s = sign + digits + "0".repeat(point - digits.length);
+    else s = `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
+  }
+  return s.includes(".") ? s : `${s}.0`;
+}
+
+/** A literal from the core's parser, as schema text writes it. */
+function literalText(v: unknown): string {
+  if (isFloat(v)) return floatText(floatOf(v.$float));
+  if (Array.isArray(v)) return `[${v.map(literalText).join(", ")}]`;
+  if (typeof v === "string") return `'${v}'`;
+  return String(v);
+}
+
+function unwritable(what: string, value: unknown, where = ""): never {
+  const shown = typeof value === "bigint" ? `${value}n` : typeof value === "string" ? JSON.stringify(value) : String(value);
+  throw new AminoError("schema_validation", `${what} ${shown} cannot be written as schema text${where}`);
+}
+
+const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const TYPE = /^(?:[A-Za-z_][A-Za-z0-9_]*|List\[[A-Za-z0-9_|?[\]]*\])$/;
+const STRING = /^[^'\u0000-\u0008\u000a-\u001f\u007f-\u009f]*$/;
+
+function name(value: unknown): string {
+  if (typeof value !== "string" || !NAME.test(value)) unwritable("the name", value);
+  return value;
+}
+
+function type(value: unknown): string {
+  if (typeof value !== "string" || !TYPE.test(value)) unwritable("the type", value);
+  return value;
+}
+
+const INT_MIN = -(2n ** 63n);
+const INT_MAX = 2n ** 63n - 1n;
+
+const BOUNDS = new Set(["min", "max", "exclusiveMin", "exclusiveMax"]);
+const LITERALS = new Set(["oneOf", "const"]);
+const COUNTS = new Set(["minLength", "maxLength", "exactLength", "minItems", "maxItems"]);
+
+/** Where a constraint value goes: its key, and the base type of its field, `undefined` when that is not known. */
+interface Place {
+  key: string;
+  base: string | undefined;
+}
+
+/**
+ * Whether a float literal can stand where a constraint value goes (SPEC.md §5.6): in a bound, whatever the field's
+ * type; in `oneOf` or `const` of a `Float` field, or of a custom type whose base type is not known; and nowhere else,
+ * so never in a length or item count, which takes a non-negative `Int`.
+ */
+function floatAllowed(place: Place): boolean {
+  if (BOUNDS.has(place.key)) return true;
+  return LITERALS.has(place.key) && (place.base === "Float" || place.base === undefined);
+}
+
+/**
+ * A number as schema text writes it, so that it reads back as the same number (SPEC.md §5.6). An integer literal must
+ * be in the `Int` range, and stands for the same number in a field of any number type; a length or item count must
+ * also not be negative. A float literal is written only where `floatAllowed` says one can stand, and there a `Float`
+ * field's numbers are written as floats. A number that cannot be written so, such as a fraction or an integer too
+ * large for `Int` in a length, or a `bigint` no float holds exactly, throws `schema_validation`.
+ */
+function numberText(value: number | bigint, place: Place): string {
+  const fail = (): never => unwritable("the number", value, ` in ${place.key}`);
+  if (typeof value === "number" && !Number.isFinite(value)) fail();
+  const float = floatAllowed(place);
+  if (float && place.base === "Float" && typeof value === "number") return floatText(value);
+  if (typeof value === "number" && !Number.isInteger(value)) return float ? floatText(value) : fail();
+  const n = BigInt(value);
+  if (COUNTS.has(place.key) && n < 0n) fail();
+  if (n >= INT_MIN && n <= INT_MAX) return n.toString();
+  if (!float) fail();
+  const nearest = Number(n);
+  return Number.isFinite(nearest) && BigInt(nearest) === n ? `${n}.0` : fail();
+}
+
+/**
+ * A constraint value as schema text writes it. `original` is the literal the parser read for this position, if any:
+ * where the value is still the one it read, the literal is written as it was, so a float stays a float. Any other
+ * number is written by `numberText`.
+ */
+function valueText(value: unknown, original: unknown, place: Place): string {
+  if (Array.isArray(value)) {
+    const pool = Array.isArray(original) ? [...original] : [];
+    const items = value.map((item) => {
+      const i = pool.findIndex((o) => !Array.isArray(o) && sameValue(toValue(o), item));
+      return valueText(item, i < 0 ? undefined : pool.splice(i, 1)[0], place);
+    });
+    return `[${items.join(", ")}]`;
+  }
+  if (original !== undefined && !Array.isArray(original) && sameValue(toValue(original), value)) return literalText(original);
+  switch (typeof value) {
+    case "boolean":
+      return String(value);
+    case "bigint":
+    case "number":
+      return numberText(value, place);
+    case "string":
+      if (!STRING.test(value) || !wellFormed(value)) unwritable("the string", value);
+      return `'${value}'`;
+    default:
+      return unwritable("the value", value);
+  }
+}
+
+function sameValue(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => sameValue(x, b[i]));
+  return Object.is(a, b);
+}
+
+function field(f: RawField, literals: WeakMap<Field, Map<string, unknown>>): Field {
+  const t = f.type;
+  const constraints = Object.fromEntries(f.constraints.map(([k, v]) => [k, toValue(v)]));
+  const out: Field =
+    "list" in t
+      ? {
+          name: f.field,
+          kind: "List",
+          typeName: typeText(t, false),
+          elementTypes: t.list.map((e) => typeText(e)),
+          constraints,
+          optional: t.optional,
+        }
+      : { name: f.field, kind: PRIMITIVES.get(t.name) ?? "Custom", typeName: t.name, elementTypes: [], constraints, optional: t.optional };
+  literals.set(out, new Map(f.constraints));
+  return out;
+}
+
+const NAMES = new Set(["Int", "Float", "Str", "Bool", "List"]);
+
+const customBases = new WeakMap<Schema, (name: string) => string | undefined>();
+
+/** Tells a schema the base types of its engine's custom types, so that `export` can write numbers for them. */
+export function setCustomBases(schema: Schema, base: (name: string) => string | undefined): Schema {
+  customBases.set(schema, base);
+  return schema;
+}
+
+/**
+ * A parsed .amn document. `loadSchema` validates it fully (SPEC.md §5.8); `validate` checks only names, references,
+ * and cycles, as it always has. The arrays are the schema: change them and call `validate` to rebuild the lookups,
+ * and `export` writes what they hold.
+ */
 export class Schema {
   readonly fields: Field[] = [];
   readonly structs: StructDef[] = [];
   readonly functions: FunctionDef[] = [];
 
+  private literals = new WeakMap<Field, Map<string, unknown>>();
   private structMap = new Map<string, StructDef>();
-  private paths = new Map<string, Field>();
+  private topFields = new Map<string, Field>();
+  private structFields = new Map<string, Map<string, Field>>();
   private funcMap = new Map<string, FunctionDef>();
 
-  /** Field at a dotted path, or undefined. */
+  /** An empty schema, or one built from the declarations the core's parser returns as JSON. */
+  constructor(declarations?: string) {
+    if (declarations === undefined) return;
+    for (const d of parseLiterals(declarations) as RawDecl[]) {
+      if ("field" in d) {
+        this.fields.push(field(d, this.literals));
+      } else if ("struct" in d) {
+        this.structs.push({ name: d.struct, fields: d.fields.map((f) => field(f, this.literals)) });
+      } else {
+        this.functions.push({
+          name: d.function,
+          params: d.params.map(([name, t]) => ({ name, typeName: typeText(t, false), optional: t.optional })),
+          returnType: typeText(d.result, false),
+          returnOptional: d.result.optional,
+        });
+      }
+    }
+    this.index();
+  }
+
+  /** Rebuilds the lookups, in time linear in the size of the declarations. */
+  private index(): void {
+    this.structMap = new Map(this.structs.map((st) => [st.name, st]));
+    this.topFields = new Map(this.fields.map((f) => [f.name, f]));
+    this.structFields = new Map(this.structs.map((st) => [st.name, new Map(st.fields.map((f) => [f.name, f]))]));
+    this.funcMap = new Map(this.functions.map((f) => [f.name, f]));
+  }
+
+  /**
+   * Field at a dotted path, or undefined. The path is followed one name at a time through struct fields, and a path
+   * that enters the same struct twice finds nothing.
+   */
   lookup(path: string): Field | undefined {
-    return this.paths.get(path);
+    const [first = "", ...rest] = path.split(".");
+    let found = this.topFields.get(first);
+    const entered = new Set<string>();
+    for (const name of rest) {
+      const struct = found === undefined ? undefined : this.structFields.get(found.typeName);
+      if (found === undefined || struct === undefined || entered.has(found.typeName)) return undefined;
+      entered.add(found.typeName);
+      found = struct.get(name);
+    }
+    return found;
   }
 
   lookupFunction(name: string): FunctionDef | undefined {
@@ -60,330 +278,80 @@ export class Schema {
     return this.structMap.has(name);
   }
 
-  /** Checks references, duplicates, and cycles, then builds lookup indexes. */
-  validate(customTypes: Set<string>): void {
-    this.structMap = new Map(this.structs.map((s) => [s.name, s]));
-    const known = new Set(["Int", "Float", "Str", "Bool", "List", ...this.structMap.keys(), ...customTypes]);
+  /** A field type's base type: the type itself for a primitive, `List` for a list, and a custom type's base if known. */
+  private baseOf(typeName: string): string | undefined {
+    if (PRIMITIVES.has(typeName)) return typeName;
+    if (typeName.startsWith("List[")) return "List";
+    return customBases.get(this)?.(typeName);
+  }
 
+  /**
+   * Checks names, type references, and struct cycles against the given custom type names, then rebuilds the
+   * lookups. Throws AminoError `schema_validation`. It does not check constraints or the rest of SPEC.md §5.8, which
+   * `loadSchema` does.
+   */
+  validate(customTypes: Set<string> = new Set()): void {
+    const structNames = new Set(this.structs.map((st) => st.name));
+    const known = new Set([...NAMES, ...structNames, ...customTypes]);
+    const fail = (message: string, field?: string): never => {
+      throw new AminoError("schema_validation", message, field);
+    };
     const seen = new Set<string>();
     for (const item of [...this.fields, ...this.structs, ...this.functions]) {
-      if (seen.has(item.name)) throw new AminoError("schema_validation", `duplicate name "${item.name}"`);
+      if (seen.has(item.name)) fail(`duplicate name "${item.name}"`);
       seen.add(item.name);
     }
-    for (const f of this.fields) {
-      if (f.kind === "Custom" && !known.has(f.typeName)) {
-        throw new AminoError("schema_validation", `unknown type "${f.typeName}"`, f.name);
-      }
-    }
-    for (const s of this.structs) {
-      const fieldSeen = new Set<string>();
-      for (const f of s.fields) {
-        if (fieldSeen.has(f.name)) {
-          throw new AminoError("schema_validation", `duplicate field "${f.name}" in struct "${s.name}"`);
-        }
-        fieldSeen.add(f.name);
-        if (f.kind === "Custom" && !known.has(f.typeName)) {
-          throw new AminoError("schema_validation", `unknown type "${f.typeName}" in struct "${s.name}"`);
-        }
-      }
-    }
-
-    const dfs = (name: string, visiting: Set<string>): void => {
-      if (visiting.has(name)) throw new AminoError("schema_validation", `circular struct reference involving "${name}"`);
-      const s = this.structMap.get(name);
-      if (!s) return;
-      const next = new Set(visiting).add(name);
-      for (const f of s.fields) {
-        if (f.kind === "Custom" && this.structMap.has(f.typeName)) dfs(f.typeName, next);
-      }
+    const checkType = (f: Field, where: string): void => {
+      if (f.kind === "Custom" && !known.has(f.typeName)) fail(`unknown type "${f.typeName}"${where}`, f.name);
     };
-    for (const name of [...this.structMap.keys()].sort()) dfs(name, new Set());
-
-    this.paths = new Map();
-    for (const f of this.fields) {
-      this.paths.set(f.name, f);
-      if (this.structMap.has(f.typeName)) this.indexStruct(f.name, f.typeName);
+    for (const f of this.fields) checkType(f, "");
+    for (const st of this.structs) {
+      const fieldNames = new Set<string>();
+      for (const f of st.fields) {
+        if (fieldNames.has(f.name)) fail(`duplicate field "${f.name}" in struct "${st.name}"`);
+        fieldNames.add(f.name);
+        checkType(f, ` in struct "${st.name}"`);
+      }
     }
-    this.funcMap = new Map(this.functions.map((fn) => [fn.name, fn]));
+    const structs = new Map(this.structs.map((st) => [st.name, st]));
+    const done = new Set<string>();
+    const visiting = new Set<string>();
+    const visit = (name: string): void => {
+      if (visiting.has(name)) fail(`circular struct reference involving "${name}"`);
+      if (done.has(name)) return;
+      visiting.add(name);
+      for (const f of structs.get(name)?.fields ?? []) {
+        if (structs.has(f.typeName)) visit(f.typeName);
+      }
+      visiting.delete(name);
+      done.add(name);
+    };
+    for (const name of [...structs.keys()].sort()) visit(name);
+    this.index();
   }
 
-  private indexStruct(prefix: string, structName: string): void {
-    const s = this.structMap.get(structName);
-    if (!s) return;
-    for (const f of s.fields) {
-      const key = `${prefix}.${f.name}`;
-      this.paths.set(key, f);
-      if (this.structMap.has(f.typeName)) this.indexStruct(key, f.typeName);
-    }
-  }
-
-  /** Renders the schema as .amn text: structs, then fields, then functions. */
+  /**
+   * The schema as .amn text (SPEC.md §5.10): structs, then fields, then functions, one per line, written from what
+   * the arrays hold. A constraint value the parser read is written as it was read, so a float stays a float. Throws
+   * AminoError `schema_validation` for anything schema text cannot say, such as a name that is not a name or a string
+   * with a quote in it, rather than write text that means something else.
+   */
   export(): string {
-    const fieldStr = (f: Field): string => {
-      const q = f.optional ? "?" : "";
-      const keys = Object.keys(f.constraints).sort();
-      const c = keys.length ? ` {${keys.map((k) => `${k}: ${exportValue(f.constraints[k])}`).join(", ")}}` : "";
-      return `${f.name}: ${f.typeName}${q}${c}`;
+    const fieldText = (f: Field): string => {
+      const known = this.literals.get(f);
+      const c = Object.entries(f.constraints)
+        .map(([k, v]) => `${name(k)}: ${valueText(v, known?.get(k), { key: k, base: this.baseOf(f.typeName) })}`)
+        .join(", ");
+      return `${name(f.name)}: ${type(f.typeName)}${f.optional ? "?" : ""}${c ? ` {${c}}` : ""}`;
     };
-    const lines: string[] = [];
-    for (const s of this.structs) lines.push(`struct ${s.name} {${s.fields.map(fieldStr).join(", ")}}`);
-    for (const f of this.fields) lines.push(fieldStr(f));
-    for (const fn of this.functions) {
-      const params = fn.params.map((p) => `${p.name}: ${p.typeName}${p.optional ? "?" : ""}`).join(", ");
-      lines.push(`${fn.name}: (${params}) -> ${fn.returnType}`);
-    }
+    const lines = [
+      ...this.structs.map((st) => `struct ${name(st.name)} { ${st.fields.map(fieldText).join(", ")} }`),
+      ...this.fields.map(fieldText),
+      ...this.functions.map(
+        (f) =>
+          `${name(f.name)}: (${f.params.map((p) => `${name(p.name)}: ${type(p.typeName)}${p.optional ? "?" : ""}`).join(", ")}) -> ${type(f.returnType)}${f.returnOptional ? "?" : ""}`,
+      ),
+    ];
     return lines.join("\n");
   }
-}
-
-function exportValue(v: unknown): string {
-  if (typeof v === "string") return `'${v}'`;
-  if (Array.isArray(v)) return `[${v.map(exportValue).join(", ")}]`;
-  return String(v);
-}
-
-class SchemaParser {
-  private pos = 0;
-  private line = 1;
-
-  constructor(private readonly text: string) {}
-
-  private peek(): string | undefined {
-    return this.text[this.pos];
-  }
-
-  private advance(): string {
-    const ch = this.text[this.pos] as string;
-    if (ch === "\n") this.line++;
-    this.pos++;
-    return ch;
-  }
-
-  private skipWS(newlines: boolean): void {
-    while (this.pos < this.text.length) {
-      const ch = this.text[this.pos];
-      if (ch === "#") {
-        while (this.pos < this.text.length && this.text[this.pos] !== "\n") this.pos++;
-      } else if (ch === " " || ch === "\t") {
-        this.pos++;
-      } else if (newlines && (ch === "\n" || ch === "\r")) {
-        if (ch === "\n") this.line++;
-        this.pos++;
-      } else {
-        return;
-      }
-    }
-  }
-
-  private skipH(): void {
-    while (this.text[this.pos] === " " || this.text[this.pos] === "\t") this.pos++;
-  }
-
-  private readIdent(): string {
-    const m = IDENT.exec(this.text.slice(this.pos));
-    if (!m) throw new AminoError("schema_parse", `expected identifier at line ${this.line}`);
-    this.pos += m[0].length;
-    return m[0];
-  }
-
-  private expect(ch: string): void {
-    this.skipH();
-    if (this.peek() !== ch) {
-      throw new AminoError("schema_parse", `expected "${ch}" at line ${this.line}`);
-    }
-    this.advance();
-  }
-
-  private parseStrLiteral(): string {
-    this.advance();
-    const start = this.pos;
-    while (this.peek() !== undefined && this.peek() !== "'") this.advance();
-    if (this.peek() !== "'") throw new AminoError("schema_parse", `unterminated string at line ${this.line}`);
-    const s = this.text.slice(start, this.pos);
-    this.advance();
-    return s;
-  }
-
-  private parseListLit(): unknown[] {
-    this.advance();
-    const items: unknown[] = [];
-    this.skipH();
-    while (this.peek() !== undefined && this.peek() !== "]") {
-      items.push(this.parseConstraintVal());
-      this.skipH();
-      if (this.peek() === ",") {
-        this.advance();
-        this.skipH();
-      }
-    }
-    if (this.peek() !== "]") throw new AminoError("schema_parse", `unterminated list at line ${this.line}`);
-    this.advance();
-    return items;
-  }
-
-  private parseConstraintVal(): unknown {
-    this.skipH();
-    const ch = this.peek();
-    if (ch === "'") return this.parseStrLiteral();
-    if (ch === "[") return this.parseListLit();
-    const rest = this.text.slice(this.pos);
-    let m = FLOAT.exec(rest);
-    if (m) {
-      this.pos += m[0].length;
-      return parseFloat(m[0]);
-    }
-    m = INT.exec(rest);
-    if (m) {
-      this.pos += m[0].length;
-      return parseInt(m[0], 10);
-    }
-    m = BOOL.exec(rest);
-    if (m) {
-      this.pos += m[0].length;
-      return m[0] === "true";
-    }
-    throw new AminoError("schema_parse", `expected constraint value at line ${this.line}`);
-  }
-
-  private parseConstraints(): Record<string, unknown> {
-    this.advance();
-    const out: Record<string, unknown> = {};
-    this.skipH();
-    while (this.peek() !== "}") {
-      if (this.peek() === undefined) throw new AminoError("schema_parse", `unterminated constraint block at line ${this.line}`);
-      const key = this.readIdent();
-      this.expect(":");
-      out[key] = this.parseConstraintVal();
-      this.skipH();
-      if (this.peek() === ",") {
-        this.advance();
-        this.skipH();
-      }
-    }
-    this.advance();
-    return out;
-  }
-
-  private parseTypeExpr(): { kind: Kind; typeName: string; elementTypes: string[] } {
-    this.skipH();
-    const name = this.readIdent();
-    if (name === "List") {
-      this.expect("[");
-      const elems = [this.readIdent()];
-      while (this.peek() === "|") {
-        this.advance();
-        elems.push(this.readIdent());
-      }
-      this.expect("]");
-      return { kind: "List", typeName: `List[${elems.join("|")}]`, elementTypes: elems };
-    }
-    const prim = PRIMITIVES[name];
-    if (prim) return { kind: prim, typeName: name, elementTypes: [] };
-    return { kind: "Custom", typeName: name, elementTypes: [] };
-  }
-
-  private parseField(): Field {
-    this.skipH();
-    const name = this.readIdent();
-    if (RESERVED.has(name)) throw new AminoError("schema_parse", `reserved word "${name}" used as field name at line ${this.line}`);
-    this.expect(":");
-    const t = this.parseTypeExpr();
-    const f: Field = { name, ...t, constraints: {}, optional: false };
-    this.skipH();
-    if (this.peek() === "?") {
-      f.optional = true;
-      this.advance();
-    }
-    this.skipH();
-    if (this.peek() === "{") f.constraints = this.parseConstraints();
-    return f;
-  }
-
-  private parseStruct(): StructDef {
-    this.readIdent();
-    this.skipH();
-    const name = this.readIdent();
-    this.skipWS(true);
-    this.expect("{");
-    const fields: Field[] = [];
-    for (;;) {
-      this.skipWS(true);
-      if (this.peek() === undefined) throw new AminoError("schema_parse", `unterminated struct "${name}"`);
-      if (this.peek() === "}") break;
-      fields.push(this.parseField());
-      this.skipH();
-      if (this.peek() === ",") this.advance();
-    }
-    this.advance();
-    return { name, fields };
-  }
-
-  private isFunction(): boolean {
-    const saved = { pos: this.pos, line: this.line };
-    try {
-      this.readIdent();
-      this.skipH();
-      if (this.peek() !== ":") return false;
-      this.advance();
-      this.skipH();
-      return this.peek() === "(";
-    } catch {
-      return false;
-    } finally {
-      this.pos = saved.pos;
-      this.line = saved.line;
-    }
-  }
-
-  private parseFunction(): FunctionDef {
-    const name = this.readIdent();
-    this.expect(":");
-    this.expect("(");
-    const params: Param[] = [];
-    this.skipH();
-    while (this.peek() !== ")") {
-      if (this.peek() === undefined) throw new AminoError("schema_parse", `unterminated parameter list at line ${this.line}`);
-      const pname = this.readIdent();
-      this.expect(":");
-      const { typeName } = this.parseTypeExpr();
-      const param: Param = { name: pname, typeName, optional: false };
-      this.skipH();
-      if (this.peek() === "?") {
-        param.optional = true;
-        this.advance();
-      }
-      params.push(param);
-      this.skipH();
-      if (this.peek() === ",") {
-        this.advance();
-        this.skipH();
-      }
-    }
-    this.advance();
-    this.skipH();
-    if (!this.text.startsWith("->", this.pos)) throw new AminoError("schema_parse", `expected "->" at line ${this.line}`);
-    this.pos += 2;
-    this.skipH();
-    const returnType = this.readIdent();
-    this.skipH();
-    if (this.peek() === "?") this.advance();
-    return { name, params, returnType };
-  }
-
-  parse(): Schema {
-    const schema = new Schema();
-    for (;;) {
-      this.skipWS(true);
-      if (this.pos >= this.text.length) break;
-      if (STRUCT_KW.test(this.text.slice(this.pos))) schema.structs.push(this.parseStruct());
-      else if (this.isFunction()) schema.functions.push(this.parseFunction());
-      else schema.fields.push(this.parseField());
-    }
-    return schema;
-  }
-}
-
-/** Parses .amn text. Validation happens in loadSchema, which knows the custom types. */
-export function parseSchema(text: string): Schema {
-  return new SchemaParser(text).parse();
 }

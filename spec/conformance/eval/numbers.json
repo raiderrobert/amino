@@ -12,16 +12,16 @@
   "nonconforming": [6, 7],
   "cases": [
     {"expression": "n = 9007199254740993", "matches": [1], "unknown": [6, 7]},
-    {"expression": "n = 9007199254740992", "matches": [], "unknown": [6, 7], "xfail": {"go": "compares numbers as float64, so integers beyond 2^53 lose precision", "typescript": "reads every number as a JavaScript number, so integers beyond 2^53 lose precision"}},
+    {"expression": "n = 9007199254740992", "matches": [], "unknown": [6, 7], "xfail": {"go": "compares numbers as float64, so integers beyond 2^53 lose precision"}},
     {"expression": "f = 9007199254740992", "matches": [1], "unknown": [6]},
-    {"expression": "f = 9007199254740993", "matches": [], "unknown": [6], "xfail": {"go": "compares numbers as float64, so integers beyond 2^53 lose precision", "typescript": "reads every number as a JavaScript number, so integers beyond 2^53 lose precision", "python/postgres": "binds the integer as bigint, and Postgres compares it with a double precision column in floating point"}},
-    {"expression": "n > 9223372036854775806", "matches": [2], "unknown": [6, 7], "xfail": {"go": "compares numbers as float64, so integers beyond 2^53 lose precision", "typescript": "reads every number as a JavaScript number, so integers beyond 2^53 lose precision"}},
-    {"expression": "n < -9223372036854775807", "matches": [3], "unknown": [6, 7], "xfail": {"go": "compares numbers as float64, so integers beyond 2^53 lose precision", "typescript": "reads every number as a JavaScript number, so integers beyond 2^53 lose precision"}},
+    {"expression": "f = 9007199254740993", "matches": [], "unknown": [6], "xfail": {"go": "compares numbers as float64, so integers beyond 2^53 lose precision", "python/postgres": "binds the integer as bigint, and Postgres compares it with a double precision column in floating point"}},
+    {"expression": "n > 9223372036854775806", "matches": [2], "unknown": [6, 7], "xfail": {"go": "compares numbers as float64, so integers beyond 2^53 lose precision"}},
+    {"expression": "n < -9223372036854775807", "matches": [3], "unknown": [6, 7], "xfail": {"go": "compares numbers as float64, so integers beyond 2^53 lose precision"}},
     {"expression": "f = 0.1", "matches": [2], "unknown": [6]},
     {"expression": "f = 0", "matches": [3], "unknown": [6]},
     {"expression": "f = 5", "matches": [4], "unknown": [6]},
     {"expression": "n = 5", "matches": [4, 5], "unknown": [6, 7]},
-    {"expression": "f > 1000", "matches": [1], "unknown": [6], "xfail": {"go": "accepts an infinite number for a Float field", "typescript": "accepts an infinite number for a Float field"}},
-    {"expression": "n is missing", "matches": [6, 7], "xfail": {"go": "no presence test", "typescript": "no presence test"}}
+    {"expression": "f > 1000", "matches": [1], "unknown": [6], "xfail": {"go": "accepts an infinite number for a Float field"}},
+    {"expression": "n is missing", "matches": [6, 7], "xfail": {"go": "no presence test"}}
   ]
 }

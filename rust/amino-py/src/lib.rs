@@ -276,8 +276,16 @@ fn py_validator(callables: Arc<Callables>, index: usize) -> Validator {
         Python::attach(|py| {
             let Ok(arg) = value_object(py, v) else { return false };
             let Ok(args) = PyTuple::new(py, [arg]) else { return false };
-            match call(py, &callables, index, args) {
-                Ok(r) => r.is_truthy().unwrap_or(false),
+            match call(py, &callables, index, args).map(|r| r.is_truthy()) {
+                Ok(Ok(truth)) => truth,
+                Ok(Err(e)) => {
+                    if !e.is_instance_of::<PyException>(py) {
+                        INTERRUPT.with(|c| {
+                            c.borrow_mut().get_or_insert(e);
+                        });
+                    }
+                    false
+                }
                 Err(_) => false,
             }
         })

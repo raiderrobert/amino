@@ -2,7 +2,7 @@
 
 ## Unreleased: the package runs on the Rust core
 
-The package now parses, type-checks, validates records, and evaluates with the Rust core in [`../rust/amino-core`](../rust/README.md), through a compiled extension. The public API keeps its names and signatures, and the package follows [SPEC.md](../spec/SPEC.md) exactly, passing the whole conformance corpus. The old pure-Python version broke a number of the spec's rules, and fixing them changes what some code sees. This section lists every change an existing user can notice, with what to do about it.
+The package now parses, type-checks, validates records, and evaluates with the Rust core in [`../rust/amino-core`](../rust/README.md), through a compiled extension. The public API keeps its names and signatures, and the package follows [SPEC.md](../spec/SPEC.md) exactly, passing every corpus case that applies to it. The old pure-Python version broke a number of the spec's rules, and fixing them changes what some code sees. This section lists every change an existing user can notice, with what to do about it.
 
 ### Installing
 
@@ -56,7 +56,7 @@ Decisions are now validated as [SPEC.md §8](../spec/SPEC.md#8-records) says:
 ### Registering custom types
 
 - `register_type()` no longer replaces a type. A name that is already a custom type, including a built-in such as `email` or `ipv4`, raises `SchemaValidationError` ([SPEC.md §5.7](../spec/SPEC.md#57-custom-types)). Register a new name and use it in the schema.
-- A schema may now name a type that is registered after `load_schema()`. A schema that refers to an unregistered type, such as `ip: newtype`, used to raise `SchemaValidationError` at once; now the schema is validated when registration closes. Errors no registration could fix, such as a duplicate name, are still raised by `load_schema()`.
+- A schema may now name a type that is registered after `load_schema()`. A schema that refers to an unregistered type, such as `ip: newtype`, used to raise `SchemaValidationError` at once; now the schema is validated when registration closes. Errors no registration could fix, such as a duplicate name, are still raised by `load_schema()`. With more than four unregistered type names, only a duplicate name is raised then, and everything else waits for registration to close.
 
 ### Registering custom operators
 

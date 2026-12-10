@@ -17,6 +17,7 @@ from amino.operators.registry import OperatorDef
 from amino.rules.ast import from_tree
 from amino.runtime.compiled_rules import CompiledRules
 from amino.runtime.matcher import MatchResult
+from amino.schema.ast import SchemaAST
 from amino.schema.parser import parse_schema, type_names
 from amino.schema.registry import SchemaRegistry
 from amino.types.builtin import BUILTIN_TYPES, register_builtin_types
@@ -68,11 +69,14 @@ class Engine:
     def _raise_unless_repairable(self, error: SchemaValidationError) -> None:
         """Raise a schema validation error unless registering the custom types the schema names but nobody has
         registered yet could fix it. Tries every base type for each, so only the errors those registrations cannot
-        affect, such as a duplicate name, are raised now; the rest wait for registration to close."""
+        affect, such as a duplicate name, are raised now; the rest wait for registration to close. With more than
+        four such names, only a duplicate name is raised now."""
         unknown = sorted(type_names(self._ast) - self._known_type_names())
         if not unknown:
             raise error
         if len(unknown) > _MAX_PROBED_TYPES:
+            if _has_duplicate_names(self._ast):
+                raise error
             return
         first: SchemaValidationError | None = None
         for bases in itertools.product(_BASES, repeat=len(unknown)):
@@ -236,6 +240,12 @@ class Engine:
     def export_schema(self) -> str:
         """The schema as schema text (SPEC.md section 5.10). Freezes the engine."""
         return self._frozen_core().export()
+
+
+def _has_duplicate_names(ast: SchemaAST) -> bool:
+    names = [d.name for d in (*ast.fields, *ast.structs, *ast.functions)]
+    fields = [[f.name for f in s.fields] for s in ast.structs]
+    return any(len(set(group)) != len(group) for group in (names, *fields))
 
 
 def _accept(_value: object) -> bool:

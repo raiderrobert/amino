@@ -76,7 +76,7 @@ This is [ADR 002](adr/002-dsl-interchange-format-and-multi-language.md). Its con
 
 - Every host needs a parser and a type checker, and they must accept and reject the same inputs. The conformance corpus in `spec/conformance/` checks this for every host.
 - `engine.export_schema()` returns the schema in `.amn` text. A JSON form carrying operator signatures is planned so a host can validate a custom operator it cannot execute.
-- The TypeScript host parses, validates, and evaluates, and is the way to compose expressions in the browser with feedback as the user types. The server re-parses regardless; browser validation is a convenience, not a boundary.
+- The npm package runs the Rust core compiled to WebAssembly. Its validator entry point is the way to compose expressions in the browser with feedback as the user types, and its default entry point evaluates in Node. The server re-parses regardless; browser validation is a convenience, not a boundary.
 
 ## Error hierarchy
 

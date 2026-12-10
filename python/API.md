@@ -19,7 +19,7 @@ engine = amino.load_schema(
 ) -> Engine
 ```
 
-- `source`: if it names a readable file, the file is read as UTF-8 and parsed; otherwise the string itself is. Raises `SchemaParseError` at once. Raises `SchemaValidationError` at once for a schema that no later registration could make valid, such as one with a duplicate name. A schema that refers to a type nobody has registered yet, and would be valid once it is, is validated when registration closes, since `register_type()` may still add the type ([SPEC.md §5.7](../spec/SPEC.md#57-custom-types)).
+- `source`: if it names a readable file, the file is read as UTF-8 and parsed; otherwise the string itself is. Raises `SchemaParseError` at once. Raises `SchemaValidationError` at once for a schema that no later registration could make valid, such as one with a duplicate name. A schema that refers to a type nobody has registered yet, and would be valid once it is, is validated when registration closes, since `register_type()` may still add the type ([SPEC.md §5.7](../spec/SPEC.md#57-custom-types)). With more than four unregistered type names, only a duplicate name is raised at once.
 - `funcs`: implementations for functions declared in the schema. Same as calling `add_function()` for each. Names the schema does not declare are ignored.
 - `rules_mode`: accepted for compatibility. An expression with a type error always raises `TypeMismatchError`.
 - `decisions_mode`: `"strict"` raises `DecisionValidationError` on a non-conforming record. `"loose"` makes each non-conforming field missing, adds a warning naming its path to `MatchResult.warnings`, and evaluates on what remains ([SPEC.md §8.5](../spec/SPEC.md#85-validation-modes)).

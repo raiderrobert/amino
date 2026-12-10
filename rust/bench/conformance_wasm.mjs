@@ -1,26 +1,24 @@
 /**
- * Runs spec/conformance through one entry point of the WebAssembly wrapper, prints the pass count per file, and
- * writes each case's result as JSON lines, in the format amino-core's conformance test writes. The validator entry
- * point runs the schema and parse cases only.
+ * Runs spec/conformance through one WebAssembly build of the npm package, prints the pass count per file, and writes
+ * each case's result as JSON lines, in the format amino-core's conformance test writes. The validator build runs the
+ * schema and parse cases only. Custom operators are registered without an implementation and functions with the
+ * corpus test functions, as amino-core's test does.
  *
- * The wrapper cannot register custom operators or functions yet, so files that need them are skipped. Records are
- * passed as JavaScript values, as an application would, with integers outside the safe range read as `bigint`, so
- * their exact values reach the core through the wrapper's serializer. A case with only a UTF-8 form of its text does
- * not apply.
+ * Records are passed as JavaScript values, as an application would, with integers outside the safe range read as
+ * `bigint`, so their exact values reach the core through the package's serializer. A case with only a UTF-8 form of
+ * its text does not apply.
  *
- * Usage: node test/conformance.mjs index|browser|validator [results.jsonl]
+ * Usage: node conformance_wasm.mjs index|browser|validator [results.jsonl]
  */
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const entry = process.argv[2] ?? "index";
-const pkg = { index: "full", browser: "browser", validator: "validator" }[entry];
-const { AminoError, Engine, init } = await import(`../dist/${entry}.js`);
+import { load } from "./wasm.mjs";
 
-const here = dirname(fileURLToPath(import.meta.url));
-const corpus = join(here, "..", "..", "..", "..", "spec", "conformance");
-await init(readFileSync(join(here, "..", "pkg", pkg, "amino_wasm_bg.wasm")));
+const entry = process.argv[2] ?? "index";
+const { engine: build, AminoError, evaluates } = await load(entry);
+const corpus = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "spec", "conformance");
 
 function expand(expr) {
   const [macro, count, ...rest] = expr.split(":");
@@ -43,26 +41,41 @@ const exact = (key, value, context) =>
     ? BigInt(context.source)
     : value;
 
-function errorResult(e) {
-  if (!(e instanceof AminoError)) throw e;
-  return { ok: false, code: e.code, message: e.message, offset: e.offset };
+const TEST_FUNCTIONS = {
+  fail: () => {
+    throw new Error("corpus test function fail");
+  },
+  is_null: (x) => x === null || x === undefined,
+  is_negative_zero: (x) => Object.is(x, -0),
+  negative_zero: () => -0,
+};
+
+function options(doc) {
+  const ops = doc.operators ?? "standard";
+  const functions = Object.fromEntries(Object.entries(doc.functions ?? {}).map(([n, impl]) => [n, TEST_FUNCTIONS[impl]]));
+  if (typeof ops === "string" || Array.isArray(ops)) return { operators: ops, functions };
+  const customOperators = ops.custom.map((d) => ({
+    symbol: d.token,
+    kind: d.fixity,
+    bindingPower: d.binding_power,
+    ...(d.associativity === undefined ? {} : { associativity: d.associativity }),
+    inputTypes: d.input_types,
+    returnType: d.result_type,
+  }));
+  return { operators: ops.preset, customOperators, functions };
 }
 
-function needsRegistration(doc) {
-  return (doc.operators && typeof doc.operators === "object" && !Array.isArray(doc.operators)) || doc.functions;
+function errorResult(e) {
+  if (!(e instanceof AminoError)) throw e;
+  return { ok: false, code: e.code, message: e.detail, offset: e.offset };
 }
 
 const outcomes = [];
-const skipped = [];
-for (const kind of entry === "validator" ? ["schema", "parse"] : ["schema", "parse", "eval"]) {
+for (const kind of evaluates ? ["schema", "parse", "eval"] : ["schema", "parse"]) {
   for (const name of readdirSync(join(corpus, kind)).filter((f) => f.endsWith(".json")).sort()) {
     const file = `${kind}/${name}`;
     const doc = JSON.parse(readFileSync(join(corpus, kind, name), "utf8"), kind === "eval" ? exact : undefined);
-    if (needsRegistration(doc)) {
-      skipped.push(file);
-      continue;
-    }
-    const engine = kind === "schema" ? null : new Engine(doc.schema, { operators: doc.operators ?? "standard" });
+    const engine = kind === "schema" ? null : build(doc.schema, options(doc));
     if (kind === "eval") {
       for (const t of doc.record_text ?? []) {
         doc.records.find((r) => Number(r.id) === t.id)[t.field] = String.fromCharCode(...t.utf16);
@@ -73,7 +86,7 @@ for (const kind of entry === "validator" ? ["schema", "parse"] : ["schema", "par
       let pass;
       if (kind === "schema") {
         try {
-          new Engine(c.schema).free();
+          build(c.schema).free();
           result = { ok: true };
         } catch (e) {
           result = errorResult(e);
@@ -125,7 +138,6 @@ for (const f of files) {
   console.log(`${f.padEnd(32)} ${String(p).padStart(3)}/${cases.length}`);
 }
 console.log(`${"total".padEnd(32)} ${String(passed).padStart(3)}/${outcomes.length}`);
-for (const f of skipped) console.log(`skipped ${f}: needs custom operator or function registration`);
 for (const o of outcomes.filter((o) => !o.pass)) console.log(`FAIL ${o.file} :: ${o.case} -> ${JSON.stringify(o.result)}`);
 if (process.argv[3]) {
   writeFileSync(process.argv[3], outcomes.map(({ file, case: c, result }) => JSON.stringify({ file, case: c, result })).join("\n") + "\n");

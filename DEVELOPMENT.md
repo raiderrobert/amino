@@ -7,7 +7,7 @@ spec/           the specification: SPEC.md, grammar/ (PEG), and conformance/ (JS
 docs/           language-agnostic docs and ADRs; docs/README.md orders them
 rust/           reference implementation (ADR 008): amino-core, its Python and WebAssembly bindings, and their bench
 python/         the Python host, on the Rust core; README, API.md, tests, toolchain
-typescript/     parse, validate, and evaluate for the browser and Node; no SQL targets
+typescript/     the npm package, on the Rust core compiled to WebAssembly: validate in the browser, evaluate in Node; no SQL targets
 go/             full runtime for services: parse, validate, evaluate, Postgres and ClickHouse targets
 scripts/        shared tooling: check_grammar.py checks the corpus against the grammars; dev-db.sh starts databases
 ```
@@ -47,10 +47,12 @@ go vet ./... && gofmt -l .
 For TypeScript:
 
 ```bash
-cd typescript
-pnpm install
-pnpm typecheck && pnpm build && pnpm test   # tests include the conformance corpus
+cd rust && just build-wasm                   # builds the WebAssembly modules into typescript/wasm/, and the package
+cd ../typescript
+pnpm typecheck && pnpm test                  # tests include the conformance corpus
 ```
+
+Building the WebAssembly modules needs the nightly toolchain pinned in `rust/justfile`, `wasm-bindgen-cli`, and `wasm-opt`; see `rust/README.md`.
 
 The root `justfile` delegates to the hosts that exist; `just --list` shows every recipe:
 

@@ -560,3 +560,24 @@ fn opaque_values_never_conform_and_are_ignored_when_undeclared() {
     assert_eq!(loaded.reports()[1].as_ref().unwrap(), &vec!["y".to_owned()]);
     assert_eq!(engine.compile("x = 1").unwrap().filter_loaded(&loaded).unwrap(), [true, true]);
 }
+
+#[test]
+fn an_inconsistent_struct_from_a_callback_is_an_error() {
+    let engine = Engine::builder("struct P { x: Int }\nmake: (n: Int) -> P\nn: Int")
+        .function(
+            "make",
+            Arc::new(|args| {
+                Ok(Some(match args[0] {
+                    Some(Value::Int(0)) => Value::Struct(99, vec![]),
+                    _ => Value::Struct(0, vec![]),
+                }))
+            }),
+        )
+        .build()
+        .unwrap();
+    let rule = engine.compile("make(n) is missing").unwrap();
+    let outcomes = rule.outcomes(&[Json::parse(r#"{"n": 0}"#).unwrap(), Json::parse(r#"{"n": 1}"#).unwrap()]);
+    for o in outcomes {
+        assert!(matches!(o, Ok(Outcome::Error(_))), "{o:?}");
+    }
+}

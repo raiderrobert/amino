@@ -82,7 +82,7 @@ jobs:
       - run: cargo check --locked -p amino-py
 
   wrappers:
-    name: WebAssembly and Python bindings
+    name: WebAssembly builds, the npm package, and the Python binding
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -120,11 +120,49 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: ${{ env.PNPM_VERSION }}
-      - name: Build the bindings and compare them with the core
+      - name: Build the bindings and the npm package, run its tests, and compare the bindings with the core
         env:
           RUSTUP_TOOLCHAIN: ${{ env.RUST_TOOLCHAIN }}
           AMINO_WASM_TOOLCHAIN: ${{ env.WASM_TOOLCHAIN }}
         run: just wrappers
+      - name: Type-check the npm package
+        working-directory: typescript
+        run: pnpm typecheck
+      - name: Pack the npm package and check its contents
+        working-directory: typescript
+        run: |
+          pnpm pack --pack-destination "$RUNNER_TEMP/npm"
+          tar tzf "$RUNNER_TEMP"/npm/raiderrobert-amino-*.tgz > "$RUNNER_TEMP/contents"
+          for f in package/LICENSE package/README.md package/CHANGELOG.md package/dist/full-node.js package/dist/validator-web.js \
+                   package/wasm/full/amino_full_bg.wasm package/wasm/browser/amino_browser_bg.wasm \
+                   package/wasm/validator/amino_validator_bg.wasm; do
+            grep -qx "$f" "$RUNNER_TEMP/contents" || { echo "missing $f"; exit 1; }
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/npm/raiderrobert-amino-*.tgz
+          if-no-files-found: error
+
+  npm-consumer:
+    name: npm package in a fresh project (Node ${{ matrix.node }})
+    needs: wrappers
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["20", "22", "24", "26"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/npm
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Install the tarball, load each entry point, type-check old code, and bundle with esbuild and Vite
+        run: bash typescript/consumer/run.sh "$RUNNER_TEMP"/npm/raiderrobert-amino-*.tgz
 
   python:
     name: Python package
