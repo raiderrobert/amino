@@ -55,12 +55,13 @@ Decisions are now validated as [SPEC.md §8](../spec/SPEC.md#8-records) says:
 
 ### Registering custom types
 
-- `register_type()` no longer replaces a type. A name that is already a custom type, including a built-in such as `email` or `ipv4`, raises `SchemaValidationError` ([SPEC.md §5.7](../spec/SPEC.md#57-custom-types)). Register a new name and use it in the schema.
+- `register_type()` no longer replaces a type. A name that is already a custom type, including a built-in such as `email` or `ipv4`, raises `SchemaValidationError` ([SPEC.md §5.7](../spec/SPEC.md#57-custom-types)). Register a new name and use it in the schema. These errors, and an unknown base type, have the code `config`, as the npm and Go packages report them.
 - A schema may now name a type that is registered after `load_schema()`. A schema that refers to an unregistered type, such as `ip: newtype`, used to raise `SchemaValidationError` at once; now the schema is validated when registration closes. Errors no registration could fix, such as a duplicate name, are still raised by `load_schema()`. With more than four unregistered type names, only a duplicate name is raised then, and everything else waits for registration to close.
 
 ### Registering custom operators
 
-- `input_types` and `return_type` must name types as schema text writes them: `("Int", "Int")`, `("ipv4", "cidr")`, `("List[Str]",)`. The default `("*", "*")` and any other `*` raise `ValueError`; the type check picks among overloads by operand type ([SPEC.md §7.5](../spec/SPEC.md#75-overloads-and-custom-operators)).
+- `input_types` and `return_type` must name types as schema text writes them: `("Int", "Int")`, `("ipv4", "cidr")`, `("List[Str]",)`. The default `("*", "*")` and any other `*` raise `ConfigError`, which is a `ValueError` too; the type check picks among overloads by operand type ([SPEC.md §7.5](../spec/SPEC.md#75-overloads-and-custom-operators)).
+- `kind="postfix"`, which was accepted and parsed as infix, raises `ConfigError`, as do an unknown `associativity`, a definition with both or neither of `symbol` and `keyword`, and a binding power that is not a positive integer. These raised a plain `ValueError` before, or an `OverflowError` for a negative binding power.
 - Associativity is respected. Before, every operator was left-associative. Without `associativity`, an infix operator now takes the associativity of the operators already at its binding power, so an operator at 40 is non-associative like the comparisons, and `a near b near c` is a syntax error.
 - A registration [SPEC.md §6.5](../spec/SPEC.md#65-custom-operators-and-derived-grammars) forbids raises `OperatorConflictError`: for example, `associativity="left"` at binding power 40, or a built-in token such as `=` with another binding power.
 - Prefix operators are type-checked like infix ones.
@@ -79,6 +80,7 @@ An unknown preset name, and an unknown token in a preset list, raise `ConfigErro
 - `fn` on `BinaryOp` and `UnaryOp` is the implementation of the custom operator the type check selected, and `None` for a built-in operator, which had a Python lambda before.
 - `PresenceTest` is a new node type. A target that walks the tree should handle it or raise `UnsupportedExpressionError`.
 - `Expression.schema.get_field()` follows a dotted path one field at a time instead of looking it up in an index of every path. The first `Engine.parse()` built that index, which took time exponential in the depth of a schema whose structs share nested structs: about three minutes for 24 levels. Lookups and `parse()` now take time linear in the schema, and find the same fields.
+- A `SchemaRegistry` built from `parse_schema()` without an engine writes its declarations back as the npm and Go packages write theirs: constraints in the order the schema wrote them and any added ones after, by key, a float as a float literal where one can stand, and an integer outside the `Int` range as an exact float where a float can stand. `export_schema()` raises `SchemaValidationError` for anything schema text cannot say, such as a name that is not a name or is a reserved word, a type that does not parse, a string with a quote or a line break, or a number no literal can hold where it is. Before, it wrote such text as it was, so `'it's'` came out unquoted and the result did not load.
 
 ### SQL targets
 

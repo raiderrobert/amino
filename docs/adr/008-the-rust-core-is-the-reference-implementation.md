@@ -18,7 +18,7 @@ Today three hosts implement the language separately: Python, Go, and TypeScript.
 
 Python stops being the reference implementation. It stays a host, with its own expected failures, until its internals move onto the core.
 
-The corpus and the grammar check stay the judge. Once phases 2 to 4 put the other hosts on the core, there is one implementation of the language, and no second host shows where it and the spec part ways. Comparing the bindings with the core on generated inputs tests the bindings, not the language. A behavior that only the core's own tests hold, such as the matching rule for `Bool`-based custom types (§9.8), which the corpus cannot express yet, is a gap in the corpus, not a rule the core decided.
+The corpus and the grammar check stay the judge. Once phases 2 to 4 put the other hosts on the core, there is one implementation of the language, and no second host shows where it and the spec part ways. Comparing the bindings with the core on generated inputs tests the bindings, not the language. A behavior that only the core's own tests hold is a gap in the corpus, not a rule the core decided. The matching rule for `Bool`-based custom types (§9.8) was one, until the corpus learned to register custom types (`spec/conformance/eval/custom-types.json`).
 
 **Why**: the core is the only implementation that passes the whole corpus, and the one the other hosts are moving onto.
 

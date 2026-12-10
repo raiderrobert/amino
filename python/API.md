@@ -49,7 +49,7 @@ engine.register_type(name: str, base: str, validator: Callable[[object], bool]) 
 
 Makes `name` usable as a type in the schema and in operator signatures. `base` is one of `"Str"`, `"Int"`, `"Float"`, `"Bool"`. `validator` runs during decision validation on a value of the base type; an `Exception` counts as a rejection.
 
-Raises `SchemaValidationError` for a name that cannot be a custom type: one that is not a name, a reserved word, a primitive or reserved type name, or already a custom type of the engine, including the built-in ones ([SPEC.md §5.7](../spec/SPEC.md#57-custom-types)).
+Raises `SchemaValidationError`, with the code `config`, for a `base` that is not one of those, or a name that cannot be a custom type: one that is not a name, a reserved word, a primitive or reserved type name, or already a custom type of the engine, including the built-in ones ([SPEC.md §5.7](../spec/SPEC.md#57-custom-types)).
 
 Built-in custom types: `ipv4`, `ipv6`, `cidr`, `email`, `uuid`, all with base `Str`.
 
@@ -69,9 +69,9 @@ engine.register_operator(
 ) -> None
 ```
 
-Exactly one of `symbol` or `keyword`. `"postfix"` is accepted but not implemented; it parses as infix. Without `associativity`, an infix operator takes the associativity of the operators already at its binding power, such as `"none"` at 40 with the comparisons, and is otherwise left-associative.
+Exactly one of `symbol` or `keyword`, a `kind` of `"infix"` or `"prefix"`, an `associativity` of `"left"`, `"right"`, or `"none"`, and a positive integer `binding_power`; anything else raises `ConfigError`, which is a `ValueError` too. Without `associativity`, an infix operator takes the associativity of the operators already at its binding power, such as `"none"` at 40 with the comparisons, and is otherwise left-associative.
 
-`input_types` and `return_type` name types as schema text writes them. `input_types` has a default for compatibility, `("*", "*")`, but the `*` wildcard raises `ValueError`; a type the schema does not know raises `ConfigError` when registration closes. The same token with other input types is an overload, and the type check picks a definition by the operand types as [SPEC.md §7.5](../spec/SPEC.md#75-overloads-and-custom-operators) says. A registration [SPEC.md §6.5](../spec/SPEC.md#65-custom-operators-and-derived-grammars) forbids raises `OperatorConflictError`: a second definition with the same input types, a built-in token with another binding power or associativity, or a binding power another operator uses with another fixity or associativity.
+`input_types` and `return_type` name types as schema text writes them. `input_types` has a default for compatibility, `("*", "*")`, but the `*` wildcard raises `ConfigError`; a type the schema does not know raises `ConfigError` when registration closes. The same token with other input types is an overload, and the type check picks a definition by the operand types as [SPEC.md §7.5](../spec/SPEC.md#75-overloads-and-custom-operators) says. A registration [SPEC.md §6.5](../spec/SPEC.md#65-custom-operators-and-derived-grammars) forbids raises `OperatorConflictError`: a second definition with the same input types, a built-in token with another binding power or associativity, or a binding power another operator uses with another fixity or associativity.
 
 `fn` gets the operand values converted as function arguments are, and must return a value of `return_type`. It is not called when an operand is unknown or an error. Exceptions behave as they do for functions. Custom operators run on the Python target only; SQL targets raise `UnsupportedExpressionError`.
 
