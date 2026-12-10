@@ -380,12 +380,12 @@ describe("the old public API", () => {
   it("an operator's kind and associativity must be ones the core knows", () => {
     const op = { symbol: "~~", bindingPower: 35, inputTypes: ["Int", "Int"], returnType: "Bool", fn: () => true };
     const bad = [
-      { ...op, kind: "postfix" },
       { ...op, associativity: "sideways" },
       { ...op, associativity: "left\nT\tevil\tInt\t" },
       { ...op, inputTypes: "Int" },
     ];
     for (const def of bad) expect(code(() => loadSchema("x: Int", { customOperators: [def as never] })), JSON.stringify(def)).toBe("config");
+    expect(code(() => loadSchema("x: Int", { customOperators: [{ ...op, kind: "postfix" } as never] }))).toBe("operator_conflict");
     expect(loadSchema("x: Int", { customOperators: [op] }).eval([{ id: "r", expr: "x ~~ 1" }], { x: 1 }).matched).toEqual(["r"]);
   });
 
