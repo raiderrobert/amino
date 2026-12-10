@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased: the package runs on the Rust core
+## 0.2.0: the package runs on the Rust core
 
 The package now parses, type-checks, validates records, and evaluates with the Rust core in [`../rust/amino-core`](../rust/README.md), compiled to WebAssembly by [`../rust/amino-ffi`](../rust/README.md) and run with wazero, with no cgo. `LoadSchema`, the options, `Engine`, `Expression`, `CompiledRules`, `ParseSchema`, `Schema`, the tree's node types, and `Error` keep their names, and the package follows [SPEC.md](../spec/SPEC.md), passing every corpus case. The old pure Go version broke a number of the spec's rules, and fixing them changes what some code sees. This section lists every change an existing user can notice, with what to do about it. One signature changes: `Schema.Export` now returns an error too.
 
@@ -114,6 +114,11 @@ Measured with `../rust/bench/go/bench.sh` on an Apple M2 Pro with Go 1.27, again
 | The same on 12 goroutines at once: wall time divided by 12, a measure of throughput, not of the latency one caller sees | 0.27 ms | 0.33 ms |
 
 Evaluation is slower because each record is copied into the module and validated there, against the whole schema, before any rule runs.
+
+### Known limits
+
+- Every process pays the first engine's compile, about 200 ms, again. Long-running services pay it once, but command-line tools and other short-lived processes pay it on every run. wazero can keep the compiled module on disk for later processes; [#35](https://github.com/raiderrobert/amino/issues/35) tracks using that.
+- Where wazero has no compiler, anything but amd64 and arm64, the package interprets the module. That is much slower, and it supports at most 8 distinct operator binding powers and a maximum depth of 191 for the standard operators.
 
 ### Struct literals
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased: the package runs on the Rust core, compiled to WebAssembly
+## 0.2.0: the package runs on the Rust core, compiled to WebAssembly
 
 The package now parses, type-checks, validates records, and evaluates with the Rust core in [`../rust/amino-core`](../rust/README.md), compiled to WebAssembly. `loadSchema()`, `Engine`, `Expression`, `CompiledRules`, `parseSchema()`, `Schema`, and `AminoError` keep their names and signatures, and the package follows [SPEC.md](../spec/SPEC.md), passing every corpus case that applies to it. The old pure-TypeScript version broke a number of the spec's rules, and fixing them changes what some code sees. This section lists every change an existing user can notice, with what to do about it.
 
@@ -8,9 +8,23 @@ The package now parses, type-checks, validates records, and evaluates with the R
 
 - The package ships three WebAssembly modules in `wasm/`, and three entry points: `@raiderrobert/amino`, the default, which validates and evaluates and matches `pattern` constraints in linear time; `@raiderrobert/amino/validator`, which only validates and is the smallest; and `@raiderrobert/amino/browser`, which evaluates with the browser's `RegExp` and must not evaluate untrusted records on a server ([ADR 008](../docs/adr/008-the-rust-core-is-the-reference-implementation.md)). See the README for sizes.
 - In Node each entry point loads its module synchronously, so `import` works as before. Elsewhere it loads the module with top-level `await` from `new URL("amino_<build>_bg.wasm", import.meta.url)`. The README says what Vite and esbuild need; other bundlers need top-level `await` and each `.wasm` file where its URL points.
-- Node 20 or newer. `pnpm add github:…#path:typescript` no longer works, because the WebAssembly modules are built, not committed: build the package from a full checkout with the Rust toolchain pinned in `rust/justfile`, pack it, and install the tarball. `pnpm pack` refuses to pack an unbuilt package, and the package is marked private until it is published.
-- The default entry point checks an expression as the user types about 2.5 times faster than the pure-TypeScript package, evaluates one rule over 1,200 records slightly faster (0.72 ms against 0.75 ms on Node 26 on an Apple M-series Mac), and evaluates small batches about twice as fast. The `browser` entry point, compiled for size, is about a quarter slower on the large batch. `rust/bench/results/ts.json` has the numbers.
+- Node 20 or newer. The package is on npm as `@raiderrobert/amino`. `pnpm add github:…#path:typescript` no longer works, because the WebAssembly modules are built, not committed: to try unreleased changes, build the package from a full checkout with the Rust toolchain pinned in `rust/justfile`, pack it, and install the tarball. `pnpm pack` refuses to pack an unbuilt package.
+- The package is larger: the pure-TypeScript package was 7.5 KB gzipped, and the entry points are now 228.5 KB for the default, 102.6 KB for `browser`, and 44.2 KB for `validator`, gzipped, WebAssembly and JavaScript together.
 - An `Engine`, `CompiledRules`, or their records hold WebAssembly memory. The garbage collector frees it, but slowly; call the new `free()` to free it at once, for example when compiling rules per request. Freeing twice does nothing, and an engine or rule set used after it is freed, or rules whose engine is freed, throw `config`; that holds for a rule set with no rules too. Callbacks that refer back to their engine do not keep it alive.
+
+### Speed
+
+Measured with `rust/bench/bench_ts.mjs` on Node 26 on an Apple M-series Mac, against the pure-TypeScript package, with each evaluation warmed before it is timed ([#37](https://github.com/raiderrobert/amino/pull/37)). The corpus row uses the 68 eval corpus expressions both versions compile. `rust/bench/results/ts.json` has the numbers.
+
+| Workload | Pure TypeScript | Now |
+|---|---|---|
+| Checking each keystroke of the corpus expressions, mean | 7.6 µs | 3.2 µs |
+| One rule over 1,200 records, with the full `MatchResult` | 0.75 ms | 0.72 ms |
+| The same with the `browser` entry point | 0.75 ms | 1.01 ms |
+| Each eval corpus expression against each of its records | 1.31 µs | 0.62 µs |
+| 1, 10, and 30 rules over 1,200 records of two fields | 0.30, 0.96, and 2.02 ms | 0.28, 0.83, and 1.89 ms |
+
+Records reach the WebAssembly module in a compact binary form, written once per call, so a large batch costs about what it did before and a small one less. The `browser` entry point is compiled for size, which makes it slower on large batches.
 
 ### Expressions are checked as the spec says
 
