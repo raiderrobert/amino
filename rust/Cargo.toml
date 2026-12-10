@@ -21,6 +21,15 @@ inherits = "release"
 opt-level = "z"
 panic = "abort"
 
+[profile.wasm-full]
+inherits = "wasm"
+
+[profile.wasm-full.package.amino-core]
+opt-level = 3
+
+[profile.wasm-full.package.amino-wasm]
+opt-level = 3
+
 [profile.ffi]
 debug = false
 inherits = "release"
