@@ -319,7 +319,6 @@ export class CompiledRules {
 
   private released = false;
   private declared: ReadonlySet<string> | undefined;
-  private functionRules: boolean | undefined;
 
   /**
    * Get one from `Engine.compile`. Constructed directly, as the old package allowed, it takes rules written as
@@ -356,8 +355,7 @@ export class CompiledRules {
    */
   private load(decisions: readonly Record<string, unknown>[]): Loaded {
     if (this.released) throw new AminoError("config", "the rule set was freed");
-    this.functionRules ??= this.rules.some((r) => !("rule" in r));
-    const functionRules = this.functionRules;
+    const functionRules = this.rules.some((r) => !("rule" in r));
     const read: Read = functionRules ? { fields: [], ids: [] } : { ids: [] };
     const records = this.core.load(decisions, read);
     const missing: string[][] = [];

@@ -4,7 +4,12 @@
  * a value with no JSON form conforms to no type (SPEC.md §8.1, §8.2).
  */
 
-const MAX_DEPTH = 128;
+/**
+ * How many arrays and objects may enclose a value in a record, the record included. A container nested deeper is
+ * written as a value that conforms to no type, where the core's JSON reader stopped: 128 levels counting the array of
+ * records.
+ */
+const MAX_DEPTH = 127;
 const START = 1 << 16;
 const KEEP = 1 << 20;
 
@@ -183,8 +188,8 @@ class Writer {
   /**
    * Writes one value. Its own enumerable properties are read directly, each once: `toJSON` is never called.
    * `undefined` makes a property absent and an array element null. A value with no JSON form, such as a function, a
-   * symbol, a container that contains itself, or one nested deeper than 128 levels, is written as a value that
-   * conforms to no type.
+   * symbol, a container that contains itself, or one nested deeper than `MAX_DEPTH` allows, is written as a value
+   * that conforms to no type. `path` holds the containers that enclose the value, its record first.
    */
   value(value: unknown, path: object[], copy?: Copy): void {
     if (copy !== undefined) copy.value = value;
@@ -230,12 +235,14 @@ class Writer {
     if (Array.isArray(value)) {
       const items: unknown[] | undefined = copy === undefined ? undefined : [];
       this.u8(LIST);
-      this.u32(value.length);
-      for (let i = 0; i < value.length; i++) {
+      const count = this.hole();
+      let i = 0;
+      for (; i < value.length; i++) {
         const child: Copy | undefined = items === undefined ? undefined : { value: undefined };
         this.value(value[i], path, child);
         if (items !== undefined) items.push(child?.value);
       }
+      this.patch(count, i);
       if (copy !== undefined) copy.value = items;
     } else {
       const fields: [string, unknown][] | undefined = copy === undefined ? undefined : [];
@@ -276,9 +283,10 @@ export function encodeRecords(
   spare = undefined;
   try {
     w.at = 0;
-    w.u32(records.length);
+    const count = w.hole();
     const path: object[] = [records];
-    for (let i = 0; i < records.length; i++) {
+    let i = 0;
+    for (; i < records.length; i++) {
       const record = records[i];
       const isObject = record !== null && typeof record === "object" && !Array.isArray(record);
       if (!isObject || isRawJSON(record)) {
@@ -322,6 +330,7 @@ export function encodeRecords(
         read.ids.push(sawId ? id : (record as Record<string, unknown>)["id"]);
       }
     }
+    w.patch(count, i);
     return w.bytes.subarray(0, w.at);
   } finally {
     if (w.bytes.length <= KEEP) spare = w;
