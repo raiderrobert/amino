@@ -1,6 +1,8 @@
 import dataclasses
 from collections.abc import Callable
 
+from amino.errors import ConfigError
+
 
 @dataclasses.dataclass
 class OperatorDef:
@@ -16,12 +18,17 @@ class OperatorDef:
     return_type: str = "Bool"
 
     def __post_init__(self):
+        """Raises ConfigError, which is a ValueError too, for a definition the core cannot take."""
         if bool(self.symbol) == bool(self.keyword):
-            raise ValueError("OperatorDef requires exactly one of symbol or keyword")
-        if self.kind not in ("infix", "prefix", "postfix"):
-            raise ValueError(f"kind must be 'infix' or 'prefix', got {self.kind!r}")
+            raise ConfigError("OperatorDef requires exactly one of symbol or keyword")
+        if self.kind not in ("infix", "prefix"):
+            raise ConfigError(f"kind must be 'infix' or 'prefix', got {self.kind!r}")
         if self.associativity not in ("left", "right", "none"):
-            raise ValueError(f"associativity must be 'left', 'right', or 'none', got {self.associativity!r}")
+            raise ConfigError(f"associativity must be 'left', 'right', or 'none', got {self.associativity!r}")
+        if isinstance(self.binding_power, bool) or not isinstance(self.binding_power, int):
+            raise ConfigError(f"binding power must be a positive integer, got {self.binding_power!r}")
+        if not 0 < self.binding_power <= 0xFFFFFFFF:
+            raise ConfigError(f"binding power must be a positive integer, got {self.binding_power!r}")
         self.input_types = tuple(self.input_types)
 
     @property
