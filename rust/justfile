@@ -42,11 +42,14 @@ _wasm variant flags:
     wasm-bindgen --target web --out-name amino_{{variant}} --out-dir ../typescript/wasm/{{variant}} target/{{variant}}/wasm32-unknown-unknown/wasm/amino_wasm.wasm
     wasm-opt -Oz --converge --strip-debug --strip-producers {{wasm_features}} -o ../typescript/wasm/{{variant}}/amino_{{variant}}_bg.wasm ../typescript/wasm/{{variant}}/amino_{{variant}}_bg.wasm
 
-# Build the core as the WebAssembly module the Go package embeds, ../go/internal/core/amino.wasm. The build is
-# reproducible: the same toolchain, wasm-opt version, and sources give the same bytes on any machine, and CI checks
-# that the committed module matches.
+# Build the core as the WebAssembly module the Go package embeds, ../go/internal/core/amino.wasm. It uses the
+# stable toolchain CI pins as RUST_TOOLCHAIN, with its prebuilt standard library, not the nightly one, so that the
+# bytes depend on the sources and the tool versions and not on the machine: CI checks that the committed module
+# matches. Change the default here when CI's RUST_TOOLCHAIN changes.
+ffi_toolchain := env("AMINO_FFI_TOOLCHAIN", "1.100.1")
+
 build-go:
-    RUSTUP_TOOLCHAIN={{wasm_toolchain}} RUSTFLAGS="{{wasm_rustflags}} --remap-path-prefix=$(cd .. && pwd)=/amino --remap-path-prefix=$HOME=/home" cargo build --locked -p amino-ffi --target wasm32-unknown-unknown --profile ffi --target-dir target/ffi {{wasm_build_std}}
+    RUSTUP_TOOLCHAIN={{ffi_toolchain}} RUSTFLAGS="--remap-path-prefix=$(cd .. && pwd)=/amino --remap-path-prefix=$HOME=/home" cargo build --locked -p amino-ffi --target wasm32-unknown-unknown --profile ffi --target-dir target/ffi
     wasm-opt -O3 --converge --strip-debug --strip-producers {{wasm_features}} -o ../go/internal/core/amino.wasm target/ffi/wasm32-unknown-unknown/ffi/amino_ffi.wasm
 
 # Build the wheel of the amino package in ../python, which carries the Python binding, and install it into bench/.venv.

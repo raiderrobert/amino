@@ -100,6 +100,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust
@@ -131,7 +132,7 @@ jobs:
       - name: Check that the Go package's WebAssembly module is built from these sources
         env:
           RUSTUP_TOOLCHAIN: ${{ env.RUST_TOOLCHAIN }}
-          AMINO_WASM_TOOLCHAIN: ${{ env.WASM_TOOLCHAIN }}
+          AMINO_FFI_TOOLCHAIN: ${{ env.RUST_TOOLCHAIN }}
         run: |
           just build-go
           git diff --stat --exit-code -- ../go/internal/core/amino.wasm
