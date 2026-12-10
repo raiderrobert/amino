@@ -4,15 +4,15 @@ The reference implementation of [`../spec/SPEC.md`](../spec/SPEC.md) ([ADR 008](
 
 - `amino-core/`: schema processor, expression validator, and evaluator, on stable Rust. `tests/conformance.rs` runs the corpus; `tests/grammar_oracle.rs` compares the parsers, accepted texts and parse trees, with `spec/grammar/*.peg` and the grammars SPEC.md §6.5 derives for custom operators; `tests/semantics.rs` covers what the corpus cannot, including the stack limits.
 - `amino-py/`: PyO3 bindings, the extension module `amino._native` of the `amino` package in [`../python/`](../python/README.md), which maturin builds as one abi3 wheel per platform for Python 3.10 and later. They take custom types, custom operators, and functions with Python implementations, and give the package the checked tree its SQL targets walk.
-- `amino-wasm/`: wasm-bindgen bindings in three builds, which the npm package in [`../typescript/`](../typescript/README.md) is built on. They take custom types, custom operators, and functions whose implementations the package calls through one JavaScript dispatcher. `just build-wasm` writes them to `../typescript/wasm/` and builds the package into `../typescript/dist/`.
+- `amino-wasm/`: wasm-bindgen bindings in three builds, which the npm package in [`../typescript/`](../typescript/README.md) is built on. They take custom types, custom operators, and functions whose implementations the package calls through one JavaScript dispatcher. Records cross in the binary form `amino-core/src/wire.rs` describes, so the core reads numbers and strings without parsing text. `just build-wasm` writes them to `../typescript/wasm/` and builds the package into `../typescript/dist/`.
 
   | Build | Package entry point | Evaluates | `pattern` matcher | gzip, with the package's JavaScript | For |
   |---|---|---|---|---|---|
-  | `validator` | `@raiderrobert/amino/validator` | no | none needed | 43.8 KB | the browser composer |
-  | `browser` | `@raiderrobert/amino/browser` | yes | the browser's `RegExp`, which backtracks | 94.9 KB | evaluating in the browser, in a Web Worker for records the user did not write; never on a server |
-  | `full` | `@raiderrobert/amino` | yes | the `regex` crate, linear time | 199.5 KB | Node services |
+  | `validator` | `@raiderrobert/amino/validator` | no | none needed | 44.2 KB | the browser composer |
+  | `browser` | `@raiderrobert/amino/browser` | yes | the browser's `RegExp`, which backtracks | 102.7 KB | evaluating in the browser, in a Web Worker for records the user did not write; never on a server |
+  | `full` | `@raiderrobert/amino` | yes | the `regex` crate, linear time | 228.2 KB | Node services |
 
-  The WebAssembly builds refuse a configured maximum depth above 250, since the JavaScript engine's call stack, not the core, bounds their recursion (ADR 008).
+  The `validator` and `browser` builds are compiled for size. The `full` build compiles the core and the bindings for speed, with the Cargo profile `wasm-full`, which costs about 20 KB gzipped and halves the time it takes to load records. The WebAssembly builds refuse a configured maximum depth above 250, since the JavaScript engine's call stack, not the core, bounds their recursion (ADR 008).
 
 - `amino-ffi/`: a C ABI over the core with no glue generator, built as the WebAssembly module the Go package in [`../go/`](../go/README.md) embeds and runs with wazero. Data crosses as small binary messages; custom types, custom operators, and functions call back into the host through two imported functions. `just build-go` writes the module to `../go/internal/core/amino.wasm`, which is committed, since `go get` takes source from Git. The build is reproducible, and CI fails if the committed module differs from a fresh build by a byte.
 - `bench/`: checks that the bindings give the same answers as the core, and benchmarks the npm, Python, and Go packages. Results are in `bench/results/`.
