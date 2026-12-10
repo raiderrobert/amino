@@ -65,7 +65,7 @@ engine, err := amino.LoadSchema(schemaText,
 )
 ```
 
-The maximum depth can be at most 250. Custom operators at new binding powers add precedence levels, each of which adds to the stack a nested expression needs, so an engine whose maximum depth and levels together need more stack than the module has is refused with `config`: the default depth of 100 fits 15 custom levels. Where wazero interprets the module, its interpreter's fixed number of call frames lowers that: the standard operators fit a maximum depth of 171, and the default depth fits 3 custom levels.
+The maximum depth can be at most 250. Each distinct binding power of an engine's operators adds a precedence level, and each level adds to the stack a nested expression needs, so the module supports 19 distinct binding powers, 15 beyond the built-in ones, and refuses more with `config`; every operator set it accepts supports the default depth of 100. Where wazero interprets the module, its interpreter's fixed number of call frames lowers that to 8 distinct binding powers and a maximum depth of 191 for the standard operators.
 
 Functions, custom operators, and custom type validators receive values of their declared types: `int64`, `float64`, `string`, `bool`, `[]any`, or `map[string]any` for a struct, with `nil` for a missing field or an optional argument with no value. A callback may call the package again, even the same engine. A callback that panics fails its rule, and once the call into the package returns, the panic continues in the calling goroutine.
 
@@ -89,7 +89,7 @@ Any other error wraps `amino.ErrCoreFailed`: the WebAssembly core itself failed,
 
 The numbers come from `../rust/bench/go/bench.sh` on an Apple M2 Pro with Go 1.27, and are in `../rust/bench/results/go.json`, beside the pure Go version's.
 
-- **Startup.** The first engine in a process compiles the WebAssembly module, which took 185 to 206 ms. Later engines take about 22 µs. On platforms where wazero has no compiler, anything other than amd64 and arm64, it interprets the module, which is much slower.
+- **Startup.** The first engine in a process compiles the WebAssembly module, which took 185 to 206 ms. Later engines take about 22 µs. Where wazero's compiler cannot run, on platforms other than amd64 and arm64 or where executable memory cannot be mapped, the package falls back to wazero's interpreter, which is much slower.
 - **Size.** The module is 643 KB, 252 KB gzipped. A program that evaluates one rule is 5.8 MB stripped, against 2.4 MB with the pure Go version; most of the difference is wazero's compiler.
 - **Memory.** Each evaluation runs in an instance of the module, which starts at 1.2 MB of memory and grows to fit the largest batch it has evaluated; it does not shrink. Goroutines evaluating at the same time use different instances, and the package keeps up to `GOMAXPROCS` of them idle, or 4 if that is more.
 - **Speed.** Checking an expression as a user types took 0.9 µs a keystroke, against 4.0 µs. Evaluating one rule against 1,200 records took 2.2 ms, against 0.9 ms: records are copied into the module and validated there.
