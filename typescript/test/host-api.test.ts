@@ -133,3 +133,42 @@ describe("export", () => {
     });
   }
 });
+
+describe("nesting and operator levels", () => {
+  const levels = (n: number): OperatorDef[] =>
+    Array.from({ length: n }, (_, i) => ({
+      keyword: `op${i}`,
+      bindingPower: 50 + i,
+      associativity: "left" as const,
+      inputTypes: ["Int", "Int"],
+      returnType: "Int",
+      fn: (a: unknown) => a,
+    }));
+  const deepest = (n: number, depth: number): string =>
+    (Array.from({ length: n }, (_, i) => `a op${i} `).join("") + "(").repeat(depth) + "a" + ")".repeat(depth) + " > 0";
+
+  for (const [n, depth] of [
+    [15, 100],
+    [11, 125],
+    [3, 250],
+    [0, 250],
+  ] as const) {
+    it(`${n} custom levels run the deepest expressions at a maximum depth of ${depth}`, () => {
+      const engine = loadSchema("a: Int", { customOperators: levels(n), maxDepth: depth, maxLength: 1_000_000 });
+      for (const text of [deepest(n, depth), "(".repeat(depth) + "a" + ")".repeat(depth) + " > 0"]) {
+        expect(engine.eval([{ id: "r", expr: text }], { a: 1 }).matched).toEqual(["r"]);
+      }
+    });
+  }
+
+  for (const [n, depth] of [
+    [16, 100],
+    [12, 125],
+    [4, 250],
+    [64, 50],
+  ] as const) {
+    it(`${n} custom levels at a maximum depth of ${depth} need more stack than the build has, so the engine is refused`, () => {
+      expect(codeOf(() => loadSchema("a: Int", { customOperators: levels(n), maxDepth: depth }))).toBe("config");
+    });
+  }
+});

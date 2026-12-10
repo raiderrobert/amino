@@ -2,6 +2,7 @@ package amino_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -212,5 +213,41 @@ func TestHostExport(t *testing.T) {
 				t.Fatalf("export:\n%s\nwant:\n%s\n%v", got, c.Export, err)
 			}
 		})
+	}
+}
+
+func TestNestingAndOperatorLevels(t *testing.T) {
+	levels := func(n, depth int) []amino.Option {
+		opts := []amino.Option{amino.WithMaxDepth(depth), amino.WithMaxLength(1_000_000)}
+		for i := 0; i < n; i++ {
+			opts = append(opts, amino.WithOperator(amino.OperatorDef{
+				Keyword: fmt.Sprintf("op%d", i), BindingPower: 50 + i, Associativity: "left",
+				InputTypes: []string{"Int", "Int"}, ReturnType: "Int",
+				Fn: func(args ...any) (any, error) { return args[0], nil },
+			}))
+		}
+		return opts
+	}
+	for _, c := range [][2]int{{15, 100}, {11, 125}, {3, 250}, {0, 250}} {
+		n, depth := c[0], c[1]
+		e := mustEngine(t, "a: Int", levels(n, depth)...)
+		head := ""
+		for i := 0; i < n; i++ {
+			head += fmt.Sprintf("a op%d ", i)
+		}
+		for _, text := range []string{
+			strings.Repeat(head+"(", depth) + "a" + strings.Repeat(")", depth) + " > 0",
+			strings.Repeat("(", depth) + "a" + strings.Repeat(")", depth) + " > 0",
+		} {
+			r, err := e.Eval([]amino.Rule{{ID: "r", Expr: text}}, map[string]any{"a": 1}, nil)
+			if err != nil || len(r.Matched) != 1 {
+				t.Fatalf("%d levels at depth %d: %+v %v", n, depth, r, err)
+			}
+		}
+	}
+	for _, c := range [][2]int{{16, 100}, {12, 125}, {4, 250}, {64, 50}} {
+		if _, err := amino.LoadSchema("a: Int", levels(c[0], c[1])...); code(err) != amino.CodeConfig {
+			t.Fatalf("%d levels at depth %d: %v", c[0], c[1], err)
+		}
 	}
 }

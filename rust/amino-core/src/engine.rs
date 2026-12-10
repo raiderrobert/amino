@@ -29,6 +29,15 @@ pub const MAX_CONFIGURABLE_DEPTH: usize = 1_000;
 /// The largest maximum depth a deployer can configure on WebAssembly; see the native constant.
 #[cfg(target_family = "wasm")]
 pub const MAX_CONFIGURABLE_DEPTH: usize = 250;
+/// On WebAssembly, how much nesting the engine's call stack holds, counted as levels of nesting times precedence
+/// levels: parsing passes through every precedence level for each level of nesting, and checking, lowering, and
+/// evaluating recurse through the operators applied, at most one per level and with frames about half as large. An
+/// engine with `n` precedence levels takes about `3n + 2` of these units per level of nesting. In V8 and in wazero,
+/// with the 1 MiB stack the builds have, the worst expression shapes overflowed at about 8,500 units; this is about
+/// 70% of that. The standard operator set, with 4 levels, fits a maximum depth of 250; at the default maximum depth
+/// of 100, an engine fits 15 custom operator levels beside the 4 built-in ones.
+#[cfg(target_family = "wasm")]
+pub const WASM_NESTING_BUDGET: usize = 6_000;
 /// The largest maximum length a deployer can configure (SPEC.md §6.6 allows refusing more than 1,000,000).
 pub const MAX_CONFIGURABLE_LENGTH: usize = 1_000_000;
 
@@ -155,6 +164,22 @@ impl EngineBuilder {
         }
         let schema = Schema::with_matcher(&self.schema, self.custom_types, self.matcher)?;
         let defs: Vec<OperatorDef> = self.operators.iter().map(|(d, _)| d.clone()).collect();
+        let ops = operator_set(&defs);
+        #[cfg(target_family = "wasm")]
+        {
+            let units = 3 * ops.levels.len() + 2;
+            if self.max_depth.saturating_mul(units) > WASM_NESTING_BUDGET {
+                return Err(Error::new(
+                    Code::Config,
+                    format!(
+                        "with {} operator levels, this WebAssembly build supports a maximum depth of at most {}: \
+                         lower the maximum depth, or register custom operators at fewer binding powers",
+                        ops.levels.len(),
+                        WASM_NESTING_BUDGET / units
+                    ),
+                ));
+            }
+        }
         let mut signatures: Vec<CustomSignature> = Vec::with_capacity(defs.len());
         for d in &defs {
             let inputs = d
@@ -194,7 +219,7 @@ impl EngineBuilder {
         Ok(Engine(Arc::new(Inner {
             id: NEXT_ENGINE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             schema,
-            ops: operator_set(&defs),
+            ops,
             preset: self.preset,
             max_length: self.max_length,
             max_depth: self.max_depth,
