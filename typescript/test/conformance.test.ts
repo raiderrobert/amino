@@ -167,6 +167,16 @@ function codeOf(fn: () => unknown): Code | "none" {
   return "none";
 }
 
+/**
+ * The schema texts the parse and eval cases run against: each file's schema, and its export, which must denote the
+ * same schema (SPEC.md §5.10, spec/conformance/README.md).
+ */
+const SOURCES = ["schema", "export"] as const;
+
+function schemaFrom(source: (typeof SOURCES)[number], schema: string, types: TypeRegistration[] | undefined): string {
+  return source === "schema" ? schema : full.loadSchema(schema, typeOptions(types)).exportSchema();
+}
+
 const entries = [
   ["full", full],
   ["browser", browser],
@@ -175,10 +185,10 @@ const entries = [
 
 for (const [name, entry] of entries) {
   describe(`${name}: parse`, () => {
-    for (const path of files("parse")) {
+    for (const [source, path] of SOURCES.flatMap((src) => files("parse").map((p) => [src, p] as const))) {
       const f = load<ParseFile>(path);
-      const engine = entry.loadSchema(f.schema, { ...operatorOptions(f.operators), ...typeOptions(f.types) });
-      describe(path.split("/").pop() as string, () => {
+      const engine = entry.loadSchema(schemaFrom(source, f.schema, f.types), { ...operatorOptions(f.operators), ...typeOptions(f.types) });
+      describe(`${source}: ${path.split("/").pop() as string}`, () => {
         for (const c of f.cases) {
           if (c.expression_text !== undefined && c.expression_text.utf16 === undefined) continue;
           const text =
@@ -222,7 +232,7 @@ for (const [name, entry] of [
   ["browser", browser],
 ] as const) {
   describe(`${name}: eval`, () => {
-    for (const path of files("eval")) {
+    for (const [source, path] of SOURCES.flatMap((src) => files("eval").map((p) => [src, p] as const))) {
       const f = load<EvalFile>(path);
       const functions = Object.fromEntries(Object.entries(f.functions ?? {}).map(([fn, impl]) => [fn, TEST_FUNCTIONS[impl]]));
       const records = f.records.map((r) => ({ ...r }));
@@ -230,8 +240,8 @@ for (const [name, entry] of [
         const r = records.find((x) => x.id === rt.id);
         if (r !== undefined && rt.utf16 !== undefined) r[rt.field] = String.fromCharCode(...rt.utf16);
       }
-      const engine = entry.loadSchema(f.schema, { functions, ...typeOptions(f.types) });
-      describe(path.split("/").pop() as string, () => {
+      const engine = entry.loadSchema(schemaFrom(source, f.schema, f.types), { functions, ...typeOptions(f.types) });
+      describe(`${source}: ${path.split("/").pop() as string}`, () => {
         for (const c of f.cases) {
           it(c.expression, () => {
             guarded(c.xfail, () => {

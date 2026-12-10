@@ -88,28 +88,37 @@ def _load(kind: str) -> list[tuple[str, dict, dict]]:
     return out
 
 
-def _param(file: str, doc: dict, case: dict, label: str):
+def _param(file: str, doc: dict, case: dict, label: str, source: str | None = None):
     marks = []
     reason = case.get("xfail", {}).get("python")
     if reason is not None:
         marks.append(pytest.mark.xfail(reason=f"python: {reason}", strict=True))
-    return pytest.param(doc, case, id=f"{file}::{label}", marks=marks)
+    if source is None:
+        return pytest.param(doc, case, id=f"{file}::{label}", marks=marks)
+    return pytest.param(doc, case, source, id=f"{source}::{file}::{label}", marks=marks)
+
+
+SOURCES = ("schema", "export")
 
 
 def _placeholder(*_args):
     raise RuntimeError("parse cases never evaluate a custom operator")
 
 
-_ENGINES: dict[int, amino.Engine] = {}
+_ENGINES: dict[tuple[int, str], amino.Engine] = {}
 
 
-def _engine(doc: dict) -> amino.Engine:
-    key = id(doc)
+def _engine(doc: dict, source: str = "schema") -> amino.Engine:
+    """The engine for a file: from its schema, or from the export of its schema (spec/conformance/README.md)."""
+    key = (id(doc), source)
     if key not in _ENGINES:
         operators = doc.get("operators", "standard")
         preset = operators["preset"] if isinstance(operators, dict) else operators
         funcs = {name: TEST_FUNCTIONS[impl] for name, impl in doc.get("functions", {}).items()}
-        engine = _with_types(amino.load_schema(doc["schema"], operators=preset, funcs=funcs), doc)
+        text = (
+            doc["schema"] if source == "schema" else _with_types(amino.load_schema(doc["schema"]), doc).export_schema()
+        )
+        engine = _with_types(amino.load_schema(text, operators=preset, funcs=funcs), doc)
         for d in operators.get("custom", []) if isinstance(operators, dict) else []:
             token = {"keyword": d["token"]} if d["token"][0].isalpha() or d["token"] == "_" else {"symbol": d["token"]}
             engine.register_operator(
@@ -138,11 +147,11 @@ def _assert_error(error: AminoError, code: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "doc, case",
-    [_param(f, d, c, c["name"]) for f, d, c in _load("parse")],
+    "doc, case, source",
+    [_param(f, d, c, c["name"], source) for f, d, c in _load("parse") for source in SOURCES],
 )
-def test_parse(doc, case):
-    engine = _engine(doc)
+def test_parse(doc, case, source):
+    engine = _engine(doc, source)
     if "expression_text" in case:
         if "utf16" not in case["expression_text"]:
             pytest.skip("applies to hosts whose strings are bytes")
@@ -170,11 +179,11 @@ def _records(doc: dict) -> list[dict]:
 
 
 @pytest.mark.parametrize(
-    "doc, case",
-    [_param(f, d, c, c["expression"]) for f, d, c in _load("eval")],
+    "doc, case, source",
+    [_param(f, d, c, c["expression"], source) for f, d, c in _load("eval") for source in SOURCES],
 )
-def test_eval(doc, case):
-    engine = _engine(doc)
+def test_eval(doc, case, source):
+    engine = _engine(doc, source)
     records = _records(doc)
     if "reject" in case:
         with pytest.raises(AminoError) as info:
@@ -229,6 +238,7 @@ def _accepted_schemas() -> list:
 
 @pytest.mark.parametrize("text, doc", _accepted_schemas())
 def test_export_round_trips(text, doc):
-    """SPEC.md section 5.10: the export loads, with the same custom types, and exports to the same text."""
+    """SPEC.md section 5.10: the export loads, with the same custom types, and exports to the same text. The parse
+    and eval tests also run every case against the engine loaded from the export."""
     exported = _with_types(amino.load_schema(text), doc).export_schema()
     assert _with_types(amino.load_schema(exported), doc).export_schema() == exported
