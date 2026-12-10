@@ -208,11 +208,12 @@ func TestOperatorConflict(t *testing.T) {
 }
 
 func TestTheDeepestNestingRuns(t *testing.T) {
-	e := mustEngine(t, "a: Int\nb: Bool", amino.WithMaxDepth(250), amino.WithMaxLength(1_000_000))
+	depth := deepestDepth(0)
+	e := mustEngine(t, "a: Int\nb: Bool", amino.WithMaxDepth(depth), amino.WithMaxLength(1_000_000))
 	texts := []string{
-		strings.Repeat("(", 249) + "a > 1" + strings.Repeat(")", 249),
-		strings.Repeat("not ", 248) + "b",
-		strings.Repeat("(b and ", 249) + "b" + strings.Repeat(")", 249),
+		strings.Repeat("(", depth-1) + "a > 1" + strings.Repeat(")", depth-1),
+		strings.Repeat("not ", (depth-1)&^1) + "b",
+		strings.Repeat("(b and ", depth-1) + "b" + strings.Repeat(")", depth-1),
 		"a > 1" + strings.Repeat(" or a > 1", 100000),
 	}
 	for _, text := range texts {
@@ -221,7 +222,7 @@ func TestTheDeepestNestingRuns(t *testing.T) {
 			t.Fatalf("%.20s...: %+v %v", text, r, err)
 		}
 	}
-	if _, err := e.Parse(strings.Repeat("(", 251) + "a > 1" + strings.Repeat(")", 251)); code(err) != amino.CodeDepthExceeded {
+	if _, err := e.Parse(strings.Repeat("(", depth+1) + "a > 1" + strings.Repeat(")", depth+1)); code(err) != amino.CodeDepthExceeded {
 		t.Fatalf("past the limit: %v", err)
 	}
 }

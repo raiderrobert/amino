@@ -52,7 +52,12 @@ func resolveOperators(defs []OperatorDef) ([]*OperatorDef, error) {
 			r.Kind = "infix"
 		}
 		if r.Kind != "infix" && r.Kind != "prefix" {
-			return nil, newError(CodeConfig, "operator kind must be infix or prefix, got %q", r.Kind)
+			return nil, newError(CodeOperatorConflict, "an operator's fixity must be infix or prefix, got %q", r.Kind)
+		}
+		switch r.Associativity {
+		case "", "left", "right", "none":
+		default:
+			return nil, newError(CodeConfig, "operator associativity must be left, right, or none, got %q", r.Associativity)
 		}
 		if len(r.InputTypes) == 0 {
 			return nil, newError(CodeConfig, "operator %q needs input types, named as schema text writes them", r.Token())
@@ -79,8 +84,6 @@ func resolveOperators(defs []OperatorDef) ([]*OperatorDef, error) {
 					break
 				}
 			}
-		case r.Associativity != "left" && r.Associativity != "right" && r.Associativity != "none":
-			return nil, newError(CodeConfig, "operator associativity must be left, right, or none, got %q", r.Associativity)
 		}
 		out = append(out, &r)
 	}

@@ -4,8 +4,8 @@
 //! the nesting passes through, so the stack they need grows with the configured depth limit and the number of
 //! custom operator levels. On native targets, [`guard`] runs its closure on a fresh stack segment when the current
 //! one is nearly used up. On WebAssembly the engine's own call stack bounds the recursion, so the configurable depth
-//! is capped (`MAX_CONFIGURABLE_DEPTH`), measured for the standard operator set, which is all the bindings can use
-//! until they can register custom operators.
+//! is capped (`MAX_CONFIGURABLE_DEPTH`), and an engine whose maximum depth and operator levels together need more
+//! stack than the builds have is refused (`WASM_NESTING_BUDGET`).
 
 /// Runs `f`, on a new stack segment if fewer than 64 KiB of the current one remain.
 #[inline(always)]

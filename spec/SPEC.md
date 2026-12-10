@@ -2,7 +2,7 @@
 
 **Status**: Draft
 **Version**: 0.2
-**Date**: 2026-12-08
+**Date**: 2026-12-10
 **Decision record**: [ADR 007](../docs/adr/007-the-specification-is-normative.md)
 
 This document specifies Amino language version 0.2: the schema language, the expression language, how expressions are typed and evaluated against records, and what a SQL target must preserve. It is normative for every implementation, including any reference implementation. Its audience is people implementing Amino and people reviewing changes to the language.
@@ -120,6 +120,8 @@ The corpus in `conformance/` is the executable part of this specification. Its f
 - parse cases: expression text that is accepted with a result type, or rejected with an error code, against a schema and an operator set that may include custom operators;
 - eval cases: records and expressions, with the ids of the records whose outcome is true, unknown, or error; or an expression for which matching must be rejected, with its error code.
 
+A parse or eval file may also register custom types (§5.7) for its schema, each with a validator the corpus format names.
+
 An implementation MUST run every corpus case for its roles and MUST report a case as failing when its result differs from the case. A SQL target runs the eval cases over the conforming records of each file (§10.5).
 
 Every reject case states, in its `grammar` field, whether the text is well formed. A reject case whose text is well formed is **semantic**: a rule outside the grammar rejects it, such as an unknown field (§6.2), a type mismatch (§7), or an out-of-range literal (§4.4). A limit (§6.6) can reject a text either way.
@@ -148,13 +150,15 @@ A corpus case is not changed to match an implementation unless this specificatio
 
 ### 3.5 Versions and changes
 
-This document specifies Amino language version 0.2. Version 0.2 changes version 0.1 in these ways, recorded as rules R24 to R29 of ADR 007:
+This document specifies Amino language version 0.2. Version 0.2 changes version 0.1 in these ways, recorded as rules R24 to R31 of ADR 007:
 
 - §5.11 sets exact limits on `pattern` constraints. A schema processor now rejects patterns that version 0.1 required it to accept, such as `(a{100}){100}`.
 - §6.7 accepts a presence test whose operand is a field reference or function call in parentheses.
 - §9.8 says that an expression whose result type is a custom type based on `Bool` cannot match.
 - §4.4 and §8.2 give `Float` one zero, positive zero, so a function or operator never receives or returns negative zero (§9.5, §9.6).
 - §6.6 lets a host refuse configured limits above the largest it supports.
+- §6.6 lets a host bound the number of distinct binding powers in an engine's operator set, at no fewer than 8, and requires every operator set a host accepts to support the default maximum depth.
+- §5.10 requires an export to be stable: exporting the schema an export denotes gives the same text.
 
 Until version 1.0, any change may change which texts are accepted or what they mean; each such change increments the minor version. From 1.0, a change that makes previously accepted text rejected, or changes its meaning, increments the major version.
 
@@ -369,7 +373,9 @@ Note: §5.8 rule 5 makes the set of field paths finite.
 
 ### 5.10 Schema export
 
-An implementation that exports a schema MUST produce schema text that matches `schema` and denotes a schema with the same fields, structs, types, constraints, and functions. The order of declarations in the export MAY differ from the input.
+An implementation that exports a schema MUST produce schema text that matches `schema` and denotes a schema with the same fields, structs, types, constraints, and functions as the schema exported. The order of declarations in the export MAY differ from the input. Exporting the schema that an export denotes, with the same custom types registered, MUST give the same text.
+
+Rationale: a stable export can be compared, cached, and checked by exporting it again, without this document fixing one canonical text for every schema.
 
 ### 5.11 Implementation limits
 
@@ -545,7 +551,9 @@ The **length** of an expression text is the number of octets in its UTF-8 encodi
 
 The **nesting depth** at a position in an expression text is the number of constructs that are open at that position: groups, list literals, function call argument lists, and prefix operator applications that began before the position and have not ended before it. A group or list literal covers the text between its brackets, an argument list covers the text between a call's parentheses, and a prefix operator application covers its operand. So an empty call `f()` covers no position and adds no depth. In a text that is cut short, a construct that never ends is open at every position after its start. The nesting depth of a text is the greatest nesting depth at any position in it.
 
-An expression validator MUST reject with `length_exceeded` an expression text longer than its maximum length, and with `depth_exceeded` one whose nesting depth exceeds its maximum depth, in the order §7.7 gives. The default maximum length is 10,000 octets and the default maximum depth is 100. A host MAY let the deployer configure either limit to another positive value, and MUST NOT offer a way to remove them. A host MAY refuse a configured maximum depth or maximum length above the largest it supports, with a host-defined code (§11). The largest it supports MUST be at least the default, and SHOULD be at least 1,000 for depth and 1,000,000 octets for length.
+An expression validator MUST reject with `length_exceeded` an expression text longer than its maximum length, and with `depth_exceeded` one whose nesting depth exceeds its maximum depth, in the order §7.7 gives. The default maximum length is 10,000 octets and the default maximum depth is 100. A host MAY let the deployer configure either limit to another positive value, and MUST NOT offer a way to remove them. A host MAY refuse a configured maximum depth or maximum length above the largest it supports, with a host-defined code (§11). The largest maximum length it supports MUST be at least the default and SHOULD be at least 1,000,000 octets. For every operator set a host accepts, the largest maximum depth it supports MUST be at least the default; it MAY be smaller for an operator set with more distinct binding powers, and for the standard operator set it SHOULD be at least 1,000.
+
+A host MAY bound the number of distinct binding powers in an engine's operator set, and refuse, with a host-defined code (§11), a registration or an engine whose operator set exceeds the bound. The number is n of §6.5: the binding powers of the built-in operators, which are 10, 20, 30, and 40 under every preset (§6.4), together with those of the custom operators. The bound MUST be at least 8, which leaves four for custom operators beside the built-in ones.
 
 ```
 ((((score > 1))))            # nesting depth 4
@@ -556,7 +564,7 @@ f() = 'x'                    # nesting depth 0: the empty argument list covers n
 f( ) = 'x'                   # nesting depth 1 at the space between the parentheses
 ```
 
-Rationale: the limits bound the cost of parsing untrusted text (§12). The depth is defined on the text, not on a particular parser's recursion, so that every host accepts and rejects the same texts.
+Rationale: the limits bound the cost of parsing untrusted text (§12). The depth is defined on the text, not on a particular parser's recursion, so that every host accepts and rejects the same texts. A parser with one function per precedence level, as a recursive-descent parser has, takes stack for each level at every level of nesting, so the stack a host has bounds the product of the two; that is why the largest supported depth may fall as the binding powers grow, and why a host may bound them. The floor of 8 is what the reference implementation carries at the default depth everywhere it runs, including in a WebAssembly interpreter with a fixed number of call frames. It is a floor, not a target: an operator set with more than 8 distinct binding powers is not portable, since a conforming host may refuse it.
 
 ### 6.7 Presence tests
 
@@ -887,7 +895,7 @@ This section is normative. Every error an implementation reports for schema text
 | `unsupported` | SQL target | The target cannot compile the expression equivalently | §10.4 |
 | `operator_conflict` | expression validator | A custom operator registration breaks §6.5 | §6.5 |
 
-The list is closed: a new code is added only by changing this document. A host MAY define further codes for errors in its own API that are not about schema text, expression text, records, evaluation, or compilation, such as an invalid option, a rejected custom type registration (§5.7), an unknown token in a preset list (§6.4), or a registration after the first parse (§6.5).
+The list is closed: a new code is added only by changing this document. A host MAY define further codes for errors in its own API that are not about schema text, expression text, records, evaluation, or compilation, such as an invalid option, a rejected custom type registration (§5.7), an unknown token in a preset list (§6.4), a registration after the first parse (§6.5), or a limit or an operator set the host does not support (§6.6).
 
 ## 12. Security considerations
 
@@ -945,7 +953,7 @@ A SQL target compiling this expression, with `score` as a nullable column, selec
 
 This section is non-normative. It summarizes where the hosts disagree with this specification as of 2026-12-10. The authoritative list is the `xfail` map on each corpus case, which names each host or SQL target that fails the case and why. An expected failure records a known gap; a case without one is evidence of conformance for that case only, not for every requirement the corpus does not test.
 
-The Rust core, the reference implementation (§3.6), passes every case, including each eval case's `unknown` and `error` lists. It has no SQL targets yet. Its WebAssembly builds take a configured maximum depth up to 250; its native builds take 1,000 (§6.6, ADR 008).
+The Rust core, the reference implementation (§3.6), passes every case, including each eval case's `unknown` and `error` lists. It has no SQL targets yet. Its WebAssembly builds support up to 19 distinct binding powers, and take a configured maximum depth up to 250 for an engine with at most 7 and less for one with more, since each binding power needs more stack at each level of nesting. Where the Go host runs the module in wazero's interpreter, because wazero's compiler cannot run there, it supports 8 distinct binding powers, and a maximum depth of 191 for the standard operators. The native builds take a maximum depth of 1,000 and any number of binding powers (§6.6, ADR 008).
 
 The Python host runs the core through its Python binding, the TypeScript host through its WebAssembly builds, and the Go host through `amino-ffi`, a WebAssembly build it runs with wazero (ADR 008), so they too pass every case that applies to them, with the same `unknown` and `error` lists. The TypeScript host has no SQL targets. The Python and Go hosts' SQL targets are their own, and all four emit a call to any declared function instead of refusing one not configured for SQL. Python's Postgres target also binds the two parameters of `contains` in the wrong order when both operands are literals, and compares a `bigint` parameter with a `double precision` column in floating point.
 
@@ -963,7 +971,7 @@ These are changes that real use has asked for and that this specification does n
 | 2 | Dates, times, and durations | `pushed_at > now - 28d`, `p50_last10 > 10m`, comparisons that respect time zones | yes: §5.3 reserves the type names and §4.4 keeps `10m` from being two tokens | findings: six domains; F16, F24 |
 | 3 | Request inputs | `doc.owner_id` compared with the current user, `days_between(pushed_at, today)` with today's date, thresholds and a flag key, each supplied per request and bound as a SQL parameter instead of read from the record | yes, with inputs declared in the schema or a sigil, since §6.5 keeps `$ @ : ?` free | findings: six domains; F11, F21, F29 |
 | 4 | Error positions and evaluation traces | a structured position for every error, an explain or trace of which subexpression failed | yes: §9.7 already reports error outcomes | findings: evaluation and diagnostics; F8, F9, F13, F18, F20 |
-| 5 | Arithmetic and unary minus | `signal_s > warn_s * 2` (a measured time against twice a threshold); `-amount > 500` | yes: §6.5 keeps `+ - * / %` free and binding powers 50 to 90 are unused | F17, F25 |
+| 5 | Arithmetic and unary minus | `signal_s > warn_s * 2` (a measured time against twice a threshold); `-amount > 500` | yes: §6.5 keeps `+ - * / %` free and binding powers 50 to 90 are unused; built-in arithmetic levels would count toward the §6.6 floor of 8 distinct binding powers, leaving fewer for custom operators unless the floor rises | F17, F25 |
 | 6 | String escapes | a literal for `Women's Tech Breakfast` or `Joe's Coffee` | yes for a doubled quote, no for a backslash (§4.4) | ADR 005; F8 |
 | 7 | Case-insensitive comparison | a case-insensitive `=` or `contains` that every target renders the same way | yes | findings: issue routing, budget |
 | 8 | Regular expression match | an operator that matches an I-Regexp, the dialect `pattern` already uses | yes | findings: budget |

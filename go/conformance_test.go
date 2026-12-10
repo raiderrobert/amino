@@ -21,7 +21,29 @@ import (
 
 const corpusDir = "../spec/conformance"
 
+// typeDef is a custom type a parse or eval file registers, with a corpus test validator.
+type typeDef struct {
+	Name      string `json:"name"`
+	Base      string `json:"base"`
+	Validator string `json:"validator"`
+}
+
+// testValidators are the corpus test validators defined in spec/conformance/README.md.
+var testValidators = map[string]func(any) bool{
+	"accept":    func(any) bool { return true },
+	"true_only": func(v any) bool { return v == true },
+}
+
+func typeOptions(types []typeDef) []amino.Option {
+	var opts []amino.Option
+	for _, d := range types {
+		opts = append(opts, amino.WithType(d.Name, d.Base, testValidators[d.Validator]))
+	}
+	return opts
+}
+
 type parseFile struct {
+	Types     []typeDef       `json:"types"`
 	Schema    string          `json:"schema"`
 	Operators json.RawMessage `json:"operators"`
 	Cases     []parseCase     `json:"cases"`
@@ -64,6 +86,7 @@ type schemaCase struct {
 }
 
 type evalFile struct {
+	Types      []typeDef         `json:"types"`
 	Schema     string            `json:"schema"`
 	Functions  map[string]string `json:"functions"`
 	Records    []map[string]any  `json:"records"`
@@ -153,6 +176,23 @@ var testFunctions = map[string]amino.Func{
 	"negative_zero": func(args ...any) (any, error) { return math.Copysign(0, -1), nil },
 }
 
+// sources are the schema texts the parse and eval cases run against: each file's schema, and its export, which must
+// denote the same schema (SPEC.md §5.10, spec/conformance/README.md).
+var sources = []string{"schema", "export"}
+
+// schemaFrom returns a file's schema text, or for "export" the export of that schema with the file's custom types.
+func schemaFrom(t *testing.T, source, schema string, types []typeDef) string {
+	t.Helper()
+	if source == "schema" {
+		return schema
+	}
+	e, err := amino.LoadSchema(schema, typeOptions(types)...)
+	if err != nil {
+		return schema
+	}
+	return e.ExportSchema()
+}
+
 func xfailForGo(xfail map[string]string) (string, bool) {
 	reason, ok := xfail["go"]
 	return "go: " + reason, ok
@@ -233,48 +273,50 @@ func TestConformanceParse(t *testing.T) {
 	for _, path := range files {
 		var f parseFile
 		loadJSON(t, path, &f)
-		engine, err := amino.LoadSchema(f.Schema, operatorOptions(t, f.Operators)...)
-		if err != nil {
-			t.Fatalf("%s: schema: %v", path, err)
-		}
-		for _, c := range f.Cases {
-			c := c
-			t.Run(filepath.Base(path)+"/"+c.Name, func(t *testing.T) {
-				text := expandMacro(c.Expression)
-				if c.Text != nil {
-					text = fromHex(t, c.Text.UTF8)
-				}
-				expr, err := engine.Parse(text)
-				var failure string
-				switch c.Expect {
-				case "accept":
-					if err != nil {
-						failure = "expected accept, got " + err.Error()
-					} else if expr.Type != c.Type {
-						failure = "expected type " + c.Type + ", got " + expr.Type
+		for _, source := range sources {
+			engine, err := amino.LoadSchema(schemaFrom(t, source, f.Schema, f.Types), append(operatorOptions(t, f.Operators), typeOptions(f.Types)...)...)
+			if err != nil {
+				t.Fatalf("%s: schema: %v", path, err)
+			}
+			for _, c := range f.Cases {
+				c := c
+				t.Run(source+"/"+filepath.Base(path)+"/"+c.Name, func(t *testing.T) {
+					text := expandMacro(c.Expression)
+					if c.Text != nil {
+						text = fromHex(t, c.Text.UTF8)
 					}
-				case "reject":
-					var ae *amino.Error
-					if err == nil {
-						failure = "expected reject with " + c.Error + ", got accept"
-					} else if !errors.As(err, &ae) {
-						failure = "expected *amino.Error, got " + err.Error()
-					} else if string(ae.Code) != c.Error {
-						failure = "expected code " + c.Error + ", got " + string(ae.Code)
+					expr, err := engine.Parse(text)
+					var failure string
+					switch c.Expect {
+					case "accept":
+						if err != nil {
+							failure = "expected accept, got " + err.Error()
+						} else if expr.Type != c.Type {
+							failure = "expected type " + c.Type + ", got " + expr.Type
+						}
+					case "reject":
+						var ae *amino.Error
+						if err == nil {
+							failure = "expected reject with " + c.Error + ", got accept"
+						} else if !errors.As(err, &ae) {
+							failure = "expected *amino.Error, got " + err.Error()
+						} else if string(ae.Code) != c.Error {
+							failure = "expected code " + c.Error + ", got " + string(ae.Code)
+						}
+					default:
+						t.Fatalf("bad expect %q", c.Expect)
 					}
-				default:
-					t.Fatalf("bad expect %q", c.Expect)
-				}
-				if reason, ok := xfailForGo(c.XFail); ok {
-					if failure == "" {
-						t.Fatalf("marked xfail for go but passed; remove the marker: %s", reason)
+					if reason, ok := xfailForGo(c.XFail); ok {
+						if failure == "" {
+							t.Fatalf("marked xfail for go but passed; remove the marker: %s", reason)
+						}
+						t.Skipf("expected failure: %s", reason)
 					}
-					t.Skipf("expected failure: %s", reason)
-				}
-				if failure != "" {
-					t.Fatal(failure)
-				}
-			})
+					if failure != "" {
+						t.Fatal(failure)
+					}
+				})
+			}
 		}
 	}
 }
@@ -287,59 +329,61 @@ func TestConformanceEval(t *testing.T) {
 	for _, path := range files {
 		var f evalFile
 		loadJSON(t, path, &f)
-		var opts []amino.Option
+		opts := typeOptions(f.Types)
 		for name, impl := range f.Functions {
 			opts = append(opts, amino.WithFunction(name, testFunctions[impl]))
 		}
-		engine, schemaErr := amino.LoadSchema(f.Schema, opts...)
-		records := make([]map[string]any, len(f.Records))
-		for i, r := range f.Records {
-			records[i] = normalize(r).(map[string]any)
-			for _, rt := range f.RecordText {
-				if records[i]["id"] == rt.ID {
-					records[i][rt.Field] = fromHex(t, rt.UTF8)
+		for _, source := range sources {
+			engine, schemaErr := amino.LoadSchema(schemaFrom(t, source, f.Schema, f.Types), opts...)
+			records := make([]map[string]any, len(f.Records))
+			for i, r := range f.Records {
+				records[i] = normalize(r).(map[string]any)
+				for _, rt := range f.RecordText {
+					if records[i]["id"] == rt.ID {
+						records[i][rt.Field] = fromHex(t, rt.UTF8)
+					}
 				}
 			}
-		}
-		for _, c := range f.Cases {
-			c := c
-			t.Run(filepath.Base(path)+"/"+c.Expression, func(t *testing.T) {
-				var failure string
-				if schemaErr != nil {
-					failure = "schema: " + schemaErr.Error()
-				} else if c.Reject != "" {
-					failure = expectReject(engine, c, records)
-				} else if compiled, err := engine.Compile([]amino.Rule{{ID: "q", Expr: c.Expression}}, nil); err != nil {
-					failure = "compile: " + err.Error()
-				} else if results, err := compiled.Eval(records); err != nil {
-					failure = "eval: " + err.Error()
-				} else if outcomes, err := compiled.Outcomes(records); err != nil {
-					failure = "outcomes: " + err.Error()
-				} else {
-					var matched, unknown, failed []int64
-					for i, r := range results {
-						if len(r.Matched) == 1 {
-							matched = append(matched, r.ID.(int64))
+			for _, c := range f.Cases {
+				c := c
+				t.Run(source+"/"+filepath.Base(path)+"/"+c.Expression, func(t *testing.T) {
+					var failure string
+					if schemaErr != nil {
+						failure = "schema: " + schemaErr.Error()
+					} else if c.Reject != "" {
+						failure = expectReject(engine, c, records)
+					} else if compiled, err := engine.Compile([]amino.Rule{{ID: "q", Expr: c.Expression}}, nil); err != nil {
+						failure = "compile: " + err.Error()
+					} else if results, err := compiled.Eval(records); err != nil {
+						failure = "eval: " + err.Error()
+					} else if outcomes, err := compiled.Outcomes(records); err != nil {
+						failure = "outcomes: " + err.Error()
+					} else {
+						var matched, unknown, failed []int64
+						for i, r := range results {
+							if len(r.Matched) == 1 {
+								matched = append(matched, r.ID.(int64))
+							}
+							switch o := outcomes[i]["q"]; o.Kind {
+							case amino.OutcomeUnknown:
+								unknown = append(unknown, r.ID.(int64))
+							case amino.OutcomeError:
+								failed = append(failed, r.ID.(int64))
+							}
 						}
-						switch o := outcomes[i]["q"]; o.Kind {
-						case amino.OutcomeUnknown:
-							unknown = append(unknown, r.ID.(int64))
-						case amino.OutcomeError:
-							failed = append(failed, r.ID.(int64))
+						failure = compareIDs("matches", c.Matches, matched) + compareIDs("unknown", c.Unknown, unknown) + compareIDs("error", c.Error, failed)
+					}
+					if reason, ok := xfailForGo(c.XFail); ok {
+						if failure == "" {
+							t.Fatalf("marked xfail for go but passed; remove the marker: %s", reason)
 						}
+						t.Skipf("expected failure: %s", reason)
 					}
-					failure = compareIDs("matches", c.Matches, matched) + compareIDs("unknown", c.Unknown, unknown) + compareIDs("error", c.Error, failed)
-				}
-				if reason, ok := xfailForGo(c.XFail); ok {
-					if failure == "" {
-						t.Fatalf("marked xfail for go but passed; remove the marker: %s", reason)
+					if failure != "" {
+						t.Fatal(failure)
 					}
-					t.Skipf("expected failure: %s", reason)
-				}
-				if failure != "" {
-					t.Fatal(failure)
-				}
-			})
+				})
+			}
 		}
 	}
 }
@@ -434,4 +478,54 @@ func join(ids []int64) string {
 func jsonString(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+// TestConformanceExport checks SPEC.md section 5.10 on every schema the corpus accepts: the export loads, with the
+// same custom types, into an engine whose export is the same text, and the schema's declarations export to it too.
+func TestConformanceExport(t *testing.T) {
+	type accepted struct {
+		label, schema string
+		types         []typeDef
+	}
+	var all []accepted
+	files, _ := filepath.Glob(filepath.Join(corpusDir, "schema", "*.json"))
+	for _, path := range files {
+		var f schemaFile
+		loadJSON(t, path, &f)
+		for _, c := range f.Cases {
+			if c.Expect == "accept" {
+				all = append(all, accepted{filepath.Base(path) + "/" + c.Name, c.Schema, nil})
+			}
+		}
+	}
+	for _, kind := range []string{"parse", "eval"} {
+		files, _ := filepath.Glob(filepath.Join(corpusDir, kind, "*.json"))
+		for _, path := range files {
+			var f struct {
+				Schema string    `json:"schema"`
+				Types  []typeDef `json:"types"`
+			}
+			loadJSON(t, path, &f)
+			all = append(all, accepted{kind + "/" + filepath.Base(path), f.Schema, f.Types})
+		}
+	}
+	for _, a := range all {
+		t.Run(a.label, func(t *testing.T) {
+			e, err := amino.LoadSchema(a.schema, typeOptions(a.types)...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			exported := e.ExportSchema()
+			again, err := amino.LoadSchema(exported, typeOptions(a.types)...)
+			if err != nil {
+				t.Fatalf("the export does not load: %v\n%s", err, exported)
+			}
+			if again.ExportSchema() != exported {
+				t.Fatalf("the export does not round-trip:\n%s\n%s", exported, again.ExportSchema())
+			}
+			if got, err := again.Schema().Export(); err != nil || got != exported {
+				t.Fatalf("the declarations export differently: %v\n%s\n%s", err, got, exported)
+			}
+		})
+	}
 }

@@ -107,11 +107,12 @@ class Engine:
         self._core = None
 
     def register_type(self, name: str, base: str, validator: Callable) -> None:
-        """Register a custom type (SPEC.md section 5.7). Raises SchemaValidationError for a name that cannot be a
-        custom type or is one already, including a built-in such as ``email``."""
+        """Register a custom type (SPEC.md section 5.7). Raises SchemaValidationError, with the code ``config``, for a
+        base type that is not a primitive type, or a name that cannot be a custom type or is one already, including a
+        built-in such as ``email``."""
         self._check_frozen()
         if base not in _BASES:
-            raise SchemaValidationError(f"Base type must be Str/Int/Float/Bool, got '{base}'")
+            raise SchemaValidationError(f"Base type must be Str/Int/Float/Bool, got '{base}'", code="config")
         try:
             _core.check_custom_type(name, self._type_registry.registered_names())
         except AminoError as e:
@@ -132,14 +133,16 @@ class Engine:
         return_type: str = "Bool",
     ) -> None:
         """Register a custom operator (SPEC.md section 6.5). Raises OperatorConflictError for a registration the
-        spec forbids, such as a second definition with the same input types.
+        spec forbids, such as a second definition with the same input types or a kind other than ``infix`` or
+        ``prefix``, and ConfigError, a ValueError, for a definition the core cannot take: no input types or the ``*``
+        wildcard, an unknown associativity, or a binding power that is not a positive integer.
 
         Without ``associativity``, an infix operator takes the associativity of the operators already at its
         binding power, such as ``none`` at 40 with the comparisons, and is otherwise left-associative.
         """
         self._check_frozen()
         if associativity is None:
-            associativity = self._level_associativity(binding_power)
+            associativity = self._level_associativity(binding_power) if kind != "prefix" else "left"
         op = OperatorDef(
             symbol=symbol,
             keyword=keyword,
@@ -152,7 +155,9 @@ class Engine:
         )
         _core.check_operator(_spec(op), [_spec(e) for e in self._operators])
         if "*" in (*op.input_types, op.return_type):
-            raise ValueError("operator types must be named, as in schema text; the '*' wildcard is not supported")
+            raise ConfigError(
+                "operator input types must name types, as in schema text; the '*' wildcard is not supported"
+            )
         for e in self._operators:
             same_place = (e.kind == "prefix") == (op.kind == "prefix")
             if e.token == op.token and same_place and e.input_types == op.input_types:

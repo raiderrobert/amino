@@ -1,9 +1,9 @@
 """Run spec/conformance through the Python binding, by way of the amino package's thin layer over it.
 
 Prints the pass count per file and writes each case's result as JSON lines to the path in argv[1], in the
-format amino-core's conformance test writes. Custom operators are registered without an implementation and
-functions with the corpus test functions, as amino-core's test does. A case with only a UTF-8 form of its text
-does not apply.
+format amino-core's conformance test writes. Custom operators are registered without an implementation, and
+functions and custom types with the corpus test functions and validators, as amino-core's test does. A case with
+only a UTF-8 form of its text does not apply.
 
 Usage: python tests/conformance.py [results.jsonl]
 """
@@ -63,6 +63,8 @@ def fail(*_args: object) -> object:
     raise RuntimeError("corpus test function fail")
 
 
+TEST_VALIDATORS = {"accept": lambda _value: True, "true_only": lambda value: value is True}
+
 TEST_FUNCTIONS = {
     "fail": fail,
     "is_null": lambda x=None: x is None,
@@ -81,7 +83,36 @@ def engine_for(doc: dict) -> Engine:
             custom.append((spec, None))
         operators = operators["preset"]
     functions = {name: TEST_FUNCTIONS[impl] for name, impl in doc.get("functions", {}).items()}
-    return Engine(doc["schema"], operators=operators, custom_operators=custom, functions=functions)
+    types = [(t["name"], t["base"], TEST_VALIDATORS[t["validator"]]) for t in doc.get("types", [])]
+    return Engine(doc["schema"], operators=operators, types=types, custom_operators=custom, functions=functions)
+
+
+def round_trip(schema: str, doc: dict) -> str | None:
+    """SPEC.md section 5.10: the export of an accepted schema loads, with the file's custom types, and exports to
+    the same text. Returns what went wrong, or None."""
+    types = [(t["name"], t["base"], TEST_VALIDATORS[t["validator"]]) for t in doc.get("types", [])]
+    try:
+        exported = Engine(schema, types=types).export()
+    except AminoError:
+        return None
+    try:
+        again = Engine(exported, types=types).export()
+    except AminoError as e:
+        return f"the export does not load: {e}"
+    return None if again == exported else f"the export does not round-trip: {exported!r} became {again!r}"
+
+
+def round_trips() -> list[str]:
+    problems = []
+    for kind in ("schema", "parse", "eval"):
+        for path in sorted((CORPUS / kind).glob("*.json")):
+            doc = json.loads(path.read_text())
+            schemas = [c["schema"] for c in doc["cases"]] if kind == "schema" else [doc["schema"]]
+            for schema in schemas:
+                problem = round_trip(schema, {} if kind == "schema" else doc)
+                if problem is not None:
+                    problems.append(f"{kind}/{path.name}: {problem}")
+    return problems
 
 
 def run() -> list[dict]:
@@ -160,7 +191,11 @@ def main() -> int:
         with open(sys.argv[1], "w") as out:
             for o in outcomes:
                 out.write(json.dumps({"file": o["file"], "case": o["case"], "result": o["result"]}) + "\n")
-    return 0 if passed == len(outcomes) else 1
+    problems = round_trips()
+    for p in problems:
+        print(f"FAIL export: {p}")
+    print(f"{'export round trips':32} {'ok' if not problems else f'{len(problems)} failed'}")
+    return 0 if passed == len(outcomes) and not problems else 1
 
 
 if __name__ == "__main__":

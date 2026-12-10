@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 use amino_core::eval::FunctionImpl;
 use amino_core::record::Json;
+use amino_core::types::{Prim, Validator};
 use amino_core::value::Value;
 use amino_core::{Engine, EngineBuilder, Error, Fixity, OperatorDef, Outcome, Preset};
 use serde_json::{Value as J, json};
@@ -70,8 +71,22 @@ fn fixity(def: &J) -> Fixity {
     }
 }
 
+/// Registers a file's custom types and their corpus test validators (spec/conformance/README.md).
+fn with_types(mut b: EngineBuilder, doc: &J) -> Result<EngineBuilder, Error> {
+    for t in doc.get("types").and_then(J::as_array).into_iter().flatten() {
+        let validator: Validator = match t["validator"].as_str().unwrap() {
+            "accept" => Arc::new(|_: &Value| true),
+            "true_only" => Arc::new(|v: &Value| matches!(v, Value::Bool(true))),
+            other => panic!("unknown test validator {other}"),
+        };
+        let base = Prim::from_name(t["base"].as_str().unwrap()).expect("a base type");
+        b = b.custom_type(t["name"].as_str().unwrap(), base, validator)?;
+    }
+    Ok(b)
+}
+
 fn builder(doc: &J) -> Result<EngineBuilder, Error> {
-    let mut b = Engine::builder(doc["schema"].as_str().unwrap());
+    let mut b = with_types(Engine::builder(doc["schema"].as_str().unwrap()), doc)?;
     match doc.get("operators") {
         None => {}
         Some(J::String(name)) => b = b.preset(Preset::named(name)?),
@@ -158,7 +173,11 @@ fn run_schema(path: &Path, out: &mut Vec<Outcome2>) {
 }
 
 fn run_parse(path: &Path, out: &mut Vec<Outcome2>) {
-    let doc = load(path);
+    run_parse_doc(path, &load(path), out);
+}
+
+fn run_parse_doc(path: &Path, doc: &J, out: &mut Vec<Outcome2>) {
+    let doc = doc.clone();
     let engine = builder(&doc).and_then(EngineBuilder::build).expect("parse file schema loads");
     for case in doc["cases"].as_array().unwrap() {
         let result = if let Some(text) = case.get("expression").and_then(J::as_str) {
@@ -221,7 +240,11 @@ fn ids_of(case: &J, key: &str) -> Vec<i64> {
 }
 
 fn run_eval(path: &Path, out: &mut Vec<Outcome2>) {
-    let doc = load(path);
+    run_eval_doc(path, &load(path), out);
+}
+
+fn run_eval_doc(path: &Path, doc: &J, out: &mut Vec<Outcome2>) {
+    let doc = doc.clone();
     let engine = builder(&doc).and_then(EngineBuilder::build).expect("eval file schema loads");
     let (recs, ids) = records(&doc);
     for case in doc["cases"].as_array().unwrap() {
@@ -256,6 +279,45 @@ fn run_eval(path: &Path, out: &mut Vec<Outcome2>) {
         };
         out.push(Outcome2 { file: rel(path), case: text.to_owned(), result, pass, expected, xfail: xfail(case) });
     }
+}
+
+/// SPEC.md §5.10, as the corpus README checks it: every schema the corpus accepts exports to text that loads, with
+/// the same custom types, into an engine whose export is the same text, and every parse and eval case gives its
+/// expected result against the engine loaded from the export.
+#[test]
+fn exports_round_trip() {
+    let mut checked = 0;
+    let mut export = |text: &str, doc: &J| -> Option<String> {
+        let first = with_types(Engine::builder(text), doc).and_then(EngineBuilder::build).ok()?;
+        let exported = first.schema().export();
+        let again = with_types(Engine::builder(&exported), doc)
+            .and_then(EngineBuilder::build)
+            .unwrap_or_else(|e| panic!("the export of {text:?} does not load: {e}\n{exported}"));
+        assert_eq!(again.schema().export(), exported, "the export of {text:?} does not round-trip");
+        checked += 1;
+        Some(exported)
+    };
+    for p in files("schema") {
+        for case in load(&p)["cases"].as_array().unwrap() {
+            export(case["schema"].as_str().unwrap(), &J::Null);
+        }
+    }
+    let mut outcomes = Vec::new();
+    for (kind, run) in [("parse", run_parse_doc as fn(&Path, &J, &mut Vec<Outcome2>)), ("eval", run_eval_doc)] {
+        for p in files(kind) {
+            let mut doc = load(&p);
+            let exported = export(doc["schema"].as_str().unwrap(), &doc).expect("a parse or eval file's schema loads");
+            doc["schema"] = J::String(exported);
+            run(&p, &doc, &mut outcomes);
+        }
+    }
+    let failed: Vec<String> = outcomes
+        .iter()
+        .filter(|o| !o.pass && o.xfail.is_none())
+        .map(|o| format!("{} :: {}: expected {}, got {}", o.file, o.case, o.expected, o.result))
+        .collect();
+    assert!(failed.is_empty(), "against the exported schema:\n{}", failed.join("\n"));
+    assert!(checked > 50 && outcomes.len() > 250, "only {checked} schemas and {} cases checked", outcomes.len());
 }
 
 #[test]

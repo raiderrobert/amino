@@ -562,6 +562,12 @@ impl Engine {
         }
     }
 
+    /// The engine's schema as schema text (SPEC.md §5.10).
+    #[cfg(feature = "eval")]
+    pub fn export(&self) -> String {
+        self.inner.schema().export()
+    }
+
     /// Parses and type-checks an expression, and returns its result type and checked tree in post-order as
     /// `<type>\t<json>`, where each node is `["literal",value,type]`, `["field",path,type]`,
     /// `["call",name,argumentCount,type]`, `["prefix"|"infix",token,customIndex|null,type]`, or

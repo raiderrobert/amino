@@ -90,16 +90,53 @@ function unwritable(what: string, value: unknown, where = ""): never {
 }
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const TYPE = /^(?:[A-Za-z_][A-Za-z0-9_]*|List\[[A-Za-z0-9_|?[\]]*\])$/;
+const NAME_AT = /[A-Za-z_][A-Za-z0-9_]*/y;
+const KEYWORDS = new Set(["and", "contains", "false", "in", "not", "or", "true"]);
 const STRING = /^[^'\u0000-\u0008\u000a-\u001f\u007f-\u009f]*$/;
+/** How deeply the core lets list types and list literals nest in schema text. */
+const MAX_NESTING = 64;
+
+/** Whether text is an identifier of the schema grammar: a name that is not a reserved word (SPEC.md §4.3). */
+function isIdentifier(text: string): boolean {
+  return NAME.test(text) && !KEYWORDS.has(text.toLowerCase()) && text !== "struct" && text !== "List";
+}
 
 function name(value: unknown): string {
-  if (typeof value !== "string" || !NAME.test(value)) unwritable("the name", value);
+  if (typeof value !== "string" || !isIdentifier(value)) unwritable("the name", value);
   return value;
 }
 
+/** Where a type that starts at `i` ends, or -1 when there is none. A list element may end with `?`. */
+function typeEnd(s: string, start: number, depth: number, element: boolean): number {
+  NAME_AT.lastIndex = start;
+  const m = NAME_AT.exec(s);
+  if (m === null) return -1;
+  let i = start + m[0].length;
+  if (m[0] === "List") {
+    if (depth >= MAX_NESTING || s[i] !== "[") return -1;
+    for (;;) {
+      i = typeEnd(s, spaces(s, i + 1), depth + 1, true);
+      if (i < 0) return -1;
+      i = spaces(s, i);
+      if (s[i] !== "|") break;
+    }
+    if (s[i] !== "]") return -1;
+    i += 1;
+  } else if (!isIdentifier(m[0])) {
+    return -1;
+  }
+  return element && s[i] === "?" ? i + 1 : i;
+}
+
+function spaces(s: string, i: number): number {
+  while (s[i] === " " || s[i] === "\t") i += 1;
+  return i;
+}
+
+/** A type as schema text, checked against the grammar's `type` rule without a trailing `?`, which is written from
+ * the declaration's optional flag. */
 function type(value: unknown): string {
-  if (typeof value !== "string" || !TYPE.test(value)) unwritable("the type", value);
+  if (typeof value !== "string" || typeEnd(value, 0, 0, false) !== value.length) unwritable("the type", value);
   return value;
 }
 
@@ -152,12 +189,13 @@ function numberText(value: number | bigint, place: Place): string {
  * where the value is still the one it read, the literal is written as it was, so a float stays a float. Any other
  * number is written by `numberText`.
  */
-function valueText(value: unknown, original: unknown, place: Place): string {
+function valueText(value: unknown, original: unknown, place: Place, depth = 0): string {
   if (Array.isArray(value)) {
+    if (depth >= MAX_NESTING) unwritable("the list", value, ` in ${place.key}`);
     const pool = Array.isArray(original) ? [...original] : [];
     const items = value.map((item) => {
       const i = pool.findIndex((o) => !Array.isArray(o) && sameValue(toValue(o), item));
-      return valueText(item, i < 0 ? undefined : pool.splice(i, 1)[0], place);
+      return valueText(item, i < 0 ? undefined : pool.splice(i, 1)[0], place, depth + 1);
     });
     return `[${items.join(", ")}]`;
   }
@@ -200,6 +238,9 @@ function field(f: RawField, literals: WeakMap<Field, Map<string, unknown>>): Fie
 }
 
 const NAMES = new Set(["Int", "Float", "Str", "Bool", "List"]);
+
+/** The custom types every engine has (SPEC.md §5.7), all based on `Str`. */
+const BUILTIN_TYPES = new Set(["ipv4", "ipv6", "cidr", "email", "uuid"]);
 
 const customBases = new WeakMap<Schema, (name: string) => string | undefined>();
 
@@ -278,11 +319,12 @@ export class Schema {
     return this.structMap.has(name);
   }
 
-  /** A field type's base type: the type itself for a primitive, `List` for a list, and a custom type's base if known. */
+  /** A field type's base type: the type itself for a primitive, `List` for a list, and a custom type's base if known:
+   * the engine's, or for a built-in custom type, `Str`. */
   private baseOf(typeName: string): string | undefined {
     if (PRIMITIVES.has(typeName)) return typeName;
     if (typeName.startsWith("List[")) return "List";
-    return customBases.get(this)?.(typeName);
+    return customBases.get(this)?.(typeName) ?? (BUILTIN_TYPES.has(typeName) ? "Str" : undefined);
   }
 
   /**
@@ -332,15 +374,20 @@ export class Schema {
 
   /**
    * The schema as .amn text (SPEC.md §5.10): structs, then fields, then functions, one per line, written from what
-   * the arrays hold. A constraint value the parser read is written as it was read, so a float stays a float. Throws
-   * AminoError `schema_validation` for anything schema text cannot say, such as a name that is not a name or a string
-   * with a quote in it, rather than write text that means something else.
+   * the arrays hold. Constraints come in the order the schema wrote them, then any added ones by key. A constraint
+   * value the parser read is written as it was read, so a float stays a float. Throws AminoError `schema_validation`
+   * for anything schema text cannot say, such as a name that is not a name or is a reserved word, a type that does
+   * not parse, or a string with a quote in it, rather than write text that means something else or does not parse.
    */
   export(): string {
     const fieldText = (f: Field): string => {
       const known = this.literals.get(f);
-      const c = Object.entries(f.constraints)
-        .map(([k, v]) => `${name(k)}: ${valueText(v, known?.get(k), { key: k, base: this.baseOf(f.typeName) })}`)
+      const written = [...(known?.keys() ?? [])].filter((k) => Object.hasOwn(f.constraints, k));
+      const added = Object.keys(f.constraints)
+        .filter((k) => !written.includes(k))
+        .sort();
+      const c = [...written, ...added]
+        .map((k) => `${name(k)}: ${valueText(f.constraints[k], known?.get(k), { key: k, base: this.baseOf(f.typeName) })}`)
         .join(", ");
       return `${name(f.name)}: ${type(f.typeName)}${f.optional ? "?" : ""}${c ? ` {${c}}` : ""}`;
     };

@@ -20,6 +20,7 @@ import (
 
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
+	"golang.org/x/sys/cpu"
 )
 
 //go:embed amino.wasm
@@ -45,10 +46,11 @@ type ctxKey struct{}
 
 var (
 	setup struct {
-		once     sync.Once
-		runtime  wazero.Runtime
-		compiled wazero.CompiledModule
-		err      error
+		once        sync.Once
+		runtime     wazero.Runtime
+		compiled    wazero.CompiledModule
+		interpreted bool
+		err         error
 	}
 	pool struct {
 		sync.Mutex
@@ -65,29 +67,78 @@ var (
 func start() error {
 	setup.once.Do(func() {
 		ctx := context.Background()
-		r := wazero.NewRuntime(ctx)
-		_, err := r.NewHostModuleBuilder("amino").
-			NewFunctionBuilder().
-			WithGoModuleFunction(api.GoModuleFunc(hostCall), []api.ValueType{api.ValueTypeI32, api.ValueTypeI32, api.ValueTypeI32, api.ValueTypeI32}, []api.ValueType{api.ValueTypeI32}).
-			Export("call").
-			NewFunctionBuilder().
-			WithGoModuleFunction(api.GoModuleFunc(hostReply), []api.ValueType{api.ValueTypeI32}, nil).
-			Export("reply").
-			Instantiate(ctx)
+		r, compiled, interpreted, err := selectRuntime(ctx, compilerCandidate(), load)
 		if err != nil {
 			setup.err = fmt.Errorf("%w: %v", ErrFailed, err)
 			return
 		}
-		compiled, err := r.CompileModule(ctx, module)
-		if err != nil {
-			setup.err = fmt.Errorf("%w: %v", ErrFailed, err)
-			return
-		}
-		setup.runtime, setup.compiled = r, compiled
+		setup.runtime, setup.compiled, setup.interpreted = r, compiled, interpreted
 		pool.engineOwners = map[uint64]map[*Instance]struct{}{}
 		pool.ruleOwners = map[uint64]map[*Instance]struct{}{}
 	})
 	return setup.err
+}
+
+// compilerCandidate reports whether wazero's compiler may run here, by the platform checks wazero makes before it
+// compiles: the operating system, the architecture, and on amd64 the SSE4.1 instructions. wazero also needs to map
+// executable memory, which only trying shows.
+func compilerCandidate() bool {
+	switch runtime.GOOS {
+	case "linux", "darwin", "freebsd", "netbsd", "windows":
+		if runtime.GOARCH == "arm64" {
+			return true
+		}
+		fallthrough
+	case "dragonfly", "solaris", "illumos":
+		return runtime.GOARCH == "amd64" && cpu.X86.HasSSE41
+	}
+	return false
+}
+
+// loader makes a runtime with config and compiles the module in it.
+type loader func(ctx context.Context, config wazero.RuntimeConfig) (wazero.Runtime, wazero.CompiledModule, error)
+
+// selectRuntime picks the runtime and how much stack engines in it may need as one choice: the compiler when it may
+// run here and compiles the module, and otherwise the interpreter, whose fixed number of call frames needs the
+// smaller nesting budget. It reports whether it chose the interpreter.
+func selectRuntime(ctx context.Context, candidate bool, load loader) (wazero.Runtime, wazero.CompiledModule, bool, error) {
+	if candidate {
+		if r, compiled, err := load(ctx, wazero.NewRuntimeConfigCompiler()); err == nil {
+			return r, compiled, false, nil
+		}
+	}
+	r, compiled, err := load(ctx, wazero.NewRuntimeConfigInterpreter())
+	return r, compiled, true, err
+}
+
+// load makes a runtime with config, with the host functions the module imports, and compiles the module. A
+// compiler that panics, as wazero's does where it cannot run, or that cannot compile, is an error.
+func load(ctx context.Context, config wazero.RuntimeConfig) (r wazero.Runtime, compiled wazero.CompiledModule, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			if r != nil {
+				_ = r.Close(ctx)
+			}
+			r, compiled, err = nil, nil, fmt.Errorf("the runtime failed: %v", p)
+		}
+	}()
+	r = wazero.NewRuntimeWithConfig(ctx, config)
+	_, err = r.NewHostModuleBuilder("amino").
+		NewFunctionBuilder().
+		WithGoModuleFunction(api.GoModuleFunc(hostCall), []api.ValueType{api.ValueTypeI32, api.ValueTypeI32, api.ValueTypeI32, api.ValueTypeI32}, []api.ValueType{api.ValueTypeI32}).
+		Export("call").
+		NewFunctionBuilder().
+		WithGoModuleFunction(api.GoModuleFunc(hostReply), []api.ValueType{api.ValueTypeI32}, nil).
+		Export("reply").
+		Instantiate(ctx)
+	if err == nil {
+		compiled, err = r.CompileModule(ctx, module)
+	}
+	if err != nil {
+		_ = r.Close(ctx)
+		return nil, nil, err
+	}
+	return r, compiled, nil
 }
 
 const failedBit = 0x8000_0000
@@ -451,8 +502,34 @@ func (i *Instance) ParseSchema(text string) (Reader, *Error, error) {
 	return i.call("amino_parse_schema", uint64(n))
 }
 
-// NewEngine builds an engine from the input amino_engine_new reads, and returns its handle.
-func (i *Instance) NewEngine(input []byte, maxLength, maxDepth uint32, strict bool, id uint32) (uint32, *Error, error) {
+// Interpreted reports whether the module runs in wazero's interpreter rather than compiled, as chosen when the
+// first instance was made.
+func Interpreted() (bool, error) {
+	if err := start(); err != nil {
+		return false, err
+	}
+	return setup.interpreted, nil
+}
+
+// InterpreterNestingBudget is the stack an engine may need in wazero's interpreter, in the units of
+// amino_engine_new's nesting budget. The interpreter allows 2,000 call frames, however small, and the worst
+// expression shape measured overflowed them at about 3,200 units, with the standard operators at a depth of 225.
+// This is about 85% of that, the least that gives 8 distinct binding powers the default maximum depth, as SPEC.md
+// §6.6 requires; the standard operators fit a maximum depth of 191.
+const InterpreterNestingBudget = 2700
+
+// NestingBudget is the nesting budget engines need where the module runs, or 0 for the core's own.
+func NestingBudget() (uint32, error) {
+	interpreted, err := Interpreted()
+	if err != nil || !interpreted {
+		return 0, err
+	}
+	return InterpreterNestingBudget, nil
+}
+
+// NewEngine builds an engine from the input amino_engine_new reads, and returns its handle. A nesting budget other
+// than 0 refuses an engine that needs more stack than that.
+func (i *Instance) NewEngine(input []byte, maxLength, maxDepth uint32, strict bool, id, nestingBudget uint32) (uint32, *Error, error) {
 	n, err := i.input(input)
 	if err != nil {
 		return 0, nil, err
@@ -461,7 +538,7 @@ func (i *Instance) NewEngine(input []byte, maxLength, maxDepth uint32, strict bo
 	if strict {
 		s = 1
 	}
-	r, e, err := i.call("amino_engine_new", uint64(n), uint64(maxLength), uint64(maxDepth), s, uint64(id))
+	r, e, err := i.call("amino_engine_new", uint64(n), uint64(maxLength), uint64(maxDepth), s, uint64(id), uint64(nestingBudget))
 	if err != nil || e != nil {
 		return 0, e, err
 	}

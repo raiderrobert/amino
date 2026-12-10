@@ -1,0 +1,20 @@
+{
+  "schema": "score: Int",
+  "operators": {
+    "preset": "standard",
+    "custom": [
+      {"token": "lo", "fixity": "infix", "binding_power": 50, "associativity": "left", "input_types": ["Int", "Int"], "result_type": "Int"},
+      {"token": "also", "fixity": "infix", "binding_power": 50, "associativity": "left", "input_types": ["Int", "Int"], "result_type": "Int"},
+      {"token": "near", "fixity": "infix", "binding_power": 40, "associativity": "none", "input_types": ["Int", "Int"], "result_type": "Bool"},
+      {"token": "mid", "fixity": "infix", "binding_power": 60, "associativity": "left", "input_types": ["Int", "Int"], "result_type": "Int"},
+      {"token": "hi", "fixity": "infix", "binding_power": 70, "associativity": "right", "input_types": ["Int", "Int"], "result_type": "Int"},
+      {"token": "top", "fixity": "prefix", "binding_power": 80, "input_types": ["Int"], "result_type": "Int"}
+    ]
+  },
+  "cases": [
+    {"name": "eight distinct binding powers at the default maximum depth", "expression": "@deep:99:score lo score mid score hi top score > 1", "expect": "accept", "type": "Bool"},
+    {"name": "prefix applications reaching the default maximum depth", "expression": "@deep:98:top top score lo score mid score hi score > 1", "expect": "accept", "type": "Bool"},
+    {"name": "six custom operators at four new binding powers are still eight distinct binding powers", "expression": "@deep:99:score lo score also score mid score hi top score near 1", "expect": "accept", "type": "Bool"},
+    {"name": "one level deeper than the default maximum depth", "expression": "@deep:100:score lo score mid score hi top score > 1", "expect": "reject", "error": "depth_exceeded", "grammar": "accept"}
+  ]
+}

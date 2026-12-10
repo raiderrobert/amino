@@ -222,8 +222,59 @@ func (s *Schema) IsStruct(name string) bool { return s.structNamed(name) != nil 
 
 var (
 	nameText = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	typeText = regexp.MustCompile(`^(?:[A-Za-z_][A-Za-z0-9_]*|List\[[A-Za-z0-9_|?\[\]]*\])$`)
+	nameAt   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*`)
+	keywords = map[string]bool{"and": true, "contains": true, "false": true, "in": true, "not": true, "or": true, "true": true}
 )
+
+// maxNesting is how deeply the core lets list types and list literals nest in schema text.
+const maxNesting = 64
+
+// isIdentifier reports whether text is an identifier of the schema grammar: a name that is not a reserved word
+// (SPEC.md §4.3).
+func isIdentifier(text string) bool {
+	return nameText.MatchString(text) && !keywords[strings.ToLower(text)] && text != "struct" && text != "List"
+}
+
+// typeEnd returns where a type that starts at i ends, or -1 when there is none. A list element may end with "?".
+func typeEnd(s string, i, depth int, element bool) int {
+	name := nameAt.FindString(s[i:])
+	if name == "" {
+		return -1
+	}
+	i += len(name)
+	if name == "List" {
+		if depth >= maxNesting || i >= len(s) || s[i] != '[' {
+			return -1
+		}
+		for {
+			i = typeEnd(s, spaces(s, i+1), depth+1, true)
+			if i < 0 {
+				return -1
+			}
+			i = spaces(s, i)
+			if i >= len(s) || s[i] != '|' {
+				break
+			}
+		}
+		if i >= len(s) || s[i] != ']' {
+			return -1
+		}
+		i++
+	} else if !isIdentifier(name) {
+		return -1
+	}
+	if element && i < len(s) && s[i] == '?' {
+		i++
+	}
+	return i
+}
+
+func spaces(s string, i int) int {
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
+	}
+	return i
+}
 
 func unwritable(what string, value any, where string) *Error {
 	return newError(CodeSchemaValidation, "%s %s cannot be written as schema text%s", what, strconv.Quote(strings.TrimSpace(sprint(value))), where)
@@ -237,14 +288,16 @@ func sprint(v any) string {
 }
 
 func checkName(s string) error {
-	if !nameText.MatchString(s) {
+	if !isIdentifier(s) {
 		return unwritable("the name", s, "")
 	}
 	return nil
 }
 
+// checkType checks type text against the grammar's type rule without a trailing "?", which is written from the
+// declaration's optional flag.
 func checkType(s string) error {
-	if !typeText.MatchString(s) {
+	if typeEnd(s, 0, 0, false) != len(s) {
 		return unwritable("the type", s, "")
 	}
 	return nil
@@ -325,7 +378,9 @@ func stringText(s string) (string, error) {
 	return "'" + s + "'", nil
 }
 
-func valueText(v any, p place) (string, error) {
+func valueText(v any, p place) (string, error) { return valueTextAt(v, p, 0) }
+
+func valueTextAt(v any, p place, depth int) (string, error) {
 	rv := reflect.ValueOf(v)
 	switch rv.Kind() {
 	case reflect.Bool:
@@ -337,9 +392,12 @@ func valueText(v any, p place) (string, error) {
 	case reflect.String:
 		return stringText(rv.String())
 	case reflect.Slice, reflect.Array:
+		if depth >= maxNesting {
+			return "", unwritable("the list", v, " in "+p.key)
+		}
 		parts := make([]string, rv.Len())
 		for k := range parts {
-			t, err := valueText(rv.Index(k).Interface(), p)
+			t, err := valueTextAt(rv.Index(k).Interface(), p, depth+1)
 			if err != nil {
 				return "", err
 			}

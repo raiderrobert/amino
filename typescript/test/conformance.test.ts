@@ -34,8 +34,14 @@ interface CustomOperator {
   input_types: string[];
   result_type: string;
 }
+interface TypeRegistration {
+  name: string;
+  base: "Int" | "Float" | "Str" | "Bool";
+  validator: "accept" | "true_only";
+}
 interface ParseFile {
   schema: string;
+  types?: TypeRegistration[];
   operators?: "standard" | "minimal" | string[] | { preset: "standard" | "minimal" | string[]; custom: CustomOperator[] };
   cases: ParseCase[];
 }
@@ -56,6 +62,7 @@ interface SchemaCase {
 }
 interface EvalFile {
   schema: string;
+  types?: TypeRegistration[];
   functions?: Record<string, "fail" | "is_null" | "is_negative_zero" | "negative_zero">;
   records: Record<string, unknown>[];
   record_text?: { id: number; field: string; utf16?: number[] }[];
@@ -71,6 +78,14 @@ const TEST_FUNCTIONS = {
   is_negative_zero: (x?: unknown): unknown => Object.is(x, -0),
   negative_zero: (): unknown => -0,
 };
+
+/** The corpus test validators defined in spec/conformance/README.md. */
+const TEST_VALIDATORS = { accept: (): boolean => true, true_only: (v: unknown): boolean => v === true };
+
+/** A file's custom types, registered with the corpus test validators. */
+function typeOptions(types: TypeRegistration[] | undefined): Options {
+  return types === undefined ? {} : { types: types.map((t) => ({ name: t.name, base: t.base, validator: TEST_VALIDATORS[t.validator] })) };
+}
 
 const placeholder = (): unknown => {
   throw new Error("parse cases never evaluate a custom operator");
@@ -152,6 +167,16 @@ function codeOf(fn: () => unknown): Code | "none" {
   return "none";
 }
 
+/**
+ * The schema texts the parse and eval cases run against: each file's schema, and its export, which must denote the
+ * same schema (SPEC.md §5.10, spec/conformance/README.md).
+ */
+const SOURCES = ["schema", "export"] as const;
+
+function schemaFrom(source: (typeof SOURCES)[number], schema: string, types: TypeRegistration[] | undefined): string {
+  return source === "schema" ? schema : full.loadSchema(schema, typeOptions(types)).exportSchema();
+}
+
 const entries = [
   ["full", full],
   ["browser", browser],
@@ -160,10 +185,10 @@ const entries = [
 
 for (const [name, entry] of entries) {
   describe(`${name}: parse`, () => {
-    for (const path of files("parse")) {
+    for (const [source, path] of SOURCES.flatMap((src) => files("parse").map((p) => [src, p] as const))) {
       const f = load<ParseFile>(path);
-      const engine = entry.loadSchema(f.schema, operatorOptions(f.operators));
-      describe(path.split("/").pop() as string, () => {
+      const engine = entry.loadSchema(schemaFrom(source, f.schema, f.types), { ...operatorOptions(f.operators), ...typeOptions(f.types) });
+      describe(`${source}: ${path.split("/").pop() as string}`, () => {
         for (const c of f.cases) {
           if (c.expression_text !== undefined && c.expression_text.utf16 === undefined) continue;
           const text =
@@ -207,7 +232,7 @@ for (const [name, entry] of [
   ["browser", browser],
 ] as const) {
   describe(`${name}: eval`, () => {
-    for (const path of files("eval")) {
+    for (const [source, path] of SOURCES.flatMap((src) => files("eval").map((p) => [src, p] as const))) {
       const f = load<EvalFile>(path);
       const functions = Object.fromEntries(Object.entries(f.functions ?? {}).map(([fn, impl]) => [fn, TEST_FUNCTIONS[impl]]));
       const records = f.records.map((r) => ({ ...r }));
@@ -215,8 +240,8 @@ for (const [name, entry] of [
         const r = records.find((x) => x.id === rt.id);
         if (r !== undefined && rt.utf16 !== undefined) r[rt.field] = String.fromCharCode(...rt.utf16);
       }
-      const engine = entry.loadSchema(f.schema, { functions });
-      describe(path.split("/").pop() as string, () => {
+      const engine = entry.loadSchema(schemaFrom(source, f.schema, f.types), { functions, ...typeOptions(f.types) });
+      describe(`${source}: ${path.split("/").pop() as string}`, () => {
         for (const c of f.cases) {
           it(c.expression, () => {
             guarded(c.xfail, () => {
@@ -243,3 +268,30 @@ for (const [name, entry] of [
     }
   });
 }
+
+/** Every schema the corpus accepts, with the custom types its file registers. */
+function acceptedSchemas(): [string, string, TypeRegistration[] | undefined][] {
+  const out: [string, string, TypeRegistration[] | undefined][] = [];
+  for (const path of files("schema")) {
+    for (const c of load<{ cases: SchemaCase[] }>(path).cases) {
+      if (c.expect === "accept") out.push([`${path.split("/").pop() as string}::${c.name}`, c.schema, undefined]);
+    }
+  }
+  for (const kind of ["parse", "eval"]) {
+    for (const path of files(kind)) {
+      const f = load<ParseFile>(path);
+      out.push([`${kind}/${path.split("/").pop() as string}`, f.schema, f.types]);
+    }
+  }
+  return out;
+}
+
+describe("export (SPEC.md §5.10)", () => {
+  for (const [label, text, types] of acceptedSchemas()) {
+    it(`${label}: the export loads and exports to the same text`, () => {
+      const exported = full.loadSchema(text, typeOptions(types)).exportSchema();
+      expect(full.loadSchema(exported, typeOptions(types)).exportSchema()).toBe(exported);
+      expect(full.loadSchema(exported, typeOptions(types)).schema.export()).toBe(exported);
+    });
+  }
+});

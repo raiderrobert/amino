@@ -95,7 +95,7 @@ const engine = loadSchema(schemaText, {
   ],
   operators: "minimal",           // or ["=", "!="]; and/or/not are always on
   decisionsMode: "strict",        // default "loose"
-  maxDepth: 100,                  // at most 250 in these builds
+  maxDepth: 100,                  // at most 250, and less with many custom operator levels
   maxLength: 10000,               // octets of UTF-8
 });
 ```

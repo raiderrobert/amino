@@ -29,6 +29,16 @@ pub const MAX_CONFIGURABLE_DEPTH: usize = 1_000;
 /// The largest maximum depth a deployer can configure on WebAssembly; see the native constant.
 #[cfg(target_family = "wasm")]
 pub const MAX_CONFIGURABLE_DEPTH: usize = 250;
+/// On WebAssembly, how much nesting the engine's call stack holds, counted as levels of nesting times precedence
+/// levels: parsing passes through every precedence level once for the whole expression and again for each level of
+/// nesting, and checking, lowering, and evaluating recurse through the operators applied, at most one per level and
+/// with frames about half as large. An engine with `n` precedence levels, its distinct binding powers, takes about
+/// `3n + 2` of these units for the whole expression and for each level of nesting. In V8 and in wazero, with the
+/// 1 MiB stack the builds have, the worst expression shapes overflowed at about 8,500 units; this is about 70% of
+/// that. The standard operator set, with 4 levels, fits a maximum depth of 250, and the builds support 19 distinct
+/// binding powers, which fit the default maximum depth of 100 (SPEC.md §6.6).
+#[cfg(target_family = "wasm")]
+pub const WASM_NESTING_BUDGET: usize = 6_000;
 /// The largest maximum length a deployer can configure (SPEC.md §6.6 allows refusing more than 1,000,000).
 pub const MAX_CONFIGURABLE_LENGTH: usize = 1_000_000;
 
@@ -155,6 +165,9 @@ impl EngineBuilder {
         }
         let schema = Schema::with_matcher(&self.schema, self.custom_types, self.matcher)?;
         let defs: Vec<OperatorDef> = self.operators.iter().map(|(d, _)| d.clone()).collect();
+        let ops = operator_set(&defs);
+        #[cfg(target_family = "wasm")]
+        nesting_check(self.max_depth, ops.levels.len(), WASM_NESTING_BUDGET)?;
         let mut signatures: Vec<CustomSignature> = Vec::with_capacity(defs.len());
         for d in &defs {
             let inputs = d
@@ -194,7 +207,7 @@ impl EngineBuilder {
         Ok(Engine(Arc::new(Inner {
             id: NEXT_ENGINE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             schema,
-            ops: operator_set(&defs),
+            ops,
             preset: self.preset,
             max_length: self.max_length,
             max_depth: self.max_depth,
@@ -206,6 +219,34 @@ impl EngineBuilder {
             functions,
         })))
     }
+}
+
+/// Refuses, with `config`, an operator set with more distinct binding powers than fit the default maximum depth in
+/// `budget` units of stack, and a maximum depth that does not fit it, counted as `WASM_NESTING_BUDGET` counts them:
+/// `3 * levels + 2` for the whole expression and for each level of nesting. Every operator set it accepts fits the
+/// default maximum depth, which SPEC.md §6.6 requires of every operator set a host accepts.
+fn nesting_check(max_depth: usize, levels: usize, budget: usize) -> Result<()> {
+    let units = 3 * levels + 2;
+    let most_levels = (budget / (DEFAULT_MAX_DEPTH + 1)).saturating_sub(2) / 3;
+    if levels > most_levels {
+        return Err(Error::new(
+            Code::Config,
+            format!(
+                "the operators have {levels} distinct binding powers, and this build supports at most {most_levels} \
+                 (SPEC.md §6.6): register custom operators at fewer binding powers"
+            ),
+        ));
+    }
+    if (max_depth.saturating_add(1)).saturating_mul(units) > budget {
+        return Err(Error::new(
+            Code::Config,
+            format!(
+                "with {levels} distinct binding powers, this build supports a maximum depth of at most {}",
+                budget / units - 1
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// An expression that passed parsing and type checking.
@@ -247,6 +288,14 @@ impl Engine {
 
     pub fn schema(&self) -> &Schema {
         &self.0.schema
+    }
+
+    /// Refuses the engine, with `config`, when its maximum depth through its precedence levels needs more than
+    /// `budget` units of stack, counted as `WASM_NESTING_BUDGET` counts them. For a host whose stack is smaller
+    /// than the WebAssembly builds assume, such as a WebAssembly runtime that interprets with a fixed number of
+    /// call frames.
+    pub fn check_nesting_budget(&self, budget: usize) -> Result<()> {
+        nesting_check(self.0.max_depth, self.0.ops.levels.len(), budget)
     }
 
     fn checker(&self) -> Checker<'_> {

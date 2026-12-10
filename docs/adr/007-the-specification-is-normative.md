@@ -3,7 +3,7 @@
 **Date**: 2026-12-06
 **Status**: Accepted (2026-12-06). Robert signed off on the choices below and approved merging after the review fixes were reviewed.
 **Supersedes**: ADR 002 decision 3 and its consequence "Python correctness is the specification for all other implementations"; the sentence in ADR 005 requirement 5 that makes Python the reference implementation; the rule in `spec/conformance/README.md` that disagreements between Python and the corpus are decided case by case.
-**Amended by**: [ADR 008](008-the-rust-core-is-the-reference-implementation.md), which makes the Rust core the reference implementation in place of Python (decision 5), and rules R24 to R29 below, which make the language version 0.2.
+**Amended by**: [ADR 008](008-the-rust-core-is-the-reference-implementation.md), which makes the Rust core the reference implementation in place of Python (decision 5), and rules R24 to R31 below, which make the language version 0.2.
 
 ## Context
 
@@ -120,7 +120,7 @@ These are not among the choices Robert signed off on. They close gaps the review
 
 ## Rules added in version 0.2
 
-These came from the reviews of the Rust core (PR #29), where the reference implementation and its reviewers found places the text did not decide. Each was decided in SPEC.md, with corpus cases, before the core was held to it. Following Robert's rule for this specification, each takes the reviewers' consensus.
+R24 to R29 came from the reviews of the Rust core (PR #29), where the reference implementation and its reviewers found places the text did not decide, and R30 and R31 from the reviews of PR #36, which let the bindings register custom operators. Each was decided in SPEC.md, with corpus cases, before the core was held to it. Following Robert's rule for this specification, each takes the reviewers' consensus.
 
 | # | Rule | Asked by | Status |
 |---|---|---|---|
@@ -130,6 +130,8 @@ These came from the reviews of the Rust core (PR #29), where the reference imple
 | R27 | Whitespace inside a group, list literal, or argument list is at that nesting depth, so `f( )` adds a level where `f()` does not (§6.6). | Astra P1 | Accepted, reviewer consensus |
 | R28 | A host may refuse a configured maximum depth or length above the largest it supports, which must be at least the default and should be at least 1,000 levels and 1,000,000 octets (§6.6). The Rust core's WebAssembly builds support depth 250. | Fable P1-3 | Accepted, reviewer consensus |
 | R29 | `Float` has one zero, positive zero: `-0.0`, `-0`, and `-1e-400` in a record or as a literal are 0.0, and a function's or custom operator's negative zero result becomes 0.0 (§4.4, §8.2, §9.5, §9.6). JSON readers, Python's `json`, and SQL `numeric` already lose the sign, and §9.4 and §5.6 already call the two zeros equal. | Fable and Neon (PR #29) | Accepted, reviewer consensus |
+| R30 | A host may bound the number of distinct binding powers in an engine's operator set, n of §6.5, which counts the built-in 10, 20, 30, and 40 under every preset, and refuse an operator set beyond it with a host-defined code. The bound must be at least 8, and every operator set a host accepts must support the default maximum depth of 100 (§6.6). A parser with one function per precedence level needs stack for each level at every level of nesting, so no host with finite stack could promise the default depth for any number of levels; the Rust core's WebAssembly builds support 19, and 8 when the Go host runs them in wazero's interpreter. | Astra P1, Fable, Neon (PR #36) | Accepted, reviewer consensus |
+| R31 | Exporting the schema that an export denotes, with the same custom types, gives the same text, so an export is stable; the export still denotes a schema with the same fields, structs, types, constraints, and functions (§5.10). | Fable P1-2, Neon P1 (PR #36) | Accepted, reviewer consensus |
 
 ## Consequences
 

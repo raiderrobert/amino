@@ -1,8 +1,8 @@
 /**
  * Runs spec/conformance through one WebAssembly build of the npm package, prints the pass count per file, and writes
  * each case's result as JSON lines, in the format amino-core's conformance test writes. The validator build runs the
- * schema and parse cases only. Custom operators are registered without an implementation and functions with the
- * corpus test functions, as amino-core's test does.
+ * schema and parse cases only. Custom operators are registered without an implementation, and functions and custom
+ * types with the corpus test functions and validators, as amino-core's test does.
  *
  * Records are passed as JavaScript values, as an application would, with integers outside the safe range read as
  * `bigint`, so their exact values reach the core through the package's serializer. A case with only a UTF-8 form of
@@ -50,10 +50,13 @@ const TEST_FUNCTIONS = {
   negative_zero: () => -0,
 };
 
+const TEST_VALIDATORS = { accept: () => true, true_only: (v) => v === true };
+
 function options(doc) {
   const ops = doc.operators ?? "standard";
   const functions = Object.fromEntries(Object.entries(doc.functions ?? {}).map(([n, impl]) => [n, TEST_FUNCTIONS[impl]]));
-  if (typeof ops === "string" || Array.isArray(ops)) return { operators: ops, functions };
+  const types = (doc.types ?? []).map((t) => ({ name: t.name, base: t.base, validator: TEST_VALIDATORS[t.validator] }));
+  if (typeof ops === "string" || Array.isArray(ops)) return { operators: ops, functions, types };
   const customOperators = ops.custom.map((d) => ({
     symbol: d.token,
     kind: d.fixity,
@@ -62,7 +65,7 @@ function options(doc) {
     inputTypes: d.input_types,
     returnType: d.result_type,
   }));
-  return { operators: ops.preset, customOperators, functions };
+  return { operators: ops.preset, customOperators, functions, types };
 }
 
 function errorResult(e) {
@@ -129,6 +132,32 @@ for (const kind of evaluates ? ["schema", "parse", "eval"] : ["schema", "parse"]
   }
 }
 
+/** SPEC.md §5.10: the export of each accepted schema loads, with the file's custom types, and exports to the same text. */
+const exportProblems = [];
+if (evaluates) {
+  for (const kind of ["schema", "parse", "eval"]) {
+    for (const name of readdirSync(join(corpus, kind)).filter((f) => f.endsWith(".json")).sort()) {
+      const doc = JSON.parse(readFileSync(join(corpus, kind, name), "utf8"));
+      const schemas = kind === "schema" ? doc.cases.map((c) => c.schema) : [doc.schema];
+      const types = kind === "schema" ? {} : { types: options(doc).types };
+      for (const schema of schemas) {
+        let exported;
+        try {
+          exported = build(schema, types).export();
+        } catch {
+          continue;
+        }
+        try {
+          const again = build(exported, types).export();
+          if (again !== exported) exportProblems.push(`${kind}/${name}: ${JSON.stringify(exported)} became ${JSON.stringify(again)}`);
+        } catch (e) {
+          exportProblems.push(`${kind}/${name}: the export does not load: ${e}`);
+        }
+      }
+    }
+  }
+}
+
 const files = [...new Set(outcomes.map((o) => o.file))];
 let passed = 0;
 for (const f of files) {
@@ -142,4 +171,6 @@ for (const o of outcomes.filter((o) => !o.pass)) console.log(`FAIL ${o.file} :: 
 if (process.argv[3]) {
   writeFileSync(process.argv[3], outcomes.map(({ file, case: c, result }) => JSON.stringify({ file, case: c, result })).join("\n") + "\n");
 }
-process.exitCode = passed === outcomes.length ? 0 : 1;
+for (const p of exportProblems) console.log(`FAIL export: ${p}`);
+if (evaluates) console.log(`${"export round trips".padEnd(32)} ${exportProblems.length === 0 ? "ok" : `${exportProblems.length} failed`}`);
+process.exitCode = passed === outcomes.length && exportProblems.length === 0 ? 0 : 1;
