@@ -1,10 +1,12 @@
 // Package core runs amino's Rust core, compiled to WebAssembly by rust/amino-ffi, with wazero. It holds the module,
 // a pool of module instances, and the calls of the module's C ABI; package amino builds the public API on top.
 //
-// An instance runs one call at a time, so callers take one from the pool with Acquire and give it back with Release.
-// Each instance keeps its own copy of every engine and rule set used in it, built on first use, which lets
-// goroutines evaluate the same engine at once in different instances. Callbacks into Go reach the instance's
-// Handler; a callback that calls amino again takes another instance.
+// An instance runs one call at a time, so callers take one from the pool with Acquire and give it back with Release,
+// or with Discard when the call did not return normally. Each instance keeps its own copy of every engine and rule
+// set used in it, built on first use, which lets goroutines evaluate the same engine at once in different
+// instances. The pool records which instances hold a copy of what, so that when an engine or rule set is garbage
+// collected only those instances free it: an idle one at once, a busy one when it is released. Callbacks into Go
+// reach the instance's Handler; a callback that calls amino again takes another instance.
 package core
 
 import (
@@ -14,6 +16,7 @@ import (
 	"fmt"
 	"runtime"
 	"sync"
+	"sync/atomic"
 
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
@@ -50,8 +53,13 @@ var (
 	pool struct {
 		sync.Mutex
 		idle []*Instance
-		all  map[*Instance]struct{}
+		live int
+		// The instances that hold a copy of each engine and rule set, by number.
+		engineOwners map[uint64]map[*Instance]struct{}
+		ruleOwners   map[uint64]map[*Instance]struct{}
 	}
+	// fault, when set, makes calls into instances fail, for tests.
+	fault atomic.Pointer[func(name string) error]
 )
 
 func start() error {
@@ -76,7 +84,8 @@ func start() error {
 			return
 		}
 		setup.runtime, setup.compiled = r, compiled
-		pool.all = map[*Instance]struct{}{}
+		pool.engineOwners = map[uint64]map[*Instance]struct{}{}
+		pool.ruleOwners = map[uint64]map[*Instance]struct{}{}
 	})
 	return setup.err
 }
@@ -130,7 +139,9 @@ type Instance struct {
 	broken  bool
 	engines map[uint64]uint32
 	rules   map[uint64][]uint32
-	// Engines and rule sets that were garbage collected, freed when the instance is next acquired. Guarded by pool.
+	idle    bool
+	// Engines and rule sets this instance holds that were garbage collected while it was in use, freed when it is
+	// released. Guarded by pool.
 	deadEngines []uint64
 	deadRules   []uint64
 
@@ -174,28 +185,19 @@ func Acquire() (*Instance, error) {
 	if n := len(pool.idle); n > 0 {
 		inst = pool.idle[n-1]
 		pool.idle = pool.idle[:n-1]
-	}
-	var engines, rules []uint64
-	if inst != nil {
-		engines, rules = inst.deadEngines, inst.deadRules
-		inst.deadEngines, inst.deadRules = nil, nil
+		inst.idle = false
 	}
 	pool.Unlock()
-	if inst == nil {
-		var err error
-		if inst, err = newInstance(); err != nil {
-			return nil, err
-		}
-		pool.Lock()
-		pool.all[inst] = struct{}{}
-		pool.Unlock()
+	if inst != nil {
 		return inst, nil
 	}
-	inst.reap(engines, rules)
-	if inst.broken {
-		Release(inst)
-		return Acquire()
+	inst, err := newInstance()
+	if err != nil {
+		return nil, err
 	}
+	pool.Lock()
+	pool.live++
+	pool.Unlock()
 	return inst, nil
 }
 
@@ -215,53 +217,123 @@ func (i *Instance) reap(engines, rules []uint64) {
 	}
 }
 
-// Release gives an instance back to the pool. A broken instance, or one beyond the number the pool keeps idle, is
-// closed.
+// Release gives an instance back to the pool, after freeing what was garbage collected while it was in use. A broken
+// instance, or one beyond the number the pool keeps idle, is closed.
 func Release(inst *Instance) {
 	inst.Handler = nil
-	pool.Lock()
-	keep := !inst.broken && len(pool.idle) < max(4, runtime.GOMAXPROCS(0))
-	if keep {
-		pool.idle = append(pool.idle, inst)
-	} else {
-		delete(pool.all, inst)
-	}
-	pool.Unlock()
-	if !keep {
-		_ = inst.mod.Close(context.Background())
+	for {
+		pool.Lock()
+		engines, rules := inst.deadEngines, inst.deadRules
+		inst.deadEngines, inst.deadRules = nil, nil
+		if len(engines) == 0 && len(rules) == 0 {
+			if !inst.broken && len(pool.idle) < max(4, runtime.GOMAXPROCS(0)) {
+				inst.idle = true
+				pool.idle = append(pool.idle, inst)
+				pool.Unlock()
+				return
+			}
+			pool.Unlock()
+			Discard(inst)
+			return
+		}
+		pool.Unlock()
+		inst.reap(engines, rules)
 	}
 }
 
-// ForgetEngine frees the engine numbered id in every instance, each the next time it is acquired.
+// Discard closes an instance instead of giving it back, such as one whose call did not return normally.
+func Discard(inst *Instance) {
+	inst.Handler = nil
+	pool.Lock()
+	for id := range inst.engines {
+		delete(pool.engineOwners[id], inst)
+		if len(pool.engineOwners[id]) == 0 {
+			delete(pool.engineOwners, id)
+		}
+	}
+	for id := range inst.rules {
+		delete(pool.ruleOwners[id], inst)
+		if len(pool.ruleOwners[id]) == 0 {
+			delete(pool.ruleOwners, id)
+		}
+	}
+	inst.deadEngines, inst.deadRules = nil, nil
+	pool.live--
+	pool.Unlock()
+	_ = inst.mod.Close(context.Background())
+}
+
+// forget hands each instance that holds a copy of the object numbered id the job of freeing it, and frees it at
+// once in the idle ones.
+func forget(owners map[uint64]map[*Instance]struct{}, id uint64, add func(inst *Instance)) {
+	pool.Lock()
+	held := owners[id]
+	delete(owners, id)
+	var idle []*Instance
+	for inst := range held {
+		add(inst)
+		if inst.idle {
+			idle = append(idle, inst)
+		}
+	}
+	if len(idle) > 0 {
+		kept := pool.idle[:0]
+		for _, inst := range pool.idle {
+			if !contains(idle, inst) {
+				kept = append(kept, inst)
+			}
+		}
+		pool.idle = kept
+		for _, inst := range idle {
+			inst.idle = false
+		}
+	}
+	pool.Unlock()
+	for _, inst := range idle {
+		Release(inst)
+	}
+}
+
+func contains(list []*Instance, inst *Instance) bool {
+	for _, x := range list {
+		if x == inst {
+			return true
+		}
+	}
+	return false
+}
+
+// ForgetEngine frees the engine numbered id in every instance that holds a copy of it.
 func ForgetEngine(id uint64) {
-	pool.Lock()
-	for inst := range pool.all {
-		inst.deadEngines = append(inst.deadEngines, id)
-	}
-	pool.Unlock()
+	forget(pool.engineOwners, id, func(inst *Instance) { inst.deadEngines = append(inst.deadEngines, id) })
 }
 
-// ForgetRules frees the rule set numbered id in every instance, each the next time it is acquired.
+// ForgetRules frees the rule set numbered id in every instance that holds a copy of it.
 func ForgetRules(id uint64) {
-	pool.Lock()
-	for inst := range pool.all {
-		inst.deadRules = append(inst.deadRules, id)
-	}
-	pool.Unlock()
+	forget(pool.ruleOwners, id, func(inst *Instance) { inst.deadRules = append(inst.deadRules, id) })
 }
 
-// Held frees what was garbage collected in the idle instances, then reports how many engines and rule sets they
-// still hold. It is for tests.
-func Held() (engines, rules int) {
+// Stats reports, for tests, how many engines and rule sets the idle instances hold, how many garbage collected ones
+// they have yet to free, and how many instances are open.
+func Stats() (engines, rules, pending, live int) {
 	pool.Lock()
 	defer pool.Unlock()
 	for _, inst := range pool.idle {
-		inst.reap(inst.deadEngines, inst.deadRules)
-		inst.deadEngines, inst.deadRules = nil, nil
 		engines += len(inst.engines)
 		rules += len(inst.rules)
+		pending += len(inst.deadEngines) + len(inst.deadRules)
 	}
-	return engines, rules
+	return engines, rules, pending, pool.live
+}
+
+// SetFault makes every later call into an instance fail with what f returns for the function's name, until f
+// returns nil or SetFault(nil) is called. It is for tests.
+func SetFault(f func(name string) error) {
+	if f == nil {
+		fault.Store(nil)
+		return
+	}
+	fault.Store(&f)
 }
 
 // Engine returns this instance's handle for the engine numbered id.
@@ -271,7 +343,19 @@ func (i *Instance) Engine(id uint64) (uint32, bool) {
 }
 
 // SetEngine records this instance's handle for the engine numbered id.
-func (i *Instance) SetEngine(id uint64, handle uint32) { i.engines[id] = handle }
+func (i *Instance) SetEngine(id uint64, handle uint32) {
+	i.engines[id] = handle
+	own(pool.engineOwners, id, i)
+}
+
+func own(owners map[uint64]map[*Instance]struct{}, id uint64, inst *Instance) {
+	pool.Lock()
+	if owners[id] == nil {
+		owners[id] = map[*Instance]struct{}{}
+	}
+	owners[id][inst] = struct{}{}
+	pool.Unlock()
+}
 
 // Rules returns this instance's handles for the rule set numbered id.
 func (i *Instance) Rules(id uint64) ([]uint32, bool) {
@@ -280,7 +364,10 @@ func (i *Instance) Rules(id uint64) ([]uint32, bool) {
 }
 
 // SetRules records this instance's handles for the rule set numbered id.
-func (i *Instance) SetRules(id uint64, handles []uint32) { i.rules[id] = handles }
+func (i *Instance) SetRules(id uint64, handles []uint32) {
+	i.rules[id] = handles
+	own(pool.ruleOwners, id, i)
+}
 
 func (i *Instance) fail(err error) error {
 	i.broken = true
@@ -320,6 +407,11 @@ func (i *Instance) input(parts ...[]byte) (uint32, error) {
 // call runs a function that returns a result, and returns the result's data, which stays valid until the next
 // call into the instance, or the error the core reported.
 func (i *Instance) call(name string, params ...uint64) (Reader, *Error, error) {
+	if f := fault.Load(); f != nil {
+		if err := (*f)(name); err != nil {
+			return Reader{}, nil, i.fail(err)
+		}
+	}
 	copy(i.stack, params)
 	if err := i.fn[name].CallWithStack(i.ctx, i.stack); err != nil {
 		return Reader{}, nil, i.fail(err)

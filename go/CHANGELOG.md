@@ -7,9 +7,9 @@ The package now parses, type-checks, validates records, and evaluates with the R
 ### Installing
 
 - Go 1.25 or newer, up from 1.22, which wazero needs. The module now depends on `github.com/tetratelabs/wazero`.
-- The core is embedded as a 642 KB WebAssembly module, and wazero's compiler comes with it, so a program that evaluates one rule grew from 2.4 MB to 5.8 MB stripped.
-- The first engine in a process compiles the module, which took 206 ms on an Apple M2 Pro; later engines take microseconds. On platforms where wazero has no compiler, anything other than amd64 and arm64, it interprets the module, which is much slower.
-- Each evaluation runs in an instance of the module, with its own memory, starting at 1.2 MB. Goroutines evaluating at the same time use different instances, and the package keeps up to `GOMAXPROCS` idle ones. An engine or rule set that is garbage collected is freed in every instance.
+- The core is embedded as a 643 KB WebAssembly module, and wazero's compiler comes with it, so a program that evaluates one rule grew from 2.4 MB to 5.8 MB stripped.
+- The first engine in a process compiles the module, which took 185 to 206 ms on an Apple M2 Pro; later engines take about 22 µs, which includes reading the schema's declarations and export text so that `Schema()` and `ExportSchema()` need nothing more from the core. On platforms where wazero has no compiler, anything other than amd64 and arm64, it interprets the module, which is much slower.
+- Each evaluation runs in an instance of the module, with its own memory, starting at 1.2 MB. Goroutines evaluating at the same time use different instances, and the package keeps up to `GOMAXPROCS` of them idle, or 4 if that is more. An instance's memory grows to fit the largest batch it has evaluated and does not shrink. An engine or rule set that is garbage collected is freed in the instances that hold a copy of it: at once in idle ones, and on release in busy ones.
 
 ### Expressions are checked as the spec says
 
@@ -50,7 +50,7 @@ A callback that panics still panics in the goroutine that called `Eval`, `EvalOn
 
 ### Records
 
-- The error code is `record_validation`, as in SPEC.md §11. `CodeDecisionValidation` is now a deprecated name for `CodeRecordValidation`, so code that compares against the constant keeps working, but its text is `record_validation`, not `decision_validation`. `Error.Field` is still the first failing field path, now a dotted path into a struct when that is where the problem is.
+- The error code is `record_validation`, as in SPEC.md §11. `CodeDecisionValidation` is now a deprecated name for `CodeRecordValidation`, so code that compares against the constant keeps working, but its text is `record_validation`, not `decision_validation`. `Error.Field` is still the first failing field path, now a dotted path into a struct when that is where the problem is. As before, `Eval`, and the new `Outcomes`, stop at the first record strict mode rejects: callbacks run for the records before it and for its own validation, and not for any record after it.
 - Struct fields, constraints, and custom type validators are all checked; struct fields were not.
 - Numbers keep their exact values: an `int64` past 2^53 compares exactly, a `uint64` past the `Int` range does not conform to `Int`, and a `json.Number` is the decimal number it holds. An infinite float or NaN does not conform to `Float`, and a negative zero becomes positive zero.
 - A string that is not valid UTF-8 does not conform. It was accepted.
@@ -70,11 +70,11 @@ A callback that panics still panics in the goroutine that called `Eval`, `EvalOn
 ### The schema
 
 - Schema text is checked as SPEC.md §5 says. These used to be accepted and are now errors: several declarations on one line, constraints without commas, a reserved word such as `in` or `AND` as a name, a struct named like a primitive or a reserved type name such as `Date`, a struct that contains a list of itself, an unknown constraint key or one for another base type, a float in `oneOf` for an `Int` field, a required parameter after an optional one, and a `pattern` that is not an I-Regexp or breaks the limits of SPEC.md §5.11. These used to be errors and are now accepted: `List[Int | Str]` with spaces, list types inside lists, optional list elements, and a function returning a list.
-- `Engine.Schema()` returns the schema's declarations. Changing them changes neither the engine nor `ExportSchema()`; before, the engine read them.
+- `Engine.Schema()` returns the schema's declarations, read when the engine is built. Changing them changes neither the engine nor `ExportSchema()`; before, the engine read them.
 - `ExportSchema()` writes constraints in the order the schema wrote them, puts spaces inside struct braces, and marks an optional function result with `?`: `struct A { b: Str }` and `x: Int {min: 0, max: 5}`, where the old text was `struct A {b: Str}` and `x: Int {max: 5, min: 0}`. Both denote the same schema.
-- `Schema.Export()` returns `(string, error)`. It writes what the slices hold, in the same format, and returns `schema_validation` for anything schema text cannot say, such as a name that is not a name, a string with a quote or a line break, NaN, or a number no literal can hold where it is, instead of writing text that means something else. A `float64` is written as a float literal where one can stand and an integer as an integer literal; an integer outside the `Int` range is written as an exact float where a float can stand. Change `s := schema.Export()` to `s, err := schema.Export()`.
+- `Schema.Export()` returns `(string, error)`. It writes what the slices hold, in the same format, and returns `schema_validation` for anything schema text cannot say, such as a name that is not a name or is a reserved word, a type that does not parse, a string with a quote or a line break, NaN, or a number no literal can hold where it is, instead of writing text that means something else or does not parse. It parses what it writes to make sure. A `float64` is written as a float literal where one can stand and an integer as an integer literal; an integer outside the `Int` range is written as an exact float where a float can stand. Change `s := schema.Export()` to `s, err := schema.Export()`.
 - `Function` gains `ReturnOptional`.
-- `Schema.Lookup` follows a dotted path one field at a time, so it takes time linear in the path. Building a schema used to index every path, which took time exponential in the depth of a schema whose structs share nested structs.
+- `Schema.Lookup` follows a dotted path one field at a time, reading the slices at each step, so its time grows with the path and the size of the schema. Building a schema used to index every path, which took time exponential in the depth of a schema whose structs share nested structs.
 - `ParseSchema` checks only the grammar, as before; `LoadSchema` checks the rest of SPEC.md §5.8.
 
 ### The expression tree
@@ -85,7 +85,7 @@ A callback that panics still panics in the goroutine that called `Eval`, `EvalOn
 
 ### Errors
 
-- `Error` gains `Offset`, the byte offset into the schema or expression text the error is about, or -1. Code that builds an `Error` by position, not by field name, no longer compiles.
+- `Error` gains `Offset`, the byte offset into the schema or expression text the error is about, or -1.
 - An error that is not an `*Error` means the WebAssembly core failed, which is a bug in amino; it wraps the new `ErrCoreFailed`.
 
 ### SQL targets
@@ -103,17 +103,21 @@ Measured with `../rust/bench/go/bench.sh` on an Apple M2 Pro with Go 1.27, again
 
 | Workload | Pure Go | Now |
 |---|---|---|
-| Checking each keystroke of the corpus expressions, mean | 4.2 µs | 0.9 µs |
-| The same, 99th percentile | 41.8 µs | 3.7 µs |
-| Parsing a whole corpus expression | 3.0 µs | 1.8 µs |
-| 100 levels of parentheses | 47 µs | 25 µs |
-| A 10,000-byte expression | 6.5 µs | 14.0 µs |
-| Building an engine | 8.9 µs | 13.8 µs, after the first engine's 206 ms |
-| One rule against one record | 0.8 µs | 2.4 µs |
+| Checking each keystroke of the corpus expressions, mean | 4.0 µs | 0.9 µs |
+| The same, 99th percentile | 41.0 µs | 3.7 µs |
+| Parsing a whole corpus expression | 2.9 µs | 1.8 µs |
+| 100 levels of parentheses | 46 µs | 23 µs |
+| A 10,000-byte expression | 6.4 µs | 13.8 µs |
+| Building an engine | 8.5 µs | 22.1 µs, after the first engine's 185 ms |
+| One rule against one record | 0.8 µs | 2.2 µs |
 | One rule against 1,200 records | 0.9 ms | 2.2 ms |
-| The same from 12 goroutines at once, per goroutine | 0.28 ms | 0.39 ms |
+| The same on 12 goroutines at once: wall time divided by 12, a measure of throughput, not of the latency one caller sees | 0.27 ms | 0.33 ms |
 
 Evaluation is slower because each record is copied into the module and validated there, against the whole schema, before any rule runs.
+
+### Struct literals
+
+`Error` gains `Offset`, `Function` gains `ReturnOptional`, `OperatorDef` gains `Custom`, `MatchResult` gains `Diagnostics`, and `Field` gains an unexported field. A literal of one of these types that lists its values by position, such as `amino.Error{amino.CodeConfig, "message", ""}`, no longer compiles; a `Field` literal by position cannot be written at all. Name the fields, as in `amino.Error{Code: amino.CodeConfig, Message: "message"}`, which compiles before and after.
 
 ### Added
 

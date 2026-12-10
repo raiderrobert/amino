@@ -1,6 +1,8 @@
 package amino
 
 import (
+	"errors"
+	"fmt"
 	"math"
 	"math/big"
 	"reflect"
@@ -163,8 +165,9 @@ func decodeSchema(r *core.Reader) (*Schema, bool) {
 }
 
 // Lookup returns the field at a dotted path, or nil. It follows the path one name at a time through struct fields,
-// so it takes time linear in the path whatever the schema's shape, and a path that enters the same struct twice finds
-// nothing.
+// reading the slices each time, so each step scans the struct declarations and that struct's fields: the time grows
+// with the path and the schema's size, not exponentially with its depth as an index of every path would. A path that
+// enters the same struct twice finds nothing.
 func (s *Schema) Lookup(path string) *Field {
 	name, rest, more := strings.Cut(path, ".")
 	found := findField(s.Fields, name)
@@ -230,7 +233,7 @@ func sprint(v any) string {
 	if s, ok := v.(string); ok {
 		return s
 	}
-	return reflect.ValueOf(v).String()
+	return fmt.Sprint(v)
 }
 
 func checkName(s string) error {
@@ -412,9 +415,25 @@ func (s *Schema) fieldText(f *Field) (string, error) {
 
 // Export writes the schema as .amn text (SPEC.md §5.10): structs, then fields, then functions, one per line, from
 // what the slices hold. Constraints come in the order the schema wrote them, then any added ones by key. It returns
-// schema_validation for anything schema text cannot say, such as a name that is not a name, a string with a quote
-// in it, or a number no literal can hold where it is, instead of text that means something else.
+// schema_validation for anything schema text cannot say, such as a name that is not a name or is a reserved word, a
+// type that is not a type, a string with a quote in it, or a number no literal can hold where it is, instead of
+// text that means something else or does not parse. It parses what it writes, as ParseSchema does, to make sure.
 func (s *Schema) Export() (string, error) {
+	text, err := s.write()
+	if err != nil {
+		return "", err
+	}
+	if _, err := ParseSchema(text); err != nil {
+		var ae *Error
+		if errors.As(err, &ae) {
+			return "", newError(CodeSchemaValidation, "the schema cannot be written as schema text: %s", ae.Message)
+		}
+		return "", err
+	}
+	return text, nil
+}
+
+func (s *Schema) write() (string, error) {
 	lines := make([]string, 0, len(s.Structs)+len(s.Fields)+len(s.Functions))
 	for i := range s.Structs {
 		st := &s.Structs[i]

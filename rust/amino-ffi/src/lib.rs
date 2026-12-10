@@ -695,12 +695,13 @@ pub extern "C" fn amino_rule_free(handle: u32) {
     OBJECTS.with(|o| o.borrow_mut().rules.remove(handle));
 }
 
-/// Validates records once and evaluates rules of the engine against them. The input is `rules` rule handles, each a
-/// `u32`, then a list of records, each a value. Returns the record count as a `u32`; then what validation reported for
-/// each record, 0 and a list of the paths loose mode made missing, or 1, the message strict mode rejected it with,
-/// and a list of the paths that did not conform; then each rule's outcome for each record, rule by rule. An outcome
-/// is a tag and its data: 0 false, 1 true, 2 an `Int` as an `i64`, 3 a `Float` as its bits, 4 a `Str`, 5 unknown,
-/// 6 an evaluation error and its message, or 7 a record strict mode rejected, and the message.
+/// Validates records and evaluates rules of the engine against them, one record at a time and in order, stopping at
+/// the first record validation rejects, so that no callback runs for a record after it. The input is `rules` rule
+/// handles, each a `u32`, then a list of records, each a value. Returns the number of records reached as a `u32`,
+/// then for each of them what validation reported: 0, a list of the paths loose mode made missing, and each rule's
+/// outcome for the record; or 1, the message strict mode rejected it with, and a list of the paths that did not
+/// conform, which ends the result. An outcome is a tag and its data: 0 false, 1 true, 2 an `Int` as an `i64`, 3 a
+/// `Float` as its bits, 4 a `Str`, 5 unknown, or 6 an evaluation error and its message.
 #[unsafe(no_mangle)]
 pub extern "C" fn amino_eval(handle: u32, len: u32, rules: u32) -> u64 {
     run(len, |input, out| {
@@ -714,26 +715,31 @@ pub extern "C" fn amino_eval(handle: u32, len: u32, rules: u32) -> u64 {
         for _ in 0..n {
             records.push(r.json(0)?);
         }
-        let loaded = e.load(&records);
-        out.len(loaded.len());
-        for (report, paths) in loaded.reports().iter().zip(loaded.rejected_paths()) {
-            match report {
+        let count_at = out.0.len();
+        out.u32(0);
+        let mut reached = 0u32;
+        for record in &records {
+            reached += 1;
+            let loaded = e.load(std::slice::from_ref(record));
+            match &loaded.reports()[0] {
                 Ok(warnings) => {
                     out.u8(0);
                     out.strs(warnings);
+                    for rule in &compiled {
+                        for o in rule.outcomes_loaded(&loaded)? {
+                            out.outcome(&o);
+                        }
+                    }
                 }
                 Err(err) => {
                     out.u8(1);
                     out.str(&err.message);
-                    out.strs(paths);
+                    out.strs(&loaded.rejected_paths()[0]);
+                    break;
                 }
             }
         }
-        for rule in &compiled {
-            for o in rule.outcomes_loaded(&loaded)? {
-                out.outcome(&o);
-            }
-        }
+        out.0[count_at..count_at + 4].copy_from_slice(&reached.to_le_bytes());
         Ok(())
     })
 }

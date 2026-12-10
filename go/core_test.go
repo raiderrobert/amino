@@ -336,7 +336,7 @@ func TestGarbageCollectedEnginesAreFreed(t *testing.T) {
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		runtime.GC()
-		engines, rules := core.Held()
+		engines, rules, _, _ := core.Stats()
 		if engines <= 10 && rules <= 10 {
 			break
 		}

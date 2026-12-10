@@ -191,6 +191,19 @@ jobs:
           GOOS: linux
           GOARCH: riscv64
         run: go build ./...
+      - name: Check that the module builds for 32-bit platforms
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+        run: |
+          GOARCH=arm GOARM=7 go vet ./...
+          GOARCH=386 go vet ./...
+          (cd ../rust/bench/go && GOARCH=386 go build -o /dev/null .)
+      - name: Tests on 32-bit x86, where wazero interprets the module
+        env:
+          CGO_ENABLED: "0"
+          GOARCH: "386"
+        run: go test -count=1 ./...
 
   npm-consumer:
     name: npm package in a fresh project (Node ${{ matrix.node }})

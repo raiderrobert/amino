@@ -1,7 +1,7 @@
 // Command bench measures the Go package on the corpus inputs, the same workloads bench_ts.mjs measures for the npm
 // package: validate-as-you-type (every prefix of every corpus expression), whole expressions, the length and depth
-// limit cases, engine construction, and evaluation of the eval corpus. It also measures evaluation from many
-// goroutines at once, and, with -cold, the first engine of a fresh process, which includes compiling the
+// limit cases, engine construction, and evaluation of the eval corpus. It also measures the throughput of
+// evaluation from many goroutines at once, and, with -cold, the first engine of a fresh process, which includes compiling the
 // WebAssembly module.
 //
 // It builds against the package in ../../../go. To measure another version, such as the pure Go package from before
@@ -211,7 +211,9 @@ func main() {
 	results["evalOneRecordUs"] = us(timeLoop(func() { _, _ = bigRule.EvalOne(big[0]) }, 300*time.Millisecond))
 	workers := runtime.GOMAXPROCS(0)
 	results["goroutines"] = float64(workers)
-	results["parallelEval1200RecordsMsEach"] = ms(timeLoop(func() {
+	// The wall time of one batch on each goroutine at once, divided by the number of batches: the time per batch at
+	// that throughput, not the latency any one caller sees.
+	results["parallelThroughputMsPer1200RecordBatch"] = ms(timeLoop(func() {
 		var wg sync.WaitGroup
 		for w := 0; w < workers; w++ {
 			wg.Add(1)

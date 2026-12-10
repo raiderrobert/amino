@@ -115,11 +115,8 @@ type Engine struct {
 	operators []*OperatorDef
 	bases     map[string]string
 	declared  map[string]bool
-
-	schemaOnce sync.Once
-	schema     *Schema
-	exportOnce sync.Once
-	export     string
+	schema    *Schema
+	export    string
 }
 
 var nextID atomic.Uint64
@@ -128,7 +125,7 @@ func limit(n, fallback int, what string) (uint32, error) {
 	if n == 0 {
 		return uint32(fallback), nil
 	}
-	if n < 0 || n > math.MaxUint32 {
+	if n < 0 || int64(n) > math.MaxUint32 {
 		return 0, newError(CodeConfig, "%s must be a positive integer, got %d", what, n)
 	}
 	return uint32(n), nil
@@ -205,7 +202,7 @@ func LoadSchema(schemaText string, opts ...Option) (*Engine, error) {
 		}
 		w.Str(fixity)
 		bp := op.BindingPower
-		if bp <= 0 || bp > math.MaxUint32 {
+		if bp <= 0 || int64(bp) > math.MaxUint32 {
 			return nil, newError(CodeConfig, "operator %q needs a positive binding power", op.Token())
 		}
 		w.U32(uint32(bp))
@@ -226,7 +223,27 @@ func LoadSchema(schemaText string, opts ...Option) (*Engine, error) {
 		w.I32(add(callable{kind: functionCallable, fn: cfg.funcs[name]}))
 	}
 	e.spec = w.Buf
-	err = e.run(func(*core.Instance, uint32) error { return nil })
+	err = e.run(func(inst *core.Instance, h uint32) error {
+		var err error
+		if e.export, err = inst.Export(h); err != nil {
+			return err
+		}
+		r, ce, err := inst.ParseSchema(schemaText)
+		if err := result(ce, err); err != nil {
+			return err
+		}
+		s, ok := decodeSchema(&r)
+		if !ok {
+			return core.ErrFailed
+		}
+		s.bases = e.bases
+		e.schema = s
+		e.declared = make(map[string]bool, len(s.Fields))
+		for _, f := range s.Fields {
+			e.declared[f.Name] = true
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -284,6 +301,8 @@ func (c *call) handle(index uint32, args []byte) (reply []byte, failed bool) {
 }
 
 // run takes an instance, makes sure the engine is built in it, and calls f with the engine's handle there.
+// A call that does not return normally, such as one a callback ended with runtime.Goexit, leaves the instance in the
+// middle of the core's work, so it is discarded rather than reused.
 func (e *Engine) run(f func(inst *core.Instance, handle uint32) error) error {
 	inst, err := core.Acquire()
 	if err != nil {
@@ -291,6 +310,12 @@ func (e *Engine) run(f func(inst *core.Instance, handle uint32) error) error {
 	}
 	c := &call{engine: e}
 	inst.Handler = c.handle
+	returned := false
+	defer func() {
+		if !returned {
+			core.Discard(inst)
+		}
+	}()
 	err = func() error {
 		h, ok := inst.Engine(e.id)
 		if !ok {
@@ -303,6 +328,7 @@ func (e *Engine) run(f func(inst *core.Instance, handle uint32) error) error {
 		}
 		return f(inst, h)
 	}()
+	returned = true
 	core.Release(inst)
 	if c.panicked != nil {
 		panic(c.panicked)
@@ -310,35 +336,13 @@ func (e *Engine) run(f func(inst *core.Instance, handle uint32) error) error {
 	return err
 }
 
-// Schema returns the schema's declarations. Changing them changes neither the engine nor ExportSchema.
-func (e *Engine) Schema() *Schema {
-	e.schemaOnce.Do(func() {
-		s, err := ParseSchema(e.text)
-		if err != nil {
-			s = &Schema{}
-		}
-		s.bases = e.bases
-		e.declared = make(map[string]bool, len(s.Fields))
-		for _, f := range s.Fields {
-			e.declared[f.Name] = true
-		}
-		e.schema = s
-	})
-	return e.schema
-}
+// Schema returns the schema's declarations, read when the engine was built. Changing them changes neither the
+// engine nor ExportSchema.
+func (e *Engine) Schema() *Schema { return e.schema }
 
 // ExportSchema returns the engine's schema as .amn text (SPEC.md §5.10): structs, then fields, then functions, one
 // per line.
-func (e *Engine) ExportSchema() string {
-	e.exportOnce.Do(func() {
-		_ = e.run(func(inst *core.Instance, h uint32) error {
-			var err error
-			e.export, err = inst.Export(h)
-			return err
-		})
-	})
-	return e.export
-}
+func (e *Engine) ExportSchema() string { return e.export }
 
 // Validate parses and type-checks one expression and returns its result type (SPEC.md §7.6). It does less work than
 // Parse, for checking text as a user types it.
@@ -503,7 +507,6 @@ var buffers = sync.Pool{New: func() any { return new(encoder) }}
 
 func (c *CompiledRules) evaluate(decisions []map[string]any) (evaluation, error) {
 	e := c.engine
-	e.Schema()
 	declared := e.declared
 	w := buffers.Get().(*encoder)
 	defer func() {
@@ -535,28 +538,26 @@ func (c *CompiledRules) evaluate(decisions []map[string]any) (evaluation, error)
 			return err
 		}
 		n := r.Len()
-		out.warnings = make([][]string, n)
-		for k := 0; k < n && !r.Err(); k++ {
-			if r.U8() == 0 {
-				out.warnings[k] = r.Strs()
-				continue
-			}
-			message, paths := r.Str(), r.Strs()
-			field := ""
-			if len(paths) > 0 {
-				field = paths[0]
-			}
-			return &Error{Code: CodeRecordValidation, Message: message, Field: field, Offset: -1}
-		}
+		out.warnings = make([][]string, len(decisions))
 		out.outcomes = make([][]Outcome, len(handles))
 		for i := range handles {
-			row := make([]Outcome, n)
-			for k := 0; k < n && !r.Err(); k++ {
-				row[k] = readOutcome(&r)
-			}
-			out.outcomes[i] = row
+			out.outcomes[i] = make([]Outcome, len(decisions))
 		}
-		if r.Err() {
+		for k := 0; k < n && k < len(decisions) && !r.Err(); k++ {
+			if r.U8() != 0 {
+				message, paths := r.Str(), r.Strs()
+				field := ""
+				if len(paths) > 0 {
+					field = paths[0]
+				}
+				return &Error{Code: CodeRecordValidation, Message: message, Field: field, Offset: -1}
+			}
+			out.warnings[k] = r.Strs()
+			for i := range handles {
+				out.outcomes[i][k] = readOutcome(&r)
+			}
+		}
+		if r.Err() || n != len(decisions) {
 			return core.ErrFailed
 		}
 		return nil

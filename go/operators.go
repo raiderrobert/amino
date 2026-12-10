@@ -1,7 +1,5 @@
 package amino
 
-import "sync"
-
 // OperatorFunc implements a custom operator for evaluation. A prefix operator receives one argument and an infix
 // operator two, each a value of the operator's input type: int64, float64, string, bool, []any, or map[string]any.
 // Its result is read as a value of the operator's result type; an error makes the outcome an evaluation error.
@@ -89,15 +87,9 @@ func resolveOperators(defs []OperatorDef) ([]*OperatorDef, error) {
 	return out, nil
 }
 
-var builtins sync.Map
-
 // builtinOperator describes a built-in operator for an expression tree.
-func builtinOperator(token, kind string) *OperatorDef {
-	key := kind + " " + token
-	if d, ok := builtins.Load(key); ok {
-		return d.(*OperatorDef)
-	}
-	d := &OperatorDef{Kind: kind, BindingPower: 40, Associativity: "none", InputTypes: []string{"*", "*"}, ReturnType: "Bool"}
+func builtinOperator(token, kind string) OperatorDef {
+	d := OperatorDef{Kind: kind, BindingPower: 40, Associativity: "none", InputTypes: []string{"*", "*"}, ReturnType: "Bool"}
 	switch token {
 	case "or":
 		d.BindingPower, d.Associativity, d.InputTypes = 10, "left", []string{"Bool", "Bool"}
@@ -115,13 +107,18 @@ func builtinOperator(token, kind string) *OperatorDef {
 	} else {
 		d.Symbol = token
 	}
-	actual, _ := builtins.LoadOrStore(key, d)
-	return actual.(*OperatorDef)
+	return d
 }
 
+// operatorFor returns the definition a tree node selected, as a copy the node owns, so that changing it changes no
+// other node and no engine.
 func operatorFor(token, kind string, index int64, custom []*OperatorDef) *OperatorDef {
+	var d OperatorDef
 	if index >= 0 && index < int64(len(custom)) {
-		return custom[index]
+		d = *custom[index]
+		d.InputTypes = append([]string(nil), d.InputTypes...)
+	} else {
+		d = builtinOperator(token, kind)
 	}
-	return builtinOperator(token, kind)
+	return &d
 }
