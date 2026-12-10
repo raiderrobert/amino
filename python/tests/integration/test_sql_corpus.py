@@ -34,10 +34,14 @@ PG_TYPES = {"Int": "bigint", "Float": "double precision", "Str": "text", "Bool":
 CH_TYPES = {"Int": "Int64", "Float": "Float64", "Str": "String", "Bool": "Bool"}
 
 
-def _columns(schema_text: str) -> list[tuple[str, str, str]]:
-    """Flatten a schema into (field path, column name, base type) triples."""
+TEST_VALIDATORS = {"accept": lambda _value: True, "true_only": lambda value: value is True}
+
+
+def _columns(schema_text: str, types: list[dict] | None = None) -> list[tuple[str, str, str]]:
+    """Flatten a schema into (field path, column name, base type) triples. ``types`` are the file's custom types."""
     ast = parse_schema(schema_text)
     structs = {s.name: s.fields for s in ast.structs}
+    bases = {**CUSTOM_BASES, **{t["name"]: t["base"] for t in types or []}}
 
     def walk(fields, prefix: str) -> list[tuple[str, str, str]]:
         out = []
@@ -45,8 +49,8 @@ def _columns(schema_text: str) -> list[tuple[str, str, str]]:
             path = f"{prefix}{f.name}"
             if f.schema_type == SchemaType.CUSTOM and f.type_name in structs:
                 out.extend(walk(structs[f.type_name], path + "."))
-            elif f.type_name in BASES or f.type_name in CUSTOM_BASES:
-                out.append((path, path.replace(".", "_"), CUSTOM_BASES.get(f.type_name, f.type_name)))
+            elif f.type_name in BASES or f.type_name in bases:
+                out.append((path, path.replace(".", "_"), bases.get(f.type_name, f.type_name)))
         return out
 
     columns = walk(ast.fields, "")
@@ -91,7 +95,7 @@ _LOADED: set[tuple[str, str]] = set()
 
 
 def _load(stem: str, doc: dict, target: str, conn: Any) -> list[tuple[str, str, str]]:
-    columns = _columns(doc["schema"])
+    columns = _columns(doc["schema"], doc.get("types"))
     if (stem, target) in _LOADED:
         return columns
     table = f"amino_corpus_{stem.replace('-', '_')}"
@@ -118,9 +122,12 @@ def _load(stem: str, doc: dict, target: str, conn: Any) -> list[tuple[str, str, 
 def test_sql_target_matches_corpus(stem, doc, case, target, request):
     try:
         engine = amino.load_schema(doc["schema"])
+        for t in doc.get("types", []):
+            engine.register_type(t["name"], t["base"], TEST_VALIDATORS[t["validator"]])
+        engine.freeze()
     except AminoError as exc:
         pytest.fail(f"this host cannot load the schema: {exc}")
-    mapping = {p: c for p, c, _ in _columns(doc["schema"]) if "." in p}
+    mapping = {p: c for p, c, _ in _columns(doc["schema"], doc.get("types")) if "." in p}
     backend = PostgresBackend(columns=mapping) if target == "postgres" else ClickHouseBackend(columns=mapping)
     if case.get("sql") == "unsupported" or "reject" in case:
         with pytest.raises(UnsupportedExpressionError) as info:

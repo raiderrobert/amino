@@ -33,7 +33,11 @@ func TestCorpusUnsupported(t *testing.T) {
 		}
 		var f struct {
 			Schema string `json:"schema"`
-			Cases  []struct {
+			Types  []struct {
+				Name string `json:"name"`
+				Base string `json:"base"`
+			} `json:"types"`
+			Cases []struct {
 				Expression string            `json:"expression"`
 				Reject     string            `json:"reject"`
 				SQL        string            `json:"sql"`
@@ -56,7 +60,11 @@ func TestCorpusUnsupported(t *testing.T) {
 				c, name, compile := c, name, compile
 				t.Run(name+"/"+filepath.Base(path)+"/"+c.Expression, func(t *testing.T) {
 					failure := ""
-					engine, err := amino.LoadSchema(f.Schema)
+					var opts []amino.Option
+					for _, d := range f.Types {
+						opts = append(opts, amino.WithType(d.Name, d.Base, nil))
+					}
+					engine, err := amino.LoadSchema(f.Schema, opts...)
 					if err != nil {
 						failure = "schema: " + err.Error()
 					} else if expr, err := engine.Parse(c.Expression); err != nil {

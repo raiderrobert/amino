@@ -1,8 +1,8 @@
 /**
  * Runs spec/conformance through one WebAssembly build of the npm package, prints the pass count per file, and writes
  * each case's result as JSON lines, in the format amino-core's conformance test writes. The validator build runs the
- * schema and parse cases only. Custom operators are registered without an implementation and functions with the
- * corpus test functions, as amino-core's test does.
+ * schema and parse cases only. Custom operators are registered without an implementation, and functions and custom
+ * types with the corpus test functions and validators, as amino-core's test does.
  *
  * Records are passed as JavaScript values, as an application would, with integers outside the safe range read as
  * `bigint`, so their exact values reach the core through the package's serializer. A case with only a UTF-8 form of
@@ -50,10 +50,13 @@ const TEST_FUNCTIONS = {
   negative_zero: () => -0,
 };
 
+const TEST_VALIDATORS = { accept: () => true, true_only: (v) => v === true };
+
 function options(doc) {
   const ops = doc.operators ?? "standard";
   const functions = Object.fromEntries(Object.entries(doc.functions ?? {}).map(([n, impl]) => [n, TEST_FUNCTIONS[impl]]));
-  if (typeof ops === "string" || Array.isArray(ops)) return { operators: ops, functions };
+  const types = (doc.types ?? []).map((t) => ({ name: t.name, base: t.base, validator: TEST_VALIDATORS[t.validator] }));
+  if (typeof ops === "string" || Array.isArray(ops)) return { operators: ops, functions, types };
   const customOperators = ops.custom.map((d) => ({
     symbol: d.token,
     kind: d.fixity,
@@ -62,7 +65,7 @@ function options(doc) {
     inputTypes: d.input_types,
     returnType: d.result_type,
   }));
-  return { operators: ops.preset, customOperators, functions };
+  return { operators: ops.preset, customOperators, functions, types };
 }
 
 function errorResult(e) {

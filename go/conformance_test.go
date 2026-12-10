@@ -21,7 +21,29 @@ import (
 
 const corpusDir = "../spec/conformance"
 
+// typeDef is a custom type a parse or eval file registers, with a corpus test validator.
+type typeDef struct {
+	Name      string `json:"name"`
+	Base      string `json:"base"`
+	Validator string `json:"validator"`
+}
+
+// testValidators are the corpus test validators defined in spec/conformance/README.md.
+var testValidators = map[string]func(any) bool{
+	"accept":    func(any) bool { return true },
+	"true_only": func(v any) bool { return v == true },
+}
+
+func typeOptions(types []typeDef) []amino.Option {
+	var opts []amino.Option
+	for _, d := range types {
+		opts = append(opts, amino.WithType(d.Name, d.Base, testValidators[d.Validator]))
+	}
+	return opts
+}
+
 type parseFile struct {
+	Types     []typeDef       `json:"types"`
 	Schema    string          `json:"schema"`
 	Operators json.RawMessage `json:"operators"`
 	Cases     []parseCase     `json:"cases"`
@@ -64,6 +86,7 @@ type schemaCase struct {
 }
 
 type evalFile struct {
+	Types      []typeDef         `json:"types"`
 	Schema     string            `json:"schema"`
 	Functions  map[string]string `json:"functions"`
 	Records    []map[string]any  `json:"records"`
@@ -233,7 +256,7 @@ func TestConformanceParse(t *testing.T) {
 	for _, path := range files {
 		var f parseFile
 		loadJSON(t, path, &f)
-		engine, err := amino.LoadSchema(f.Schema, operatorOptions(t, f.Operators)...)
+		engine, err := amino.LoadSchema(f.Schema, append(operatorOptions(t, f.Operators), typeOptions(f.Types)...)...)
 		if err != nil {
 			t.Fatalf("%s: schema: %v", path, err)
 		}
@@ -287,7 +310,7 @@ func TestConformanceEval(t *testing.T) {
 	for _, path := range files {
 		var f evalFile
 		loadJSON(t, path, &f)
-		var opts []amino.Option
+		opts := typeOptions(f.Types)
 		for name, impl := range f.Functions {
 			opts = append(opts, amino.WithFunction(name, testFunctions[impl]))
 		}
@@ -434,4 +457,54 @@ func join(ids []int64) string {
 func jsonString(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+// TestConformanceExport checks SPEC.md section 5.10 on every schema the corpus accepts: the export loads, with the
+// same custom types, into an engine whose export is the same text, and the schema's declarations export to it too.
+func TestConformanceExport(t *testing.T) {
+	type accepted struct {
+		label, schema string
+		types         []typeDef
+	}
+	var all []accepted
+	files, _ := filepath.Glob(filepath.Join(corpusDir, "schema", "*.json"))
+	for _, path := range files {
+		var f schemaFile
+		loadJSON(t, path, &f)
+		for _, c := range f.Cases {
+			if c.Expect == "accept" {
+				all = append(all, accepted{filepath.Base(path) + "/" + c.Name, c.Schema, nil})
+			}
+		}
+	}
+	for _, kind := range []string{"parse", "eval"} {
+		files, _ := filepath.Glob(filepath.Join(corpusDir, kind, "*.json"))
+		for _, path := range files {
+			var f struct {
+				Schema string    `json:"schema"`
+				Types  []typeDef `json:"types"`
+			}
+			loadJSON(t, path, &f)
+			all = append(all, accepted{kind + "/" + filepath.Base(path), f.Schema, f.Types})
+		}
+	}
+	for _, a := range all {
+		t.Run(a.label, func(t *testing.T) {
+			e, err := amino.LoadSchema(a.schema, typeOptions(a.types)...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			exported := e.ExportSchema()
+			again, err := amino.LoadSchema(exported, typeOptions(a.types)...)
+			if err != nil {
+				t.Fatalf("the export does not load: %v\n%s", err, exported)
+			}
+			if again.ExportSchema() != exported {
+				t.Fatalf("the export does not round-trip:\n%s\n%s", exported, again.ExportSchema())
+			}
+			if got, err := again.Schema().Export(); err != nil || got != exported {
+				t.Fatalf("the declarations export differently: %v\n%s\n%s", err, got, exported)
+			}
+		})
+	}
 }

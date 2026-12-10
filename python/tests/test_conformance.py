@@ -69,6 +69,8 @@ def _is_negative_zero(x=None):
     return isinstance(x, float) and x == 0.0 and math.copysign(1.0, x) < 0
 
 
+TEST_VALIDATORS = {"accept": lambda _value: True, "true_only": lambda value: value is True}
+
 TEST_FUNCTIONS = {
     "fail": _fail,
     "is_null": lambda x=None: x is None,
@@ -107,7 +109,7 @@ def _engine(doc: dict) -> amino.Engine:
         operators = doc.get("operators", "standard")
         preset = operators["preset"] if isinstance(operators, dict) else operators
         funcs = {name: TEST_FUNCTIONS[impl] for name, impl in doc.get("functions", {}).items()}
-        engine = amino.load_schema(doc["schema"], operators=preset, funcs=funcs)
+        engine = _with_types(amino.load_schema(doc["schema"], operators=preset, funcs=funcs), doc)
         for d in operators.get("custom", []) if isinstance(operators, dict) else []:
             token = {"keyword": d["token"]} if d["token"][0].isalpha() or d["token"] == "_" else {"symbol": d["token"]}
             engine.register_operator(
@@ -121,6 +123,13 @@ def _engine(doc: dict) -> amino.Engine:
             )
         _ENGINES[key] = engine
     return _ENGINES[key]
+
+
+def _with_types(engine: amino.Engine, doc: dict) -> amino.Engine:
+    """Register a file's custom types with the corpus test validators."""
+    for t in doc.get("types", []):
+        engine.register_type(t["name"], t["base"], TEST_VALIDATORS[t["validator"]])
+    return engine
 
 
 def _assert_error(error: AminoError, code: str) -> None:
@@ -200,3 +209,26 @@ def test_schema(doc, case):
     with pytest.raises(AminoError) as info:
         amino.load_schema(case["schema"]).freeze()
     _assert_error(info.value, case["error"])
+
+
+def _accepted_schemas() -> list:
+    out = []
+    for path in sorted((CORPUS / "schema").glob("*.json")):
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        out.extend(
+            pytest.param(case["schema"], {}, id=f"schema/{path.stem}::{case['name']}")
+            for case in doc["cases"]
+            if case["expect"] == "accept"
+        )
+    for kind in ("parse", "eval"):
+        for path in sorted((CORPUS / kind).glob("*.json")):
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            out.append(pytest.param(doc["schema"], doc, id=f"{kind}/{path.stem}"))
+    return out
+
+
+@pytest.mark.parametrize("text, doc", _accepted_schemas())
+def test_export_round_trips(text, doc):
+    """SPEC.md section 5.10: the export loads, with the same custom types, and exports to the same text."""
+    exported = _with_types(amino.load_schema(text), doc).export_schema()
+    assert _with_types(amino.load_schema(exported), doc).export_schema() == exported

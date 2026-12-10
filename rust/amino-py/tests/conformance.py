@@ -1,8 +1,8 @@
 """Run spec/conformance through the Python binding, by way of the amino package's thin layer over it.
 
 Prints the pass count per file and writes each case's result as JSON lines to the path in argv[1], in the
-format amino-core's conformance test writes. Custom operators are registered without an implementation and
-functions with the corpus test functions, as amino-core's test does. A case with only a UTF-8 form of its text
+format amino-core's conformance test writes. Custom operators are registered without an implementation, and
+functions and custom types with the corpus test functions and validators, as amino-core's test does. A case with only a UTF-8 form of its text
 does not apply.
 
 Usage: python tests/conformance.py [results.jsonl]
@@ -63,6 +63,8 @@ def fail(*_args: object) -> object:
     raise RuntimeError("corpus test function fail")
 
 
+TEST_VALIDATORS = {"accept": lambda _value: True, "true_only": lambda value: value is True}
+
 TEST_FUNCTIONS = {
     "fail": fail,
     "is_null": lambda x=None: x is None,
@@ -81,7 +83,8 @@ def engine_for(doc: dict) -> Engine:
             custom.append((spec, None))
         operators = operators["preset"]
     functions = {name: TEST_FUNCTIONS[impl] for name, impl in doc.get("functions", {}).items()}
-    return Engine(doc["schema"], operators=operators, custom_operators=custom, functions=functions)
+    types = [(t["name"], t["base"], TEST_VALIDATORS[t["validator"]]) for t in doc.get("types", [])]
+    return Engine(doc["schema"], operators=operators, types=types, custom_operators=custom, functions=functions)
 
 
 def run() -> list[dict]:
