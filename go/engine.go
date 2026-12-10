@@ -506,7 +506,11 @@ func (c *CompiledRules) evaluate(decisions []map[string]any) (evaluation, error)
 	e.Schema()
 	declared := e.declared
 	w := buffers.Get().(*encoder)
-	defer buffers.Put(w)
+	defer func() {
+		if cap(w.buf) <= 1<<22 {
+			buffers.Put(w)
+		}
+	}()
 	w.buf, w.path, w.strict, w.err = w.buf[:0], w.path[:0], false, nil
 	w.records(decisions, declared)
 	var out evaluation

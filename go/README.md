@@ -2,7 +2,7 @@
 
 Parse, type-check, and evaluate amino expressions in process, and compile them to Postgres and ClickHouse. The package runs the Rust core in [`../rust/`](../rust/README.md), the reference implementation, compiled to WebAssembly and embedded in the package, on [wazero](https://wazero.io), a WebAssembly runtime written in Go. It needs no cgo, follows [`../spec/SPEC.md`](../spec/SPEC.md) exactly, and passes every case in [`../spec/conformance/`](../spec/conformance/README.md), including each eval case's `unknown` and `error` lists. Upgrading from the pure Go version? [CHANGELOG.md](CHANGELOG.md) lists every change you can notice and what to do about each.
 
-Go 1.25 or newer. Module path `github.com/raiderrobert/amino/go`. Its one dependency is wazero.
+Go 1.25 or newer. Module path `github.com/raiderrobert/amino/go`. Its only direct dependency is wazero.
 
 ```bash
 go get github.com/raiderrobert/amino/go
