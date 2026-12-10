@@ -28,7 +28,7 @@ The package now parses, type-checks, validates records, and evaluates with the R
 
 Errors are reported in the order of SPEC.md §7.7, so a syntax error later in the text wins over an unknown field before it, and the length and depth limits come before a bad character.
 
-`WithMaxDepth` counts nesting as SPEC.md §6.6 defines it, not parser recursion, so `(((a > 1)))` is depth 3 and passes `WithMaxDepth(3)`, and 100 levels of parentheses pass the default. The maximum depth can be at most 250 and the maximum length at most 1,000,000; more, or a negative value, is a `config` error. Zero still means the default.
+`WithMaxDepth` counts nesting as SPEC.md §6.6 defines it, not parser recursion, so `(((a > 1)))` is depth 3 and passes `WithMaxDepth(3)`, and 100 levels of parentheses pass the default. The maximum depth can be at most 250 and the maximum length at most 1,000,000; more, or a negative value, is a `config` error. Zero still means the default. Custom operators at new binding powers add precedence levels, and each level adds to the stack a nested expression needs, so an engine whose maximum depth and levels together need more than the module has is refused with `config`: the standard operators fit 250, and the default depth of 100 fits 15 custom levels.
 
 ### Missing values are unknown
 

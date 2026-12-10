@@ -25,7 +25,7 @@ The package now parses, type-checks, validates records, and evaluates with the R
 | a control character or an unpaired surrogate in a string literal | accepted | `syntax` |
 | past `maxLength` | `syntax` | `length_exceeded` |
 
-`maxLength` now counts octets of UTF-8, not UTF-16 code units, and `maxDepth` counts nesting as SPEC.md §6.6 defines it, so `(((a > 1)))` is depth 3 and passes `maxDepth: 3`, where it failed before. Both must be positive integers; `maxDepth` can be at most 250 in these builds and `maxLength` at most 1,000,000, and anything else throws `config`.
+`maxLength` now counts octets of UTF-8, not UTF-16 code units, and `maxDepth` counts nesting as SPEC.md §6.6 defines it, so `(((a > 1)))` is depth 3 and passes `maxDepth: 3`, where it failed before. Both must be positive integers; `maxDepth` can be at most 250 in these builds and `maxLength` at most 1,000,000, and anything else throws `config`. Custom operators at new binding powers add precedence levels, and each level adds to the stack a nested expression needs, so an engine whose `maxDepth` and levels together need more than the build has is refused with `config`: the standard operators fit 250, and the default depth of 100 fits 15 custom levels.
 
 Every `AminoError` now has `offset`, where in the text the error is, counted in Unicode scalar values, and `detail`, the message without the code in front. `message` keeps its `code: …` form.
 
