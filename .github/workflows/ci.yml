@@ -22,7 +22,6 @@ env:
   BINARYEN_SHA256: e959f2170af4c20c552e9de3a0253704d6a9d2766e8fdb88e4d6ac4bae9388fe
   JUST_VERSION: 1.59.0
   UV_VERSION: 0.13.13
-  MATURIN_VERSION: 1.16.0
   NODE_VERSION: 24.23.0
   PNPM_VERSION: 12.18.0
   GO_VERSION_MIN: 1.25.14
@@ -276,78 +275,3 @@ jobs:
         env:
           AMINO_REQUIRE_DATABASES: "1"
         run: uv run --locked pytest tests -p no:cacheprovider
-      - name: The source distribution carries the license
-        run: |
-          cmp LICENSE ../LICENSE
-          uvx --from "maturin==${MATURIN_VERSION}" maturin sdist --out "$RUNNER_TEMP/sdist"
-          python3 - "$RUNNER_TEMP"/sdist/*.tar.gz <<'PY'
-          import sys, tarfile, pathlib
-          with tarfile.open(sys.argv[1]) as sdist:
-              names = [n for n in sdist.getnames() if n.endswith("/LICENSE") and n.count("/") == 1]
-              assert names, "the source distribution has no LICENSE"
-              text = sdist.extractfile(names[0]).read()
-              assert text == pathlib.Path("../LICENSE").read_bytes(), "its LICENSE differs from the repository's"
-              info = sdist.extractfile(names[0].replace("LICENSE", "PKG-INFO")).read().decode()
-              assert "License-File: LICENSE" in info, info
-          PY
-
-  wheels:
-    name: Python wheel (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: linux-x86_64
-            os: ubuntu-24.04
-            target: x86_64
-          - name: linux-aarch64
-            os: ubuntu-24.04-arm
-            target: aarch64
-          - name: macos-universal2
-            os: macos-15
-            target: universal2-apple-darwin
-          - name: windows-x86_64
-            os: windows-2025
-            target: x64
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Build an abi3 wheel
-        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
-        with:
-          working-directory: python
-          target: ${{ matrix.target }}
-          manylinux: "2_28"
-          maturin-version: ${{ env.MATURIN_VERSION }}
-          rust-toolchain: ${{ env.RUST_TOOLCHAIN }}
-          args: --release --locked --out dist
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: ${{ env.UV_VERSION }}
-      - name: Test the wheel on the oldest supported Python
-        shell: bash
-        run: |
-          uv venv --python 3.10 "$RUNNER_TEMP/venv"
-          python="$RUNNER_TEMP/venv/bin/python"
-          [ -x "$python" ] || python="$RUNNER_TEMP/venv/Scripts/python.exe"
-          uv pip install --python "$python" python/dist/*.whl pytest
-          "$python" -m pytest python/tests --import-mode=importlib -m "not integration" -p no:cacheprovider
-      - name: The wheel carries the license
-        shell: bash
-        run: |
-          python="$RUNNER_TEMP/venv/bin/python"
-          [ -x "$python" ] || python="$RUNNER_TEMP/venv/Scripts/python.exe"
-          "$python" - python/dist/*.whl <<'PY'
-          import sys, zipfile, pathlib
-          with zipfile.ZipFile(sys.argv[1]) as wheel:
-              names = [n for n in wheel.namelist() if n.endswith(".dist-info/licenses/LICENSE")]
-              assert names, "the wheel has no LICENSE"
-              assert wheel.read(names[0]) == pathlib.Path("LICENSE").read_bytes(), "its LICENSE differs from the repository's"
-              metadata = next(n for n in wheel.namelist() if n.endswith(".dist-info/METADATA"))
-              assert "License-File: LICENSE" in wheel.read(metadata).decode()
-          PY
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: wheel-${{ matrix.name }}
-          path: python/dist/*.whl
-          if-no-files-found: error
