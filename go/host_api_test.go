@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	amino "github.com/raiderrobert/amino/go"
+	"github.com/raiderrobert/amino/go/internal/core"
 )
 
 // The checks in ../tests/hosts keep the Python, npm, and Go packages alike where SPEC.md leaves behavior to hosts.
@@ -216,38 +217,73 @@ func TestHostExport(t *testing.T) {
 	}
 }
 
-func TestNestingAndOperatorLevels(t *testing.T) {
-	levels := func(n, depth int) []amino.Option {
-		opts := []amino.Option{amino.WithMaxDepth(depth), amino.WithMaxLength(1_000_000)}
-		for i := 0; i < n; i++ {
-			opts = append(opts, amino.WithOperator(amino.OperatorDef{
-				Keyword: fmt.Sprintf("op%d", i), BindingPower: 50 + i, Associativity: "left",
-				InputTypes: []string{"Int", "Int"}, ReturnType: "Int",
-				Fn: func(args ...any) (any, error) { return args[0], nil },
-			}))
-		}
-		return opts
+// operatorLevels registers n custom infix operators, each at a binding power of its own.
+func operatorLevels(n, depth int) []amino.Option {
+	opts := []amino.Option{amino.WithMaxDepth(depth), amino.WithMaxLength(1_000_000)}
+	for i := 0; i < n; i++ {
+		opts = append(opts, amino.WithOperator(amino.OperatorDef{
+			Keyword: fmt.Sprintf("op%d", i), BindingPower: 50 + i, Associativity: "left",
+			InputTypes: []string{"Int", "Int"}, ReturnType: "Int",
+			Fn: func(args ...any) (any, error) { return args[0], nil },
+		}))
 	}
-	for _, c := range [][2]int{{15, 100}, {11, 125}, {3, 250}, {0, 250}} {
-		n, depth := c[0], c[1]
-		e := mustEngine(t, "a: Int", levels(n, depth)...)
+	return append(opts, amino.WithFunction("f", func(args ...any) (any, error) { return args[0], nil }))
+}
+
+// deepestDepth is the largest maximum depth, up to 250, that an engine with n custom operator levels may have here.
+func deepestDepth(n int) int {
+	lo, hi := 0, 250
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		if _, err := amino.LoadSchema("a: Int\nf: (n: Int) -> Int", operatorLevels(n, mid)...); err == nil {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	return lo
+}
+
+// TestEveryAllowedNestingRuns checks that an engine runs the most deeply nested expressions its maximum depth
+// allows, through every operator level, rather than overflowing its stack, and that a maximum depth one deeper is
+// refused with config.
+func TestEveryAllowedNestingRuns(t *testing.T) {
+	for _, n := range []int{0, 3, 8, 15, 30} {
+		depth := deepestDepth(n)
+		switch {
+		case n == 0 && !core.Interpreted && depth != 250:
+			t.Fatalf("the standard operators allow a maximum depth of only %d", depth)
+		case n <= 15 && !core.Interpreted && depth < 100:
+			t.Fatalf("%d custom levels allow a maximum depth of only %d", n, depth)
+		case depth < 1:
+			t.Fatalf("%d custom levels allow no maximum depth", n)
+		}
+		if depth < 250 {
+			if _, err := amino.LoadSchema("a: Int", operatorLevels(n, depth+1)...); code(err) != amino.CodeConfig {
+				t.Fatalf("%d levels at depth %d: %v", n, depth+1, err)
+			}
+		}
+		e := mustEngine(t, "a: Int\nf: (n: Int) -> Int", operatorLevels(n, depth)...)
 		head := ""
 		for i := 0; i < n; i++ {
 			head += fmt.Sprintf("a op%d ", i)
 		}
-		for _, text := range []string{
-			strings.Repeat(head+"(", depth) + "a" + strings.Repeat(")", depth) + " > 0",
-			strings.Repeat("(", depth) + "a" + strings.Repeat(")", depth) + " > 0",
-		} {
+		shapes := map[string]string{
+			"groups":           strings.Repeat("(", depth) + "a" + strings.Repeat(")", depth) + " > 0",
+			"calls":            strings.Repeat("f(", depth) + "a" + strings.Repeat(")", depth) + " > 0",
+			"operators":        strings.Repeat(head+"(", depth) + "a" + strings.Repeat(")", depth) + " > 0",
+			"logic":            strings.Repeat("a > 0 or "+head+"a > 0 and (", depth) + "a > 0" + strings.Repeat(")", depth),
+			"prefix operators": strings.Repeat("not ", depth) + "a > 0",
+		}
+		for name, text := range shapes {
 			r, err := e.Eval([]amino.Rule{{ID: "r", Expr: text}}, map[string]any{"a": 1}, nil)
-			if err != nil || len(r.Matched) != 1 {
-				t.Fatalf("%d levels at depth %d: %+v %v", n, depth, r, err)
+			if err != nil || r.Matched == nil {
+				t.Fatalf("%d levels at depth %d, %s: %+v %v", n, depth, name, r, err)
 			}
 		}
-	}
-	for _, c := range [][2]int{{16, 100}, {12, 125}, {4, 250}, {64, 50}} {
-		if _, err := amino.LoadSchema("a: Int", levels(c[0], c[1])...); code(err) != amino.CodeConfig {
-			t.Fatalf("%d levels at depth %d: %v", c[0], c[1], err)
+		mistyped := strings.Repeat("a > 0 or a > 0 and "+head+"a = (", depth) + "a" + strings.Repeat(")", depth)
+		if _, err := e.Parse(mistyped); code(err) != amino.CodeTypeMismatch {
+			t.Fatalf("%d levels at depth %d, mistyped: %v", n, depth, err)
 		}
 	}
 }

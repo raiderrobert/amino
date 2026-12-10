@@ -65,7 +65,7 @@ engine, err := amino.LoadSchema(schemaText,
 )
 ```
 
-The maximum depth can be at most 250. Custom operators at new binding powers add precedence levels, each of which adds to the stack a nested expression needs, so an engine whose maximum depth and levels together need more stack than the module has is refused with `config`: the default depth of 100 fits 15 custom levels.
+The maximum depth can be at most 250. Custom operators at new binding powers add precedence levels, each of which adds to the stack a nested expression needs, so an engine whose maximum depth and levels together need more stack than the module has is refused with `config`: the default depth of 100 fits 15 custom levels. Where wazero interprets the module, its interpreter's fixed number of call frames lowers that: the standard operators fit a maximum depth of 171, and the default depth fits 3 custom levels.
 
 Functions, custom operators, and custom type validators receive values of their declared types: `int64`, `float64`, `string`, `bool`, `[]any`, or `map[string]any` for a struct, with `nil` for a missing field or an optional argument with no value. A callback may call the package again, even the same engine. A callback that panics fails its rule, and once the call into the package returns, the panic continues in the calling goroutine.
 

@@ -586,10 +586,19 @@ fn preset(operators: &str) -> Result<Preset, Error> {
 }
 
 /// Builds an engine. The input is the schema text, the operator preset as `preset` reads it, and the registrations
-/// `register` reads. `engine` is the number the host calls this engine's callables by. Returns the engine's handle
-/// as a `u32`.
+/// `register` reads. `engine` is the number the host calls this engine's callables by. A `nesting_budget` other
+/// than 0 refuses an engine whose maximum depth and precedence levels need more stack than that (see
+/// `Engine::check_nesting_budget`), for a host whose runtime has less stack than the module assumes. Returns the
+/// engine's handle as a `u32`.
 #[unsafe(no_mangle)]
-pub extern "C" fn amino_engine_new(len: u32, max_length: u32, max_depth: u32, strict: u32, engine: u32) -> u64 {
+pub extern "C" fn amino_engine_new(
+    len: u32,
+    max_length: u32,
+    max_depth: u32,
+    strict: u32,
+    engine: u32,
+    nesting_budget: u32,
+) -> u64 {
     run(len, |input, out| {
         let mut r = Reader { data: input };
         let schema = r.bytes()?;
@@ -614,6 +623,9 @@ pub extern "C" fn amino_engine_new(len: u32, max_length: u32, max_depth: u32, st
         let shared = Arc::new(host::Shared::default());
         let (builder, results) = register(builder, &declared, &mut r, engine, &shared)?;
         let built = builder.build()?;
+        if nesting_budget != 0 {
+            built.check_nesting_budget(nesting_budget as usize)?;
+        }
         let s = built.schema();
         let resolved = results.iter().map(|t| s.resolve_type_text(t).map(|e| e.ty)).collect::<Result<Vec<_>, _>>()?;
         let _ = shared.operators.set(resolved);

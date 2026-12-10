@@ -144,31 +144,43 @@ describe("nesting and operator levels", () => {
       returnType: "Int",
       fn: (a: unknown) => a,
     }));
-  const deepest = (n: number, depth: number): string =>
-    (Array.from({ length: n }, (_, i) => `a op${i} `).join("") + "(").repeat(depth) + "a" + ")".repeat(depth) + " > 0";
+  const options = (n: number, maxDepth: number) => ({
+    customOperators: levels(n),
+    maxDepth,
+    maxLength: 1_000_000,
+    functions: { f: (x: unknown) => x },
+  });
+  const schema = "a: Int\nf: (n: Int) -> Int";
+  /** The largest maximum depth, up to 250, that an engine with n custom operator levels may have. */
+  const deepest = (n: number): number => {
+    let [lo, hi] = [0, 250];
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (codeOf(() => loadSchema(schema, options(n, mid))) === "") lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
+  };
 
-  for (const [n, depth] of [
-    [15, 100],
-    [11, 125],
-    [3, 250],
-    [0, 250],
-  ] as const) {
-    it(`${n} custom levels run the deepest expressions at a maximum depth of ${depth}`, () => {
-      const engine = loadSchema("a: Int", { customOperators: levels(n), maxDepth: depth, maxLength: 1_000_000 });
-      for (const text of [deepest(n, depth), "(".repeat(depth) + "a" + ")".repeat(depth) + " > 0"]) {
+  for (const n of [0, 3, 8, 15, 30]) {
+    it(`${n} custom levels run the most deeply nested expressions their maximum depth allows`, () => {
+      const depth = deepest(n);
+      if (n === 0) expect(depth).toBe(250);
+      if (n <= 15) expect(depth).toBeGreaterThanOrEqual(100);
+      expect(depth).toBeGreaterThanOrEqual(1);
+      if (depth < 250) expect(codeOf(() => loadSchema(schema, options(n, depth + 1)))).toBe("config");
+      const engine = loadSchema(schema, options(n, depth));
+      const head = Array.from({ length: n }, (_, i) => `a op${i} `).join("");
+      for (const text of [
+        "(".repeat(depth) + "a" + ")".repeat(depth) + " > 0",
+        "f(".repeat(depth) + "a" + ")".repeat(depth) + " > 0",
+        `${head}(`.repeat(depth) + "a" + ")".repeat(depth) + " > 0",
+        `a > 0 or ${head}a > 0 and (`.repeat(depth) + "a > 0" + ")".repeat(depth),
+      ]) {
         expect(engine.eval([{ id: "r", expr: text }], { a: 1 }).matched).toEqual(["r"]);
       }
-    });
-  }
-
-  for (const [n, depth] of [
-    [16, 100],
-    [12, 125],
-    [4, 250],
-    [64, 50],
-  ] as const) {
-    it(`${n} custom levels at a maximum depth of ${depth} need more stack than the build has, so the engine is refused`, () => {
-      expect(codeOf(() => loadSchema("a: Int", { customOperators: levels(n), maxDepth: depth }))).toBe("config");
+      const mistyped = `a > 0 or a > 0 and ${head}a = (`.repeat(depth) + "a" + ")".repeat(depth);
+      expect(codeOf(() => engine.parse(mistyped))).toBe("type_mismatch");
     });
   }
 });

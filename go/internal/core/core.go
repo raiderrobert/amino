@@ -451,8 +451,22 @@ func (i *Instance) ParseSchema(text string) (Reader, *Error, error) {
 	return i.call("amino_parse_schema", uint64(n))
 }
 
-// NewEngine builds an engine from the input amino_engine_new reads, and returns its handle.
-func (i *Instance) NewEngine(input []byte, maxLength, maxDepth uint32, strict bool, id uint32) (uint32, *Error, error) {
+// Interpreted reports whether wazero interprets the module on this platform rather than compiling it: everywhere
+// but amd64 and arm64 on the systems its compiler supports. It does not see the rare amd64 processor the compiler
+// also turns down.
+var Interpreted = !((runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64") &&
+	(runtime.GOOS == "linux" || runtime.GOOS == "darwin" || runtime.GOOS == "windows" || runtime.GOOS == "freebsd" || runtime.GOOS == "netbsd"))
+
+// InterpreterNestingBudget is the stack an engine may need where wazero interprets, in the units of
+// amino_engine_new's nesting budget. wazero's interpreter allows 2,000 call frames, however small, and the worst
+// expression shape measured overflowed them at 3,500 units, with the standard operators at a depth of 250. This is
+// about 70% of that: the standard operators fit a maximum depth of 171, and the default depth of 100 fits 3 custom
+// operator levels.
+const InterpreterNestingBudget = 2400
+
+// NewEngine builds an engine from the input amino_engine_new reads, and returns its handle. A nesting budget other
+// than 0 refuses an engine that needs more stack than that.
+func (i *Instance) NewEngine(input []byte, maxLength, maxDepth uint32, strict bool, id, nestingBudget uint32) (uint32, *Error, error) {
 	n, err := i.input(input)
 	if err != nil {
 		return 0, nil, err
@@ -461,7 +475,7 @@ func (i *Instance) NewEngine(input []byte, maxLength, maxDepth uint32, strict bo
 	if strict {
 		s = 1
 	}
-	r, e, err := i.call("amino_engine_new", uint64(n), uint64(maxLength), uint64(maxDepth), s, uint64(id))
+	r, e, err := i.call("amino_engine_new", uint64(n), uint64(maxLength), uint64(maxDepth), s, uint64(id), uint64(nestingBudget))
 	if err != nil || e != nil {
 		return 0, e, err
 	}
