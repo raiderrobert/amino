@@ -95,6 +95,8 @@ func fromHex(t *testing.T, s string) string {
 type evalCase struct {
 	Expression string            `json:"expression"`
 	Matches    []int64           `json:"matches"`
+	Unknown    []int64           `json:"unknown"`
+	Error      []int64           `json:"error"`
 	Reject     string            `json:"reject"`
 	XFail      map[string]string `json:"xfail"`
 }
@@ -102,8 +104,7 @@ type evalCase struct {
 // operatorOptions turns a parse file's operators field, a preset name, a
 // list of built-in tokens, or a preset with custom definitions, into options.
 // Custom operators get a placeholder implementation, since parse cases never
-// evaluate them, and "none" associativity is passed as "left" because this
-// host has no non-associative operators.
+// evaluate them.
 func operatorOptions(t *testing.T, raw json.RawMessage) []amino.Option {
 	t.Helper()
 	if len(raw) == 0 {
@@ -127,12 +128,9 @@ func operatorOptions(t *testing.T, raw json.RawMessage) []amino.Option {
 			Kind:          d.Fixity,
 			Fn:            func(args ...any) (any, error) { return nil, nil },
 			BindingPower:  d.BindingPower,
-			Associativity: "left",
+			Associativity: d.Associativity,
 			InputTypes:    d.InputTypes,
 			ReturnType:    d.ResultType,
-		}
-		if d.Associativity == "right" {
-			def.Associativity = "right"
 		}
 		if r := d.Token[0]; (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r == '_' {
 			def.Keyword = d.Token
@@ -313,38 +311,24 @@ func TestConformanceEval(t *testing.T) {
 					failure = expectReject(engine, c, records)
 				} else if compiled, err := engine.Compile([]amino.Rule{{ID: "q", Expr: c.Expression}}, nil); err != nil {
 					failure = "compile: " + err.Error()
+				} else if results, err := compiled.Eval(records); err != nil {
+					failure = "eval: " + err.Error()
+				} else if outcomes, err := compiled.Outcomes(records); err != nil {
+					failure = "outcomes: " + err.Error()
 				} else {
-					results, err := compiled.Eval(records)
-					if err != nil {
-						failure = "eval: " + err.Error()
-					} else {
-						var got []int64
-						for _, r := range results {
-							if len(r.Matched) == 1 {
-								got = append(got, r.ID.(int64))
-							}
+					var matched, unknown, failed []int64
+					for i, r := range results {
+						if len(r.Matched) == 1 {
+							matched = append(matched, r.ID.(int64))
 						}
-						sort.Slice(got, func(i, j int) bool { return got[i] < got[j] })
-						want := c.Matches
-						if want == nil {
-							want = []int64{}
-						}
-						if got == nil {
-							got = []int64{}
-						}
-						if len(got) != len(want) {
-							failure = "matches differ"
-						} else {
-							for i := range got {
-								if got[i] != want[i] {
-									failure = "matches differ"
-								}
-							}
-						}
-						if failure != "" {
-							failure += ": want " + join(want) + ", got " + join(got)
+						switch o := outcomes[i]["q"]; o.Kind {
+						case amino.OutcomeUnknown:
+							unknown = append(unknown, r.ID.(int64))
+						case amino.OutcomeError:
+							failed = append(failed, r.ID.(int64))
 						}
 					}
+					failure = compareIDs("matches", c.Matches, matched) + compareIDs("unknown", c.Unknown, unknown) + compareIDs("error", c.Error, failed)
 				}
 				if reason, ok := xfailForGo(c.XFail); ok {
 					if failure == "" {
@@ -418,6 +402,25 @@ func expectReject(engine *amino.Engine, c evalCase, records []map[string]any) st
 		return "expected code " + c.Reject + ", got " + err.Error()
 	}
 	return ""
+}
+
+// compareIDs describes how got differs from want, or returns "" when they hold the same ids.
+func compareIDs(what string, want, got []int64) string {
+	sort.Slice(got, func(i, j int) bool { return got[i] < got[j] })
+	if want == nil {
+		want = []int64{}
+	}
+	if got == nil {
+		got = []int64{}
+	}
+	same := len(got) == len(want)
+	for i := 0; same && i < len(got); i++ {
+		same = got[i] == want[i]
+	}
+	if same {
+		return ""
+	}
+	return what + " differ: want " + join(want) + ", got " + join(got) + "; "
 }
 
 func join(ids []int64) string {

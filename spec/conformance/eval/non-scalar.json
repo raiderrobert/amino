@@ -9,7 +9,7 @@
   ],
   "nonconforming": [2],
   "cases": [
-    {"expression": "name contains ''", "matches": [1], "unknown": [2], "xfail": {"go": "accepts a record string that is not valid UTF-8"}},
-    {"expression": "name is missing", "matches": [2], "xfail": {"go": "no presence test"}}
+    {"expression": "name contains ''", "matches": [1], "unknown": [2]},
+    {"expression": "name is missing", "matches": [2]}
   ]
 }
