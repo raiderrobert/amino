@@ -23,25 +23,29 @@ class SchemaRegistry:
         self._custom = set(known_custom_types or ())
         self._export = export
         self._struct_map = {s.name: s for s in ast.structs}
-        self._top = {f.name: f for f in ast.fields}
-        self._struct_fields = {s.name: {f.name: f for f in s.fields} for s in ast.structs}
+        self._top = {f.name: (f, f.type_name) for f in ast.fields}
+        self._struct_fields = {s.name: {f.name: (f, f.type_name) for f in s.fields} for s in ast.structs}
 
     def get_field(self, path: str) -> FieldDefinition | None:
         """The field at a dotted path, or None.
 
         The path is followed one name at a time through struct fields, so a lookup takes time linear in the path,
-        whatever the schema's shape. A path that enters the same struct twice finds nothing.
+        whatever the schema's shape. A path that enters the same struct twice finds nothing. The paths are the
+        schema's as the registry was built: changing a returned field does not change which paths exist.
         """
         first, *rest = path.split(".")
         found = self._top.get(first)
         entered: set[str] = set()
         for name in rest:
-            fields = None if found is None else self._struct_fields.get(found.type_name)
-            if found is None or fields is None or found.type_name in entered:
+            if found is None:
                 return None
-            entered.add(found.type_name)
+            type_name = found[1]
+            fields = self._struct_fields.get(type_name)
+            if fields is None or type_name in entered:
+                return None
+            entered.add(type_name)
             found = fields.get(name)
-        return found
+        return None if found is None else found[0]
 
     def get_function(self, name: str) -> FunctionDefinition | None:
         """Return the FunctionDefinition for name, or None."""

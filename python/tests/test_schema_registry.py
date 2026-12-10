@@ -42,6 +42,21 @@ def test_lookup_follows_a_path_and_stops_at_a_struct_entered_twice():
     assert reg.get_field("") is None
 
 
+def test_changing_a_returned_field_does_not_change_which_paths_exist():
+    reg = _reg("struct A { n: Int }\nstruct B { s: Str }\nroot: A\nother: B")
+    root = reg.get_field("root")
+    root.type_name = "B"
+    root.name = "renamed"
+    reg.get_field("other.s").type_name = "A"
+    reg._ast.structs[0].fields.append(reg.get_field("other.s"))
+    assert reg.get_field("root.n").schema_type == SchemaType.INT
+    assert reg.get_field("root.s") is None
+    assert reg.get_field("renamed") is None
+    assert reg.get_field("root") is root
+    assert reg.get_field("other.s").name == "s"
+    assert reg.get_field("other.s.n") is None
+
+
 def test_shared_nested_structs_take_time_linear_in_the_schema():
     depth = 24
     lines = ["struct S0 { v: Int }"]
