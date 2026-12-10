@@ -39,16 +39,41 @@ jobs:
           fetch-depth: 0
       - name: Every package states the same version
         id: version
-        run: echo "version=$(python3 -I scripts/release_version.py)" >> "$GITHUB_OUTPUT"
-      - name: The tag names that version, is on main, and the Go module's tag is free
+        run: |
+          version=$(python3 -I scripts/release_version.py)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: The tag names that version, is on main, and the Go module's tag is at the same commit
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         run: |
           python3 -I scripts/release_version.py --tag "$GITHUB_REF_NAME"
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "$GITHUB_REF_NAME is not on main"; exit 1; }
-          if git ls-remote --exit-code --tags origin "refs/tags/go/$GITHUB_REF_NAME" > /dev/null; then
-            echo "go/$GITHUB_REF_NAME already exists"
-            exit 1
-          fi
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
+          go_tag="refs/tags/go/$GITHUB_REF_NAME"
+          status=0
+          refs=$(git ls-remote --exit-code --tags origin "$go_tag" "$go_tag^{}") || status=$?
+          case $status in
+            0) ;;
+            2) echo "::error::go/$GITHUB_REF_NAME does not exist; push it with $GITHUB_REF_NAME"; exit 1 ;;
+            *) echo "::error::could not look up go/$GITHUB_REF_NAME (git ls-remote exited with $status)"; exit 1 ;;
+          esac
+          commit=$(printf '%s\n' "$refs" | awk -v tag="$go_tag" '$2 == tag "^{}" { peeled = $1 } $2 == tag { direct = $1 } END { print (peeled != "" ? peeled : direct) }')
+          test "$commit" = "$GITHUB_SHA" || { echo "::error::go/$GITHUB_REF_NAME is at $commit, not at $GITHUB_SHA"; exit 1; }
+
+  protection:
+    name: Release protection
+    needs: version
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The release tags and the publishing environments are protected
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.version.outputs.version }}
+          ENFORCE: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && '--enforce' || '' }}
+        run: python3 -I scripts/check_release_protection.py --repo "$GITHUB_REPOSITORY" --tag "$TAG" $ENFORCE
 
   wheels:
     name: Python wheel (${{ matrix.name }})
@@ -316,26 +341,39 @@ jobs:
 
   publish-pypi:
     name: Publish to PyPI
-    needs: [version, python-dists, npm, go]
+    needs: [version, protection, python-dists, npm, go]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     environment:
       name: pypi
       url: https://pypi.org/project/amino-lang/${{ needs.version.outputs.version }}/
     permissions:
+      contents: read
       id-token: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts
+          path: source
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: pypi
           path: dist
+      - name: Any file PyPI already has for this version is one of these, with the same bytes
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: python3 -I source/scripts/check_pypi_files.py --project amino-lang --version "$VERSION" --dist dist --before
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           skip-existing: true
+      - name: PyPI has exactly these files, with the same bytes
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: python3 -I source/scripts/check_pypi_files.py --project amino-lang --version "$VERSION" --dist dist --after
 
   publish-npm:
     name: Publish to npm
-    needs: [version, python-dists, npm, go]
+    needs: [version, protection, python-dists, npm, go]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     environment:
@@ -355,34 +393,63 @@ jobs:
         run: |
           version=$(npm --version)
           test "$(printf '11.5.1\n%s\n' "$version" | sort -V | head -n 1)" = 11.5.1 || { echo "npm $version is older than 11.5.1"; exit 1; }
-      - name: Publish with the job's OIDC identity
-        run: npm publish --access public npm/raiderrobert-amino-*.tgz
+      - name: Publish with the job's OIDC identity, unless npm already has this tarball
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          tarball=$(ls npm/raiderrobert-amino-*.tgz)
+          integrity() {
+            node -e 'const c = require("crypto"); const f = require("fs");
+              process.stdout.write("sha512-" + c.createHash("sha512").update(f.readFileSync(process.argv[1])).digest("base64"))' "$1"
+          }
+          published() {
+            local out status=0
+            out=$(npm view "@raiderrobert/amino@$VERSION" dist.integrity 2>&1) || status=$?
+            if [ "$status" -eq 0 ]; then printf '%s' "$out"; elif grep -q E404 <<< "$out"; then printf ''; else echo "$out" >&2; return 1; fi
+          }
+          local_integrity=$(integrity "$tarball")
+          before=$(published)
+          if [ -z "$before" ]; then
+            npm publish --access public --provenance "$tarball"
+          elif [ "$before" != "$local_integrity" ]; then
+            echo "::error::npm has @raiderrobert/amino@$VERSION with integrity $before, and this run's tarball is $local_integrity"
+            exit 1
+          else
+            echo "npm already has @raiderrobert/amino@$VERSION with the same bytes"
+          fi
+          for attempt in $(seq 40); do
+            after=$(published)
+            if [ "$after" = "$local_integrity" ]; then
+              echo "npm has @raiderrobert/amino@$VERSION with integrity $after"
+              exit 0
+            fi
+            if [ -n "$after" ]; then
+              echo "::error::npm has @raiderrobert/amino@$VERSION with integrity $after, and this run's tarball is $local_integrity"
+              exit 1
+            fi
+            sleep 15
+          done
+          echo "::error::npm does not list @raiderrobert/amino@$VERSION after 10 minutes"
+          exit 1
 
-  tag-go:
-    name: Tag the Go module
+  go-proxy:
+    name: Go module proxy
     needs: [version, publish-pypi, publish-npm]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: false
-      - name: Push go/vX.Y.Z at the release's commit
-        run: |
-          git tag "go/$GITHUB_REF_NAME" "$GITHUB_SHA"
-          git push origin "refs/tags/go/$GITHUB_REF_NAME"
-      - name: Ask the Go module proxy for it
+      - name: Ask the Go module proxy for the version go/vX.Y.Z names
         run: |
           cd "$(mktemp -d)"
           GOPROXY=https://proxy.golang.org GOFLAGS=-mod=mod go list -m "github.com/raiderrobert/amino/go@$GITHUB_REF_NAME"
 
   github-release:
     name: GitHub release
-    needs: [version, tag-go]
+    needs: [version, go-proxy]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:

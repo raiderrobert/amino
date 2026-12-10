@@ -1,9 +1,9 @@
 """Prints the version the next release publishes, after checking that every package agrees on it.
 
-The Python package (python/pyproject.toml and the fallback in python/amino/__init__.py), the npm package
-(typescript/package.json), and the newest section of each CHANGELOG (python/, typescript/, go/) must name the same
-version. With ``--tag vX.Y.Z``, the tag must name it too. Exits with status 1 and a message on standard error when
-anything disagrees.
+The Python package (python/pyproject.toml, its entry in python/uv.lock, and the fallback in python/amino/__init__.py),
+the npm package (typescript/package.json), and the newest section of each CHANGELOG (python/, typescript/, go/) must
+name the same version. With ``--tag vX.Y.Z``, the tag must name it too. Exits with status 1 and a message on
+standard error when anything disagrees.
 
 Usage: python3 -I scripts/release_version.py [--tag vX.Y.Z]
 """
@@ -28,6 +28,15 @@ def changelog_version(path: Path) -> str | None:
     return None
 
 
+def locked_version(path: Path) -> str | None:
+    """The version uv.lock records for the project itself, amino-lang, or None."""
+    lock = tomllib.loads(path.read_text(encoding="utf-8"))
+    for package in lock.get("package", []):
+        if package.get("name") == "amino-lang" and package.get("source", {}).get("editable") == ".":
+            return package.get("version")
+    return None
+
+
 def versions() -> dict[str, str | None]:
     """Each place that states the version, and the version it states."""
     pyproject = tomllib.loads((ROOT / "python/pyproject.toml").read_text(encoding="utf-8"))
@@ -35,6 +44,7 @@ def versions() -> dict[str, str | None]:
     fallback = re.search(r'__version__ = "([^"]+)"', (ROOT / "python/amino/__init__.py").read_text(encoding="utf-8"))
     return {
         "python/pyproject.toml": pyproject["project"]["version"],
+        "python/uv.lock": locked_version(ROOT / "python/uv.lock"),
         "python/amino/__init__.py": fallback.group(1) if fallback else None,
         "typescript/package.json": package["version"],
         "python/CHANGELOG.md": changelog_version(ROOT / "python/CHANGELOG.md"),
