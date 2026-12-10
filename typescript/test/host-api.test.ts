@@ -162,12 +162,18 @@ describe("nesting and operator levels", () => {
     return lo;
   };
 
-  for (const n of [0, 3, 8, 15, 30]) {
-    it(`${n} custom levels run the most deeply nested expressions their maximum depth allows`, () => {
+  // SPEC.md §6.6: an engine whose operators have at most 8 distinct binding powers supports the default maximum depth,
+  // and so does any operator set the package accepts; a larger one is refused at every depth.
+  for (const n of [0, 3, 4, 8, 15, 30]) {
+    it(`${4 + n} distinct binding powers run the most deeply nested expressions their maximum depth allows`, () => {
       const depth = deepest(n);
       if (n === 0) expect(depth).toBe(250);
-      if (n <= 15) expect(depth).toBeGreaterThanOrEqual(100);
-      expect(depth).toBeGreaterThanOrEqual(1);
+      if (4 + n <= 8) expect(depth).toBeGreaterThanOrEqual(100);
+      if (depth === 0) {
+        expect(codeOf(() => loadSchema(schema, options(n, 1)))).toBe("config");
+        return;
+      }
+      expect(depth).toBeGreaterThanOrEqual(100);
       if (depth < 250) expect(codeOf(() => loadSchema(schema, options(n, depth + 1)))).toBe("config");
       const engine = loadSchema(schema, options(n, depth));
       const head = Array.from({ length: n }, (_, i) => `a op${i} `).join("");

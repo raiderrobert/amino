@@ -244,19 +244,30 @@ func deepestDepth(n int) int {
 	return lo
 }
 
-// TestEveryAllowedNestingRuns checks that an engine runs the most deeply nested expressions its maximum depth
-// allows, through every operator level, rather than overflowing its stack, and that a maximum depth one deeper is
-// refused with config.
+// TestEveryAllowedNestingRuns checks SPEC.md §6.6 and the stack: an engine whose operators have at most 8 distinct
+// binding powers supports the default maximum depth; any operator set the package accepts supports it too, and a
+// larger one is refused at every depth; the most deeply nested expressions run at the deepest maximum depth allowed
+// rather than overflowing the stack; and a maximum depth one deeper is refused with config.
 func TestEveryAllowedNestingRuns(t *testing.T) {
-	for _, n := range []int{0, 3, 8, 15, 30} {
+	interpreted, err := core.Interpreted()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{0, 3, 4, 8, 15, 30} {
 		depth := deepestDepth(n)
 		switch {
-		case n == 0 && !core.Interpreted && depth != 250:
+		case n == 0 && !interpreted && depth != 250:
 			t.Fatalf("the standard operators allow a maximum depth of only %d", depth)
-		case n <= 15 && !core.Interpreted && depth < 100:
-			t.Fatalf("%d custom levels allow a maximum depth of only %d", n, depth)
-		case depth < 1:
-			t.Fatalf("%d custom levels allow no maximum depth", n)
+		case 4+n <= 8 && depth < 100:
+			t.Fatalf("%d distinct binding powers allow a maximum depth of only %d", 4+n, depth)
+		case depth != 0 && depth < 100:
+			t.Fatalf("%d distinct binding powers are accepted with a maximum depth of only %d", 4+n, depth)
+		}
+		if depth == 0 {
+			if _, err := amino.LoadSchema("a: Int", operatorLevels(n, 1)...); code(err) != amino.CodeConfig {
+				t.Fatalf("%d levels at depth 1: %v", n, err)
+			}
+			continue
 		}
 		if depth < 250 {
 			if _, err := amino.LoadSchema("a: Int", operatorLevels(n, depth+1)...); code(err) != amino.CodeConfig {

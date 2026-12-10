@@ -1,10 +1,12 @@
 {
-  "schema": "a: Int\nb: Int\nc: Int\nflag: Bool\nf: (n: Int) -> Int",
+  "schema": "a: Int\nb: Int\nc: Int\nflag: Bool\ntags: List[Int|Str]\nf: (n: Int) -> Int",
   "cases": [
     {"name": "an operator with no input types", "operators": [{"keyword": "near", "binding_power": 40}], "error": "config"},
     {"name": "the wildcard input type", "operators": [{"keyword": "near", "binding_power": 40, "input_types": ["*", "Int"]}], "error": "config"},
-    {"name": "a postfix operator", "operators": [{"keyword": "near", "binding_power": 40, "kind": "postfix", "input_types": ["Int", "Int"]}], "error": "config"},
+    {"name": "a postfix operator", "operators": [{"keyword": "near", "binding_power": 40, "kind": "postfix", "input_types": ["Int", "Int"]}], "error": "operator_conflict"},
     {"name": "an unknown associativity", "operators": [{"keyword": "near", "binding_power": 40, "associativity": "sideways", "input_types": ["Int", "Int"]}], "error": "config"},
+    {"name": "an unknown associativity on a prefix operator", "operators": [{"keyword": "neg", "kind": "prefix", "binding_power": 60, "associativity": "sideways", "input_types": ["Int"], "return_type": "Int"}], "error": "config"},
+    {"name": "a known associativity on a prefix operator is ignored", "operators": [{"keyword": "neg", "kind": "prefix", "binding_power": 60, "associativity": "right", "input_types": ["Int"], "return_type": "Int"}], "parse": "neg a > 1", "type": "Bool"},
     {"name": "a binding power of zero", "operators": [{"keyword": "near", "binding_power": 0, "input_types": ["Int", "Int"]}], "error": "config"},
     {"name": "a negative binding power", "operators": [{"keyword": "near", "binding_power": -1, "input_types": ["Int", "Int"]}], "error": "config"},
     {"name": "a symbol and a keyword", "operators": [{"symbol": "~", "keyword": "near", "binding_power": 40, "input_types": ["Int", "Int"]}], "error": "config"},
@@ -22,6 +24,8 @@
     {"name": "an operator at 20 is left-associative like and", "operators": [{"keyword": "also", "binding_power": 20, "input_types": ["Bool", "Bool"]}], "parse": "flag also flag also flag", "type": "Bool"},
     {"name": "an operator takes the associativity already at its level", "operators": [{"keyword": "lo", "binding_power": 50, "associativity": "none", "input_types": ["Int", "Int"], "return_type": "Int"}, {"keyword": "hi", "binding_power": 50, "input_types": ["Int", "Int"], "return_type": "Int"}], "parse": "a hi b hi c > 1", "parse_error": "syntax"},
     {"name": "a prefix operator", "operators": [{"keyword": "neg", "kind": "prefix", "binding_power": 60, "input_types": ["Int"], "return_type": "Int"}], "parse": "neg a > 1", "type": "Bool"},
+    {"name": "whitespace inside a list input type", "operators": [{"keyword": "size", "kind": "prefix", "binding_power": 60, "input_types": ["List[Int\t| Str ]"], "return_type": "Int"}], "parse": "size tags > 1", "type": "Bool"},
+    {"name": "a line break inside an input type", "operators": [{"keyword": "size", "kind": "prefix", "binding_power": 60, "input_types": ["List[Int\n|Str]"], "return_type": "Int"}], "error": "config"},
     {"name": "a custom type replacing a built-in one", "types": [{"name": "email", "base": "Str"}], "error": "config"},
     {"name": "a custom type registered twice", "types": [{"name": "sku", "base": "Str"}, {"name": "sku", "base": "Str"}], "error": "config"},
     {"name": "a custom type with an unknown base", "types": [{"name": "sku", "base": "Text"}], "error": "config"},

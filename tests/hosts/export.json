@@ -26,6 +26,9 @@
     {"name": "a negative length", "schema": "s: Str", "edits": [{"field": "s", "constraint": "minLength", "value": -1}], "error": "schema_validation"},
     {"name": "a fraction in an Int oneOf", "schema": "n: Int", "edits": [{"field": "n", "constraint": "oneOf", "value": [1.5]}], "error": "schema_validation"},
     {"name": "an integer past the Int range in an Int oneOf", "schema": "n: Int", "edits": [{"field": "n", "constraint": "oneOf", "value": [9223372036854775808]}], "error": "schema_validation"},
-    {"name": "a fraction in a Float bound", "schema": "x: Float", "edits": [{"field": "x", "constraint": "min", "value": 0.5}], "export": "x: Float {min: 0.5}"}
+    {"name": "a fraction in a Float bound", "schema": "x: Float", "edits": [{"field": "x", "constraint": "min", "value": 0.5}], "export": "x: Float {min: 0.5}"},
+    {"name": "a fraction in const of a built-in custom type, which is based on Str", "schema": "x: email", "edits": [{"field": "x", "constraint": "const", "value": 1.5}], "error": "schema_validation"},
+    {"name": "a string in const of a built-in custom type", "schema": "x: email", "edits": [{"field": "x", "constraint": "const", "value": "a@b.co"}], "export": "x: email {const: 'a@b.co'}"},
+    {"name": "an integer too large for any float in a Float bound", "schema": "x: Float", "edits": [{"field": "x", "constraint": "max", "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000}], "error": "schema_validation"}
   ]
 }
